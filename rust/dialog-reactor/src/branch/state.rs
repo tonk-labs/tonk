@@ -6,87 +6,14 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use dialog_corpus::{Entity, Statement};
+use dialog_corpus::Statement;
 use dialog_query::ConceptQuery;
-use dialog_repository::{Branch, CommitError, Ephemeral, Revision, Stack, session_layer};
+use dialog_repository::{Branch, CommitError, Stack};
 use parking_lot::Mutex;
 use tokio::sync::mpsc;
 
-use crate::ReactorError;
 use crate::env::SettleProvider;
-use crate::refusal::Newer;
 use crate::subscription::{Connection, Listener, Plan, QueryHash, Subscriber};
-
-/// What a move that was not made waits for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Waiting {
-    /// Its server, which was not reached.
-    Server,
-    /// Its server, which is being sent the move and takes long
-    /// ([`BranchState::sends_slowly`]).
-    Sending,
-    /// A proof that this device may read the space.
-    Proof,
-    /// Its person, who paused it and is asked whether it may send once.
-    Paused,
-    /// Its person, who has to ask for it ([`crate::trial`]).
-    Person,
-    /// Somebody who may change the space, and asks for it: this one's person
-    /// may only read it.
-    Writer,
-    /// An update of tonk: a later release moved what its server holds.
-    Update(Newer),
-}
-
-impl Waiting {
-    /// What a move that failed with `error` waits for, if it is to be tried
-    /// again.
-    pub fn of(error: &ReactorError) -> Option<Self> {
-        match error {
-            ReactorError::Waits { refused: true, .. } => Some(Self::Proof),
-            ReactorError::Waits { .. } => Some(Self::Server),
-            ReactorError::Sending => Some(Self::Sending),
-            ReactorError::Paused => Some(Self::Paused),
-            ReactorError::Held { .. } => Some(Self::Person),
-            ReactorError::NewerFormat { source, .. } => Newer::of(source).map(Self::Update),
-            _ => None,
-        }
-    }
-
-    /// Whether it may come by itself, so that trying again has a point.
-    pub fn passes(self) -> bool {
-        matches!(self, Self::Server | Self::Sending | Self::Proof)
-    }
-
-    /// The error for whoever asks after a move of `branch` that failed waiting
-    /// for this.
-    pub(crate) fn error(self, branch: &Branch) -> ReactorError {
-        let refused = match self {
-            Self::Update(newer) => return newer.error(branch),
-            Self::Person | Self::Writer => {
-                let reason = crate::trial::refusal(crate::trial::ASKING);
-                return ReactorError::Held { reason };
-            }
-            Self::Paused => return ReactorError::Paused,
-            Self::Sending => return ReactorError::Sending,
-            Self::Proof => true,
-            Self::Server => false,
-        };
-        let reason = "it was tried a moment ago".to_owned();
-        ReactorError::Waits { reason, refused }
-    }
-}
-
-/// How far a move has come, in the order of its steps.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Step {
-    /// What its server holds is fetched, with what others changed.
-    Fetching,
-    /// All of it is converted on this device.
-    Converting,
-    /// It is sent, for everyone who shares it. The branch has it after that.
-    Sending,
-}
 
 /// Cached branch handle plus the subscriptions registered
 /// against it. Held inside the reactor's cache as
@@ -99,7 +26,7 @@ pub struct BranchState {
     pub branch: Branch,
     /// The [`Stack`] every commit on this branch goes through: the
     /// branch as primary with the layers its schema declares, and the
-    /// `channel:` loopback a committed command lands in for one tick.
+    /// `control:` loopback a committed command lands in for one tick.
     /// Opened with the branch ([`acquire`]) and shared by every writer
     /// after; see [`Self::stack`].
     ///
@@ -127,61 +54,16 @@ pub struct BranchState {
     /// block — a transaction. Per branch, so commits to different branches
     /// proceed in parallel.
     transactor: tokio::sync::Mutex<()>,
-    /// Held by whoever moves this branch from an earlier release, across the
-    /// pull that comes first and the move, so that another caller waits for
-    /// both and then finds them done.
-    moving: tokio::sync::Mutex<()>,
-    /// Held by whoever makes the branch to read from.
-    aside: tokio::sync::Mutex<()>,
-    /// See [`Self::trying`].
-    trying: tokio::sync::Mutex<()>,
-    /// See [`Self::hurry`].
-    hurry: tokio::sync::Notify,
-    /// See [`Self::refused`].
-    refused: tokio::sync::Notify,
-    /// See [`Self::move_ended`].
-    ended: tokio::sync::Notify,
-    /// Counts each delivery, which every settle ends with. What keeps
-    /// something of the branch beside its subscriptions waits on it
-    /// ([`Self::delivered`]).
-    delivered: tokio::sync::watch::Sender<u64>,
     /// Whether [`BranchReference::migrate_once`] has run this branch's one
     /// migration since it was opened (to completion or to a failure). A
     /// call that found nothing to move does not set it.
     ///
     /// [`BranchReference::migrate_once`]: crate::BranchReference::migrate_once
     migration_claimed: std::sync::atomic::AtomicBool,
-    /// Whether that migration ended in a failure, so that it is run again
-    /// when there is reason to think it can finish
-    /// ([`Self::retry_migration`]).
-    migration_failed: std::sync::atomic::AtomicBool,
-    /// What the move waited for the last time it was tried.
-    waiting: Mutex<Option<Waiting>>,
-    /// Whether a person let it send its move though they paused it.
-    sends_paused: std::sync::atomic::AtomicBool,
-    /// The head no branch to read from could be made of, and why
-    /// ([`BranchReference::read_aside`]).
-    ///
-    /// [`BranchReference::read_aside`]: crate::BranchReference::read_aside
-    missed_aside: Mutex<Option<(Revision, String)>>,
-    /// How often something was brought to this branch, by which what an
-    /// earlier release wrote can have come late.
-    arrivals: std::sync::atomic::AtomicU64,
-    /// At which of those [`BranchReference::convert_late`] has looked: asking
-    /// reads every rule and definition, so it is asked once for each.
-    ///
-    /// [`BranchReference::convert_late`]: crate::BranchReference::convert_late
-    looked: std::sync::atomic::AtomicU64,
-    /// Whether the last look failed.
-    look_failed: std::sync::atomic::AtomicBool,
-    /// Whether what came late waits to be converted with a push.
-    keeps_late: std::sync::atomic::AtomicBool,
     /// Whether that migration is running now: claimed, found needed, and
     /// not yet finished. A page asking whether to show an upgrade notice
     /// reads it.
     migrating: std::sync::atomic::AtomicBool,
-    /// How far that migration has come ([`Self::steps`]).
-    step: tokio::sync::watch::Sender<Option<Step>>,
     /// How many [`DeliveryHold`]s are alive. While any is, [`Self::deliver`]
     /// sends nothing: evaluations go on and queue in each connection's
     /// reader, and the last hold to drop delivers them as one net change.
@@ -215,24 +97,8 @@ impl BranchState {
             provided: std::sync::atomic::AtomicBool::new(false),
             listeners: Mutex::new(Vec::new()),
             transactor: tokio::sync::Mutex::new(()),
-            moving: tokio::sync::Mutex::new(()),
-            aside: tokio::sync::Mutex::new(()),
-            trying: tokio::sync::Mutex::new(()),
-            hurry: tokio::sync::Notify::new(),
-            refused: tokio::sync::Notify::new(),
-            ended: tokio::sync::Notify::new(),
-            delivered: tokio::sync::watch::channel(0).0,
             migration_claimed: std::sync::atomic::AtomicBool::new(false),
-            migration_failed: std::sync::atomic::AtomicBool::new(false),
-            waiting: Mutex::new(None),
-            sends_paused: std::sync::atomic::AtomicBool::new(false),
-            missed_aside: Mutex::new(None),
-            arrivals: std::sync::atomic::AtomicU64::new(1),
-            looked: std::sync::atomic::AtomicU64::new(0),
-            keeps_late: std::sync::atomic::AtomicBool::new(false),
-            look_failed: std::sync::atomic::AtomicBool::new(false),
             migrating: std::sync::atomic::AtomicBool::new(false),
-            step: tokio::sync::watch::channel(None).0,
             holds: std::sync::atomic::AtomicUsize::new(0),
         }
     }
@@ -244,215 +110,10 @@ impl BranchState {
         DeliveryHold(Arc::clone(self))
     }
 
-    /// The lock of the branch's move. Take it before the transactor's.
-    pub(crate) fn moving(&self) -> &tokio::sync::Mutex<()> {
-        &self.moving
-    }
-
-    /// The lock of whoever makes the branch to read from.
-    pub(crate) fn aside(&self) -> &tokio::sync::Mutex<()> {
-        &self.aside
-    }
-
     /// Mark the one migration this branch runs while open as run.
     pub(crate) fn claim_migration(&self) {
         self.migration_claimed
             .store(true, std::sync::atomic::Ordering::Release);
-    }
-
-    /// Mark that migration as failed, and what the branch `waits` for.
-    pub(crate) fn fail_migration(&self, waits: Option<Waiting>) {
-        *self.waiting.lock() = waits;
-        self.migration_failed
-            .store(true, std::sync::atomic::Ordering::Release);
-        self.refused.notify_waiters();
-    }
-
-    /// Have the branch wait for its person though nothing in it has to be
-    /// moved: what its server holds has to be, and whether that is taken in is
-    /// for them to say.
-    pub fn ask_person(&self) {
-        self.claim_migration();
-        self.fail_migration(Some(Waiting::Person));
-    }
-
-    /// Say that the move which is running takes long: whoever waits for it is
-    /// told ([`refused`](Self::refused)), and shown what is here meanwhile. It
-    /// goes on, and what it comes to replaces this. Whether one is running.
-    pub fn sends_slowly(&self) -> bool {
-        if !self.is_migrating() {
-            return false;
-        }
-        *self.waiting.lock() = Some(Waiting::Sending);
-        self.refused.notify_waiters();
-        true
-    }
-
-    /// Let a migration that failed run again. Called where a cause may be
-    /// gone or somebody waits for the answer: a pull that succeeded, a
-    /// commit. A read does not call it, so a cause that stays is not met
-    /// on every read.
-    pub fn retry_migration(&self) {
-        if self
-            .migration_failed
-            .swap(false, std::sync::atomic::Ordering::AcqRel)
-        {
-            self.migration_claimed
-                .store(false, std::sync::atomic::Ordering::Release);
-        }
-    }
-
-    /// Have the next try move the branch and send that, though its person
-    /// paused it ([`ReactorError::Paused`](crate::ReactorError::Paused)): they
-    /// said so. It stays paused.
-    pub fn send_paused(&self) {
-        self.sends_paused
-            .store(true, std::sync::atomic::Ordering::Release);
-        self.retry_migration();
-        self.hurry();
-    }
-
-    /// Whether the branch is to send its move though it is paused.
-    pub(crate) fn sends_paused(&self) -> bool {
-        self.sends_paused.load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    /// The head no branch to read from could be made of, and why.
-    pub(crate) fn missed_aside(&self) -> Option<(Revision, String)> {
-        self.missed_aside.lock().clone()
-    }
-
-    /// Keep that no branch to read from could be made, or that it may be tried
-    /// again.
-    pub(crate) fn miss_aside(&self, missed: Option<(Revision, String)>) {
-        *self.missed_aside.lock() = missed;
-    }
-
-    /// What the move waited for the last time it was tried, until it is made.
-    pub fn waiting(&self) -> Option<Waiting> {
-        *self.waiting.lock()
-    }
-
-    /// Held by the one of those waiting for a move who tries it again, across
-    /// its tries and the time between them.
-    pub async fn trying(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.trying.lock().await
-    }
-
-    /// The next failure of the move, from this call on. Ask for it before
-    /// [`waiting`](Self::waiting), so that none falls between the two.
-    pub fn refused(&self) -> impl Future<Output = ()> + '_ {
-        self.refused.notified()
-    }
-
-    /// The end of the move which is running, from this call on, whatever came
-    /// of it. Ask for it before [`is_migrating`](Self::is_migrating), so that
-    /// it does not fall between the two.
-    pub fn move_ended(&self) -> impl Future<Output = ()> + '_ {
-        self.ended.notified()
-    }
-
-    /// The step the move which is running has come to, and each one it goes on
-    /// to. `None` while none runs.
-    pub fn steps(&self) -> tokio::sync::watch::Receiver<Option<Step>> {
-        self.step.subscribe()
-    }
-
-    /// What says how far the move has come.
-    pub(crate) fn step(&self) -> &tokio::sync::watch::Sender<Option<Step>> {
-        &self.step
-    }
-
-    /// Say that the move has come to `step`.
-    pub fn come_to(&self, step: Step) {
-        self.step.send_replace(Some(step));
-    }
-
-    /// Wake who waits for that.
-    pub fn end_move(&self) {
-        self.step.send_replace(None);
-        self.ended.notify_waiters();
-    }
-
-    /// Have whoever waits between two tries of the move try now.
-    pub fn hurry(&self) {
-        self.hurry.notify_waiters();
-    }
-
-    /// Wait until [`hurry`](Self::hurry) is called.
-    pub async fn hurried(&self) {
-        self.hurry.notified().await;
-    }
-
-    /// How often something was brought to the branch.
-    pub(crate) fn arrivals(&self) -> u64 {
-        self.arrivals.load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    /// Keep that everything up to `arrivals` was looked at for what came late
-    /// from an earlier release. What was brought meanwhile was not.
-    pub(crate) fn mark_looked(&self, arrivals: u64) {
-        self.looked
-            .fetch_max(arrivals, std::sync::atomic::Ordering::AcqRel);
-    }
-
-    /// Whether anything was brought to the branch that nobody has looked at
-    /// for what came late from an earlier release.
-    pub(crate) fn is_unlooked(&self) -> bool {
-        self.looked.load(std::sync::atomic::Ordering::Acquire) < self.arrivals()
-    }
-
-    /// Look again for what came late, or for what has waited since. Whoever
-    /// brings something to the branch by its handle, and not through the
-    /// reactor, says so with this, and whoever is let in to it anew.
-    pub fn look_again(&self) {
-        self.arrivals
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-    }
-
-    /// A push was `taken`, so this device may write there. What came late and
-    /// was refused before is looked at again.
-    pub(crate) fn sent(&self, taken: bool) {
-        if taken && self.keeps_late() {
-            self.look_again();
-        }
-    }
-
-    /// Mark the last look as failed.
-    pub(crate) fn fail_look(&self) {
-        self.look_failed
-            .store(true, std::sync::atomic::Ordering::Release);
-    }
-
-    /// Whether the branch holds what an earlier release wrote and something
-    /// brought late, which waits until it can be sent converted: its upstream
-    /// is out of reach, or its person paused it.
-    pub fn keeps_late(&self) -> bool {
-        self.keeps_late.load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    pub(crate) fn keep_late(&self, keeps: bool) {
-        self.keeps_late
-            .store(keeps, std::sync::atomic::Ordering::Release);
-    }
-
-    /// Look again where the last look failed: a pull succeeded, so a server
-    /// that was out of reach may be there now.
-    pub(crate) fn retry_look(&self) {
-        if self
-            .look_failed
-            .swap(false, std::sync::atomic::Ordering::AcqRel)
-        {
-            self.look_again();
-        }
-    }
-
-    /// Ask again: a pull or an import may have brought what an earlier release wrote.
-    pub(crate) fn reopen_migration(&self) {
-        *self.waiting.lock() = None;
-        self.look_again();
-        self.migration_claimed
-            .store(false, std::sync::atomic::Ordering::Release);
     }
 
     /// Whether the migration has run, to completion or to a failure.
@@ -474,7 +135,7 @@ impl BranchState {
 
     /// The stack every commit on this branch goes through, opened over
     /// [`Self::branch`] when the branch was: it holds a layer for each
-    /// the primary's schema declares and the `channel:` loopback. A
+    /// the primary's schema declares and the `control:` loopback. A
     /// clone shares the layers, so the one stack serves every writer and
     /// every reader of what their dispatches land.
     pub fn stack(&self) -> &Stack {
@@ -512,26 +173,19 @@ impl BranchState {
         &self.transactor
     }
 
-    /// The stack's own `session:` layer, where the branch's session facts
-    /// are: what the library's rules read `:in :session`. It is beside the
-    /// branch and no part of it, so a read of [`Self::branch`] alone does
-    /// not see it.
-    pub fn session(&self) -> Ephemeral {
-        let session = self.stack.session(&session_layer());
-        session.expect("`session:` is a session layer")
-    }
-
-    /// Assert a [`Statement`] into the branch's session overlay
-    /// ([`Self::session`]): ephemeral facts every read through the stack
-    /// observes (queries, standing subscriptions) and nothing commits. The
-    /// stack does not see a write into it, so this schedules the stack's
-    /// poll ([`Stack::schedule_poll`]), which the next settle runs. A
-    /// cardinality-one re-assert overwrites in place.
+    /// Assert a [`Statement`] into the branch's session overlay —
+    /// ephemeral facts folded into every read of the branch (queries,
+    /// transaction views, and standing subscriptions) but never
+    /// committed. Delegates to [`Branch::overlay`]: dialog owns the
+    /// overlay, and every read through the stack reads it as rows of the
+    /// primary. The stack does not see a write into it, so this schedules
+    /// the stack's poll ([`Stack::schedule_poll`]), which the next settle
+    /// runs. A cardinality-one re-assert overwrites in place.
     ///
     /// The overlay holds facts only, so a statement that changes an asset
     /// is refused; that is a mistake in the caller, reported in the log.
     pub fn assert_overlay<S: Statement>(&self, claim: S) {
-        if let Err(error) = self.session().assert(claim) {
+        if let Err(error) = self.branch.overlay().assert(claim) {
             dialog_common::log!("overlay assert refused: {error}");
         }
         self.stack.schedule_poll();
@@ -541,16 +195,19 @@ impl BranchState {
     /// statement that changes an asset is refused, as for
     /// [`assert_overlay`](Self::assert_overlay).
     pub fn retract_overlay<S: Statement>(&self, claim: S) {
-        if let Err(error) = self.session().retract(claim) {
+        if let Err(error) = self.branch.overlay().retract(claim) {
             dialog_common::log!("overlay retract refused: {error}");
         }
         self.stack.schedule_poll();
     }
 
-    /// Drop every fact in the branch's session overlay but what dialog keeps
-    /// there of the stack itself ([`is_own`]).
+    /// Drop every fact in the branch's session overlay. Used to keep
+    /// exactly one live entry across keys that differ between writes (e.g.
+    /// each invitation is keyed by a fresh membership DID, so a
+    /// cardinality-one re-assert wouldn't replace the prior one — clearing
+    /// does).
     pub fn clear_overlay(&self) {
-        self.session().retain_entities(is_own);
+        self.branch.overlay().clear();
         self.stack.schedule_poll();
     }
 
@@ -698,16 +355,6 @@ impl BranchState {
         }
         let mut live = live.into_iter();
         listeners.retain(|_| live.next().unwrap_or(true));
-        drop(listeners);
-        self.delivered.send_modify(|count| *count += 1);
-    }
-
-    /// Told of each delivery: after a commit, a pull or a change of the
-    /// overlay has gone to the branch's connections, and not while a
-    /// [`DeliveryHold`] is alive. It says that something may have moved, not
-    /// what.
-    pub fn delivered(&self) -> tokio::sync::watch::Receiver<u64> {
-        self.delivered.subscribe()
     }
 
     /// Settle the branch's stack, polling its subscriptions once if a
@@ -743,20 +390,13 @@ impl BranchState {
 
     /// Drop every session-overlay fact recorded for entities that
     /// fail `keep` — the branch-level surface of
-    /// [`Ephemeral::retain_entities`].
+    /// [`Overlay::retain_entities`](dialog_repository::Overlay).
     /// Returns whether anything was removed; the caller schedules a
     /// poll when it was, so live subscribers observe the removal.
-    pub fn retain_overlay_entities<F: FnMut(&Entity) -> bool>(&self, mut keep: F) -> bool {
-        self.session()
-            .retain_entities(|entity| is_own(entity) || keep(entity))
+    pub fn retain_overlay_entities<F: FnMut(&dialog_corpus::Entity) -> bool>(
+        &self,
+        keep: F,
+    ) -> bool {
+        self.branch.overlay().retain_entities(keep)
     }
-}
-
-/// Whether `entity` is a layer: what dialog says in `session:` of the stack
-/// itself, the commands it can perform, the layers it made and the branch
-/// `memory:` is. That is of this process and no session fact.
-pub(crate) fn is_own(entity: &Entity) -> bool {
-    let name = entity.as_str();
-    let layers = ["session:", "channel:", "memory:"];
-    layers.iter().any(|layer| name.starts_with(layer))
 }

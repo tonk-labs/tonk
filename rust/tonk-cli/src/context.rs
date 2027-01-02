@@ -157,7 +157,7 @@ pub struct ConceptContext {
 pub struct FieldContext {
     /// Flag name accepted by `tonk assert`.
     pub name: String,
-    /// Notation type.
+    /// Asserted-notation type.
     pub value_type: String,
     /// `one` or `many`.
     pub cardinality: String,

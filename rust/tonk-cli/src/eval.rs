@@ -1,28 +1,16 @@
-//! `tonk eval` — read a document of Dialog notation, or several as one
-//! commit, run it on the local site, and render the answer.
+//! `tonk eval` — read a notation document, or several as one commit,
+//! evaluate it against the local site, and render the response.
 
-pub mod joined;
-
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use dialog_corpus::{Changes, Entity};
-use dialog_notation::live::Reader;
-use dialog_notation::store::Read as _;
-use dialog_query::attribute::query::all::AttributeQueryAll;
-use dialog_query::{Relation, Term, Value};
-use dialog_repository::Stack;
 use thiserror::Error;
-use tonk_document::{Commits, Document, Failed};
+use tonk_evaluator::evaluate::{CommitSummary, EvaluateError, SyntaxEvaluateExt};
+use tonk_notation::{INLINE_LOCATION, Load, Parsed, Syntax, Url, expand, parse_at};
 
 use crate::ExitCode;
-use crate::data_ops;
+use crate::authoring::build_home_recipe;
 use crate::output::{self, EvaluateResponse, Format};
-use crate::schema::Schema;
 use crate::site::TonkSite;
-use joined::{Joined, Unread};
-use tonk_library::{Bundled, Included, Load, include};
-use url::Url;
 
 /// Where the document text comes from. Picked by the CLI front
 /// end based on `-c`, the positional argument, or piped stdin.
@@ -30,17 +18,15 @@ use url::Url;
 pub enum Source {
     /// Inline string from `-c "<doc>"`.
     Inline(String),
-    /// A document this tool put together. A text in it is somebody's data,
-    /// so it includes nothing, whatever the text starts with.
-    Written(String),
     /// File on disk — the path becomes the diagnostic source
     /// label.
     File(PathBuf),
     /// Piped stdin or `-`. Diagnostics are labelled `<stdin>`.
     Stdin,
-    /// A file of the standard library, compiled into this binary, by its
-    /// name.
-    Library(&'static str),
+    /// The standard library's `core.yaml`, compiled into this binary.
+    /// Its includes resolve to the files bundled with it (see
+    /// [`tonk_library`]).
+    Library(String),
 }
 
 impl Source {
@@ -48,58 +34,37 @@ impl Source {
     /// `<source>:<line>:<col>:` diagnostics.
     fn label(&self) -> String {
         match self {
-            Source::Inline(_) | Source::Written(_) => "<inline>".to_string(),
+            Source::Inline(_) => "<inline>".to_string(),
             Source::File(path) => path.display().to_string(),
             Source::Stdin => "<stdin>".to_string(),
-            Source::Library(name) => format!("<standard library>/{name}"),
+            Source::Library(_) => "<standard library>".to_string(),
         }
     }
 
-    /// Where the document is, which what it includes is named from. One that
-    /// was typed or piped is nowhere, so nothing is beside it.
+    /// Where the document lives, for resolving its `!include`s. A
+    /// file is its absolute `file:` URI; inline text and stdin have
+    /// no location, so they get [`INLINE_LOCATION`] and any include
+    /// in them is refused.
     fn location(&self) -> Result<Url, EvalError> {
-        let nowhere =
-            |error: String| EvalError::Io(format!("{} has no location: {error}", self.label()));
         match self {
-            Source::Inline(_) | Source::Written(_) | Source::Stdin => {
-                Url::parse(NOWHERE).map_err(|error| nowhere(error.to_string()))
+            Source::File(path) => std::path::absolute(path)
+                .ok()
+                .and_then(|path| Url::from_file_path(path).ok())
+                .ok_or_else(|| {
+                    EvalError::Io(format!("cannot form a file URI for {}", path.display()))
+                }),
+            Source::Inline(_) | Source::Stdin => {
+                Ok(Url::parse(INLINE_LOCATION).expect("INLINE_LOCATION is a valid URI"))
             }
-            Source::Library(name) => tonk_library::root()
-                .join(name)
-                .map_err(|error| nowhere(error.to_string())),
-            Source::File(path) => {
-                let path = std::path::absolute(path);
-                let path = path.map_err(|error| nowhere(error.to_string()))?;
-                Url::from_file_path(path).map_err(|()| nowhere("its path is no URL".into()))
-            }
+            Source::Library(_) => Ok(tonk_library::location("core.yaml")),
         }
-    }
-
-    /// The document with what it includes put in.
-    async fn included(&self) -> Result<Result<Included, Unread>, EvalError> {
-        let text = self.read().await?;
-        if let Source::Written(_) = self {
-            return Ok(Ok(Included::nothing(text)));
-        }
-        let location = self.location()?;
-        let beside = Beside {
-            directory: match self {
-                Source::File(_) => location.join("./").ok(),
-                _ => None,
-            },
-        };
-        let included = include(&text, &location, &beside).await;
-        Ok(included.map_err(|missing| Unread::missing(&self.label(), &missing)))
     }
 
     /// Read the document text — async because stdin and file IO
     /// both go through tokio.
     async fn read(&self) -> Result<String, EvalError> {
         match self {
-            Source::Inline(text) | Source::Written(text) => Ok(text.clone()),
-            Source::Library(name) => tonk_library::document(name)
-                .map(str::to_string)
-                .ok_or_else(|| EvalError::Io(format!("the library has no file {name}"))),
+            Source::Inline(text) | Source::Library(text) => Ok(text.clone()),
             Source::File(path) => tokio::fs::read_to_string(path)
                 .await
                 .map_err(|e| EvalError::Io(format!("failed to read {}: {e}", path.display()))),
@@ -114,52 +79,6 @@ impl Source {
     }
 }
 
-/// Why a file isn't included, and what to do about it.
-const BESIDE: &str = "a document includes only files of its own directory and the ones \
-                      in it, and none that is hidden: move the file there, or the \
-                      document up to a directory that holds both";
-
-/// The location of a document that has none.
-const NOWHERE: &str = "nowhere:///";
-
-/// Reads what a document includes: the files beside a file, and those of the
-/// library for a document of the library.
-///
-/// A document may hold what somebody else wrote, so one given as text reads
-/// no file, and a file reads only what lies in its own directory and isn't
-/// hidden, whatever it names.
-struct Beside {
-    /// The directory of the document, where that is a file.
-    directory: Option<Url>,
-}
-
-impl Beside {
-    /// Whether `uri` is a file the document may include. `Url` has resolved
-    /// every `..` already.
-    fn holds(&self, uri: &Url) -> bool {
-        let directory = self.directory.as_ref();
-        let inside = directory.and_then(|directory| uri.path().strip_prefix(directory.path()));
-        inside.is_some_and(|inside| !inside.split('/').any(|part| part.starts_with('.')))
-    }
-}
-
-impl Load for Beside {
-    async fn load(&self, uri: &Url) -> Result<Vec<u8>, String> {
-        match uri.scheme() {
-            "file" if self.directory.is_some() && !self.holds(uri) => Err(BESIDE.into()),
-            "file" if self.directory.is_some() => {
-                let path = uri.to_file_path();
-                let path = path.map_err(|()| "it is no path of this machine".to_string())?;
-                tokio::fs::read(path)
-                    .await
-                    .map_err(|error| error.to_string())
-            }
-            "file" | "nowhere" => Err("only a document in a file can include one".into()),
-            _ => Bundled.load(uri).await,
-        }
-    }
-}
-
 /// Per-invocation knobs for `tonk eval`. Mirrors the CLI's
 /// flags so the binary is a thin parser → struct-builder → call
 /// shim.
@@ -169,9 +88,10 @@ pub struct Options {
     pub format: Format,
     /// Suppress the matches section and emit only the envelope.
     pub quiet: bool,
-    /// Say what the document would write and answer, and write nothing: the
-    /// worker's `transact=false&preview=true`. `commits` says how much it
-    /// would write, and `revision_after == revision_before` that it didn't.
+    /// Run analysis + queries + planning but drop the transaction
+    /// instead of committing. Mirrors the worker's `transact=false`
+    /// preview: `commits.claims` is zeroed and `revision_after ==
+    /// revision_before`, so the branch is left untouched.
     pub dry_run: bool,
     /// Atomically replace the home with this concept's directory.
     pub home: Option<String>,
@@ -199,9 +119,6 @@ pub struct Outcome {
     pub response: EvaluateResponse,
     /// `true` iff a dialog commit was attempted.
     pub committed: bool,
-    /// The commands sent that no rule of the space acts on, by their
-    /// relations.
-    pub unheard: Vec<String>,
 }
 
 /// Failure modes for [`run_against_site`]. Each maps onto a CLI
@@ -238,9 +155,9 @@ impl crate::Coded for EvalError {
     }
 }
 
-/// Run `source` on an already-opened [`TonkSite`]. Lets integration tests
-/// reuse a single site across many calls without paying the open cost each
-/// time.
+/// Evaluate `source` against an already-opened [`TonkSite`].
+/// Lets integration tests reuse a single site across many
+/// `eval` calls without paying the open cost each time.
 pub async fn run_against_site(
     site: &TonkSite,
     source: Source,
@@ -249,199 +166,322 @@ pub async fn run_against_site(
     run_documents(site, vec![source], options).await
 }
 
-/// Run `sources` as one document in the order given: each reads what the
-/// others declare, they land in one commit, and one that is refused leaves
-/// nothing of any.
+/// Evaluate `sources` in the order given into one transaction and one
+/// commit: a later document sees what an earlier one declared, and a
+/// rejected document leaves nothing committed. The response covers all
+/// of them; `--home` applies after the last.
 pub async fn run_documents(
     site: &TonkSite,
     sources: Vec<Source>,
     options: Options,
 ) -> Result<Outcome, EvalError> {
+    let several = sources.len() > 1;
     let mut documents = Vec::new();
-    let mut unread = Vec::new();
     for source in sources {
-        match source.included().await? {
-            Ok(included) => documents.push((source.label(), included)),
-            Err(Unread::Parse(faults) | Unread::Empty(faults)) => unread.push(faults),
-        }
+        documents.push((source.label(), source.location()?, source.read().await?));
     }
-    if !unread.is_empty() {
-        return Err(EvalError::Parse(unread.join("\n")));
+    if let Some(model) = &options.home
+        && let Some((_, _, text)) = documents.last_mut()
+    {
+        text.push('\n');
+        // Keep validation inside this same analyzed document: an empty query
+        // binds no variables and writes nothing, but forces ordinary concept
+        // resolution to accept an in-document declaration or reject an
+        // unknown name before the transaction can commit the home recipe.
+        text.push_str(model);
+        text.push_str(":\n\n");
+        text.push_str(&build_home_recipe(std::slice::from_ref(model)));
     }
-    if let Some(model) = &options.home {
-        // The concept may be declared by the document itself.
-        let schema = Schema::read(site).await;
-        let mut schema = schema.map_err(|error| EvalError::Io(error.to_string()))?;
-        for (_, text) in &documents {
-            schema = schema.with(&text.text);
-        }
-        let home = data_ops::home_document(site, &schema, std::slice::from_ref(model)).await;
-        let home = home.map_err(|error| EvalError::Analyze(error.to_string()))?;
-        documents.push(("--home".into(), Source::Written(home).included().await??));
-    }
-    let joined = Joined::of(&documents)?;
 
-    // One that writes takes the branch's turn before it reads the head it
-    // writes over, and holds it until it has published. A question and a dry
-    // run read a head as it stands and take no turn.
-    let writes = joined.writes && !options.dry_run;
-    let branch_failed = |doing: &str, error: &dyn std::fmt::Display| {
-        EvalError::Io(format!("{doing} the branch: {error}"))
-    };
-    let turn = match writes {
-        true => Some(
-            site.active_turn()
-                .await
-                .map_err(|error| branch_failed("wait for", &error))?,
-        ),
-        false => None,
-    };
-    let session = match writes {
-        true => site.branch().await,
-        false => site.branch_to_read().await,
-    };
-    let session = session.map_err(|error| branch_failed("open", &error))?;
-    let stack = session.state.stack();
-    let env = &site.operator;
-    if turn.is_some() {
-        // The handle may have been read before this process held the turn (an
-        // earlier pull, the reactor's cache).
-        session
-            .handle()
-            .refresh(env)
-            .await
-            .map_err(|error| branch_failed("refresh", &error))?;
+    // Parse every document before reading the branch: a document with a
+    // claim may write, so it waits for the branch's turn before it reads
+    // the head it will write over, and holds it until it has published.
+    // Queries and dry runs read a pinned head and take no turn.
+    let mut parsed = Vec::new();
+    for (label, location, text) in documents {
+        let mut syntax = parse_or_diagnose(&label, location, &text)?;
+        let blobs = expand_includes(&label, &mut syntax).await?;
+        parsed.push((label, syntax, blobs));
     }
+    let claims = parsed.iter().any(|(_, syntax, _)| has_claim(syntax));
+    let _turn = if claims && !options.dry_run {
+        let name = crate::branches::active_name(site)
+            .await
+            .map_err(|e| EvalError::Io(format!("acquire branch: {e}")))?;
+        Some(
+            crate::queue::take(&site.root, &name)
+                .await
+                .map_err(|e| EvalError::Io(format!("wait for the branch's turn: {e}")))?,
+        )
+    } else {
+        None
+    };
+
+    let session = site
+        .branch()
+        .await
+        .map_err(|e| EvalError::Io(format!("acquire branch: {e}")))?;
+    let branch = session.handle();
 
     let mut attempt: u32 = 0;
     let (response, committed) = loop {
         attempt += 1;
-        let refused = |failed: Failed| EvalError::of(failed, &joined);
-        let document = Document::check(stack, &joined.text, env).await;
-        let document = document.map_err(refused)?;
-        let revision = stack.primary().revision();
-        if !writes {
-            let (blocks, commits) = match document.writes() {
-                true => {
-                    let preview = document.preview(stack, env).await.map_err(refused)?;
-                    (preview.blocks, preview.commits)
-                }
-                false => (document.ask(stack, env).await, Commits::default()),
-            };
-            let response = EvaluateResponse {
-                revision_before: revision.clone(),
-                revision_after: revision,
-                matches_before: blocks.clone(),
-                matches_after: blocks,
-                commits,
-                diagnostics: document.said(),
-            };
-            break (response, false);
+        // The handle may have been read before this process held the
+        // turn (an earlier pull, the reactor's cache): read the head the
+        // last writer left, so this one builds on it.
+        if _turn.is_some() {
+            branch
+                .refresh(&site.operator)
+                .await
+                .map_err(|e| EvalError::Io(format!("refresh branch: {e}")))?;
         }
-        // Under the turn no local writer that queues can move the head. One
-        // that doesn't, an older release of this tool say, still can, and more
-        // often than the few times `commit` tries by itself.
-        match document
-            .commit(stack, Changes::new(), |_, _| false, env)
-            .await
-        {
-            Ok(committed) => {
-                // The commit went through the stack and not the reactor, which
-                // is told that its subscriptions are to be read again.
-                stack.schedule_poll();
-                let response = EvaluateResponse {
-                    revision_before: revision,
-                    revision_after: Some(committed.revision),
-                    matches_before: committed.before,
-                    matches_after: committed.after,
-                    commits: committed.commits,
-                    diagnostics: committed.said,
-                };
-                break (response, true);
+        let revision_before = branch.revision();
+        let mut txn = branch.transaction();
+        let mut writes = false;
+        let mut matches_before = Vec::new();
+        let mut matches_after = Vec::new();
+        let mut commits = CommitSummary::default();
+        for (label, syntax, blobs) in &parsed {
+            // A parse error names its document at every diagnostic; the
+            // others need the name when there is more than one document.
+            let named = |error: EvalError| match error {
+                EvalError::Analyze(message) if several => {
+                    EvalError::Analyze(format!("{label}: {message}"))
+                }
+                EvalError::Commit(message) if several => {
+                    EvalError::Commit(format!("{label}: {message}"))
+                }
+                other => other,
+            };
+            let mut evaluated = syntax
+                .evaluate(txn)
+                .perform(&site.operator)
+                .await
+                .map_err(|e| named(map_evaluate_error(e)))?;
+            for blob in blobs {
+                evaluated.txn = crate::blob::describe(evaluated.txn, blob);
             }
-            Err(Failed::Moved) if attempt < crate::queue::OUTSIDE_ATTEMPTS => {
-                tokio::time::sleep(crate::queue::backoff(attempt)).await;
-                session
-                    .handle()
-                    .refresh(env)
+
+            // Compute the post-evaluation match view by re-running the
+            // analyzer's queries against the txn overlay. The overlay
+            // reflects every applied write plus the induce pass, so this
+            // is the same answer a post-commit branch query would give —
+            // computed *before* commit so we don't need the branch after
+            // the txn is consumed.
+            matches_after.extend(
+                evaluated
+                    .matches_after(&site.operator)
                     .await
-                    .map_err(|error| branch_failed("refresh", &error))?;
+                    .map_err(|e| named(map_evaluate_error(e)))?,
+            );
+            writes |= evaluated.analysis.analysis.has_statements();
+            matches_before.extend(evaluated.matches);
+            commits.claims += evaluated.commits.claims;
+            commits.entities.extend(evaluated.commits.entities);
+            txn = evaluated.txn;
+        }
+
+        // Commit only a mutating document that wasn't run as a dry
+        // run. Pure-query docs and `--dry-run` short-circuit so we
+        // don't pay for (or apply) a commit.
+        if options.dry_run || !writes {
+            // Pure-query or dry-run: drop the transaction. The
+            // pre-mutation matches double as "after" because nothing
+            // landed. Zero `claims` so the summary reflects what *did*
+            // commit (nothing), not what *would* have — same contract
+            // the worker's `transact=false` preview honors.
+            commits.claims = 0;
+            break (
+                EvaluateResponse {
+                    revision_before: revision_before.clone(),
+                    revision_after: revision_before,
+                    matches_before: matches_before.clone(),
+                    matches_after: matches_before,
+                    commits,
+                },
+                false,
+            );
+        }
+
+        // The documents were evaluated against the head this transaction
+        // opened at, and the response reports what they matched there, so
+        // the commit must land on exactly that head. Under the branch's
+        // turn no local writer that queues can move it; one that does not
+        // (an older CLI, another tool on this replica) still can. Then
+        // this evaluates again over the head that won, after a pause, and
+        // reports what it matched there.
+        #[allow(deprecated)]
+        let published = txn.commit().publish().perform(&site.operator).await;
+        match published {
+            Ok(revision_after) => {
+                // The commit went through the branch handle, outside its
+                // stack: schedule the stack's subscriptions, so the
+                // reactor's commit contract holds. The CLI opens none, so
+                // nothing settles them.
+                session.state.stack().schedule_poll();
+                break (
+                    EvaluateResponse {
+                        revision_before,
+                        revision_after: Some(revision_after),
+                        matches_before,
+                        matches_after,
+                        commits,
+                    },
+                    true,
+                );
             }
-            Err(failed) => return Err(refused(failed)),
+            Err(error)
+                if _turn.is_some()
+                    && attempt < crate::queue::OUTSIDE_ATTEMPTS
+                    && crate::queue::lost_race(&error) =>
+            {
+                tokio::time::sleep(crate::queue::backoff(attempt)).await;
+            }
+            Err(error) => return Err(EvalError::Io(format!("commit failed: {error}"))),
         }
     };
-    drop(turn);
 
-    for said in &response.diagnostics {
-        eprintln!("warning: {}", joined.told(said));
-    }
-    let unheard = unheard(stack, env, &response).await;
-    let unheard = unheard.map_err(|error| EvalError::Io(error.to_string()))?;
-    for sent in &unheard {
-        eprintln!(
-            "warning: no rule of this space acts on the command {sent}, so nothing was done; \
-             what Tonk itself does on a command it does in the browser"
-        );
-    }
     let stdout = output::render(&response, options.format, options.quiet)
         .map_err(|e| EvalError::Io(format!("output rendering failed: {e}")))?;
+
     Ok(Outcome {
         stdout,
         response,
         committed,
-        unheard,
     })
 }
 
-/// The commands `response` says were sent that no rule of the space reads, by
-/// their relations. Rules are all that acts on one here.
-async fn unheard<E: Reader>(
-    stack: &Stack,
-    env: &E,
-    response: &EvaluateResponse,
-) -> anyhow::Result<Vec<String>> {
-    let rows = response
-        .matches_after
+/// Whether a parsed document asserts anything, so evaluating it may write.
+fn has_claim(syntax: &Syntax) -> bool {
+    syntax
+        .expressions
         .iter()
-        .flat_map(|block| &block.results);
-    let sent = rows.flat_map(|row| &row.sends).map(|sent| &sent.relation);
-    let sent: BTreeSet<&String> = sent.collect();
-    let mut unheard = Vec::new();
-    let on: Relation = "dialog.rule/on".parse()?;
-    for relation in sent {
-        let read: Entity = format!("on:{relation}").parse()?;
-        let rules = AttributeQueryAll::new(
-            Term::from(on.clone()),
-            Term::var("of"),
-            Term::Constant(Value::Entity(read)),
-            Term::var("cause"),
-        );
-        if stack.read(rules, &[], env).await?.rows.is_empty() {
-            unheard.push(relation.clone());
-        }
-    }
-    Ok(unheard)
+        .any(|expression| matches!(expression, tonk_notation::Expression::Claim(_)))
 }
 
-impl EvalError {
-    /// Why the documents `joined` weren't run, each fault at its place in the
-    /// document it is in.
-    fn of(failed: Failed, joined: &Joined) -> EvalError {
-        match failed {
-            Failed::Refused(faults) => {
-                let faults: Vec<_> = faults.iter().map(|fault| joined.told(fault)).collect();
-                EvalError::Analyze(faults.join("\n"))
+/// Whether evaluating `sources` may write: any of them parses to a claim.
+/// A source that cannot be read or parsed counts as a read; evaluating it
+/// reports the error.
+pub async fn may_write(sources: &[Source]) -> bool {
+    for source in sources {
+        let (Ok(location), Ok(text)) = (source.location(), source.read().await) else {
+            continue;
+        };
+        if let Ok(syntax) = parse_or_diagnose(&source.label(), location, &text)
+            && has_claim(&syntax)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Replace every `!include` in `syntax` with what it names. Returns the
+/// `!include/asset` content, which the caller asserts on its transaction
+/// with [`crate::blob::describe`].
+async fn expand_includes(
+    label: &str,
+    syntax: &mut Syntax,
+) -> Result<Vec<crate::blob::Included>, EvalError> {
+    let files = Files {
+        blobs: std::sync::Mutex::default(),
+    };
+    let unexpanded = expand(syntax, &files).await;
+    if !unexpanded.is_empty() {
+        return Err(EvalError::Parse(format_diagnostics(label, &unexpanded)));
+    }
+    Ok(files.blobs.into_inner().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Drive the parser and project diagnostics onto either a clean
+/// [`Syntax`] or a parse error formatted for stderr.
+fn parse_or_diagnose(source: &str, location: Url, text: &str) -> Result<Syntax, EvalError> {
+    let parsed = parse_at(location, text);
+    surface_parse_diagnostics(source, parsed)
+}
+
+fn surface_parse_diagnostics(source: &str, parsed: Parsed) -> Result<Syntax, EvalError> {
+    if !parsed.diagnostics.is_empty() {
+        return Err(EvalError::Parse(format_diagnostics(
+            source,
+            &parsed.diagnostics,
+        )));
+    }
+    parsed
+        .syntax
+        .ok_or_else(|| EvalError::Empty(format!("{source}: empty document")))
+}
+
+fn format_diagnostics(source: &str, diagnostics: &[lsp_types::Diagnostic]) -> String {
+    diagnostics
+        .iter()
+        .map(|d| format_diagnostic(source, d))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Loads `!include`d resources: `file:` URIs from the local
+/// filesystem, and the bundled standard library's includes from the
+/// binary. An include that names anything else is reported rather than
+/// fetched.
+///
+/// `!include/asset` content is remembered in `blobs` rather than stored:
+/// the caller asserts each one on the document's transaction, so its
+/// bytes are stored by the commit that refers to them, and a dry run
+/// stores nothing.
+struct Files {
+    blobs: std::sync::Mutex<Vec<crate::blob::Included>>,
+}
+
+impl Load for Files {
+    async fn load(&self, uri: &Url) -> Result<Vec<u8>, String> {
+        match uri.scheme() {
+            "file" => {
+                let path = uri
+                    .to_file_path()
+                    .map_err(|()| "not a local file path".to_owned())?;
+                tokio::fs::read(&path).await.map_err(|e| e.to_string())
             }
-            failed => EvalError::Commit(failed.to_string()),
+            _ if uri.as_str().starts_with(tonk_library::ROOT) => {
+                tonk_library::Bundled.load(uri).await
+            }
+            scheme => Err(format!(
+                "only `file:` resources can be included here, not `{scheme}:`"
+            )),
         }
+    }
+
+    async fn store(&self, uri: &Url, bytes: Vec<u8>) -> Result<String, String> {
+        let path = std::path::PathBuf::from(uri.path());
+        let included = crate::blob::Included::new(&path, bytes).map_err(|e| e.to_string())?;
+        let reference = included.entity().to_string();
+        self.blobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(included);
+        Ok(reference)
     }
 }
 
-impl From<Unread> for EvalError {
-    fn from(unread: Unread) -> EvalError {
-        match unread {
-            Unread::Parse(faults) => EvalError::Parse(faults),
-            Unread::Empty(_) => EvalError::Empty(unread.to_string()),
-        }
+/// Format an LSP diagnostic as `source:line:col: message`. LSP
+/// positions are 0-based; editors and tooling expect 1-based, so
+/// we shift before printing.
+fn format_diagnostic(source: &str, diagnostic: &lsp_types::Diagnostic) -> String {
+    let line = diagnostic.range.start.line.saturating_add(1);
+    let col = diagnostic.range.start.character.saturating_add(1);
+    format!(
+        "{source}:{line}:{col}: {message}",
+        message = diagnostic.message
+    )
+}
+
+fn map_evaluate_error(error: EvaluateError) -> EvalError {
+    match error {
+        // Tonk just renders to stderr, so flatten back to a
+        // string here. The structured `code`/`range` only
+        // matters for editor consumers.
+        EvaluateError::Analyze(analyze_error) => EvalError::Analyze(analyze_error.to_string()),
+        EvaluateError::Plan(message) => EvalError::Commit(format!("plan failed: {message}")),
+        EvaluateError::Query(message) => EvalError::Commit(message),
     }
 }

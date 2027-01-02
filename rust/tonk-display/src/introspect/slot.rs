@@ -14,9 +14,6 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// What the name of a value copied off the outer element starts with.
-const HOST_NAMESPACE: &str = "dom.host/";
-
 /// Where a slot's value came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -40,7 +37,7 @@ impl Origin {
     pub fn of(field: &str) -> Self {
         if field == "this" {
             Self::Subject
-        } else if field.starts_with(HOST_NAMESPACE) {
+        } else if field.starts_with(tonk_template::fields::HOST_NAMESPACE) {
             Self::Host
         } else if field.ends_with("/key") {
             Self::Key
@@ -121,7 +118,7 @@ impl Slot {
         let fields = self
             .fields
             .iter()
-            .map(|field| field.trim_start_matches(HOST_NAMESPACE))
+            .map(|field| field.trim_start_matches(tonk_template::fields::HOST_NAMESPACE))
             .collect::<Vec<_>>()
             .join("+");
         match &self.kind {
@@ -287,8 +284,8 @@ impl Field {
     /// the type by the anchor the notation writes it with.
     pub fn signature(&self) -> String {
         let mut out = match self.value_type.as_deref() {
-            Some(wire) => dialog_corpus::ValueDataType::named(wire)
-                .map(tonk_schema::value_type::spelled)
+            Some(wire) => tonk_notation::ValueType::from_wire(wire)
+                .map(|kind| kind.anchor().to_owned())
                 .unwrap_or_else(|| wire.to_owned()),
             None => "?".to_owned(),
         };
@@ -351,7 +348,10 @@ pub fn declared_fields(descriptor_json: &str) -> Vec<Field> {
                 attribute: text("the"),
                 value_type: text("as"),
                 cardinality: text("pick")
-                    .map(|pick| pick.strip_suffix(':').unwrap_or(&pick).to_owned())
+                    .map(|pick| match tonk_notation::Pick::from_wire(&pick) {
+                        Some(pick) => pick.anchor().to_owned(),
+                        None => pick,
+                    })
                     .or_else(|| text("cardinality")),
                 optional,
             });

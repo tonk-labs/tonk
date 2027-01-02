@@ -6,9 +6,7 @@
 //! reflected `data-state` attribute. Bytes are ingested through the worker
 //! `POST …/blob` route (relayed by the guest's `window.fetch`), and a
 //! successful upload dispatches a bubbling `tonk-upload` CustomEvent carrying
-//! the address of what it stored as the text `.detail.blob`. A page reads no entity
-//! off an event, so its command takes that text, and a rule finds the asset
-//! by its `:asset/address`.
+//! the resulting `blob:<hash>`.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -435,30 +433,14 @@ mod tests {
         web_sys::File::new_with_u8_array_sequence_and_options(&parts, name, &opts).unwrap()
     }
 
-    /// The page's own `fetch`, given back once the test is done: the tests of
-    /// this crate share one page.
-    #[must_use]
-    struct Stubbed(JsValue);
-
-    impl Drop for Stubbed {
-        fn drop(&mut self) {
-            let window = web_sys::window().unwrap();
-            let _ = js_sys::Reflect::set(&window, &"fetch".into(), &self.0);
-        }
-    }
-
     /// Replace `window.fetch` with a stub returning `status` + `json`.
-    fn stub_fetch(status: u16, json: &'static str) -> Stubbed {
-        stub_fetch_capturing(status, json, Rc::new(RefCell::new(Vec::new())))
+    fn stub_fetch(status: u16, json: &'static str) {
+        stub_fetch_capturing(status, json, Rc::new(RefCell::new(Vec::new())));
     }
 
     /// Like [`stub_fetch`], but records every requested URL into `urls` — so a
     /// test can assert which routes were hit (e.g. the read-back GET).
-    fn stub_fetch_capturing(
-        status: u16,
-        json: &'static str,
-        urls: Rc<RefCell<Vec<String>>>,
-    ) -> Stubbed {
+    fn stub_fetch_capturing(status: u16, json: &'static str, urls: Rc<RefCell<Vec<String>>>) {
         let stub = Closure::wrap(Box::new(move |url: JsValue, _init: JsValue| {
             if let Some(u) = url.as_string() {
                 urls.borrow_mut().push(u);
@@ -469,11 +451,13 @@ mod tests {
             js_sys::Promise::resolve(&JsValue::from(resp))
         })
             as Box<dyn FnMut(JsValue, JsValue) -> js_sys::Promise>);
-        let window = web_sys::window().unwrap();
-        let own = js_sys::Reflect::get(&window, &"fetch".into()).unwrap();
-        js_sys::Reflect::set(&window, &"fetch".into(), stub.as_ref().unchecked_ref()).unwrap();
+        js_sys::Reflect::set(
+            &web_sys::window().unwrap(),
+            &"fetch".into(),
+            stub.as_ref().unchecked_ref(),
+        )
+        .unwrap();
         stub.forget();
-        Stubbed(own)
     }
 
     #[dialog_common::test]
@@ -494,7 +478,7 @@ mod tests {
     async fn it_uploads_and_emits_on_pick() {
         super::register();
         let urls: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
-        let _stubbed = stub_fetch_capturing(
+        stub_fetch_capturing(
             200,
             r#"{"entity":"blob:zH","contentType":"image/png","name":"a.png","size":3}"#,
             urls.clone(),
@@ -557,7 +541,7 @@ mod tests {
     #[dialog_common::test]
     async fn it_errors_without_emitting_on_failure() {
         super::register();
-        let _stubbed = stub_fetch(500, r#"{"error":"boom"}"#);
+        stub_fetch(500, r#"{"error":"boom"}"#);
 
         let el = document().create_element("tonk-upload").unwrap();
         el.set_attribute("with", "main@repo").unwrap();

@@ -23,44 +23,93 @@ use dialog_credentials::{Ed25519Signer, Extractable};
 use dialog_effects::storage::{self as storage_fx, Directory, Location, LocationExt as _};
 use dialog_peer::{Peer, Session};
 use dialog_reactor::{BranchSession, Reactor, ReactorError, RepositoryState};
-use dialog_repository::{Branch, Repository, RepositoryExt as _, RepositoryMemoryExt as _};
+use dialog_repository::{Repository, RepositoryExt as _, RepositoryMemoryExt as _};
 use dialog_storage::provider::storage::{NativeSpace, Storage};
 use dialog_ucan::UcanDelegation;
 use dialog_ucan_core::DelegationChain;
 use dialog_ucan_core::time::Timestamp;
 use dialog_ucan_core::time::timestamp::{Duration, SystemTime};
 use dialog_varsig::{Did, Principal};
+use tonk_account::before;
 use tonk_account::prefix::{
     SPACE_ROOT_SITE_PREFIX, space_root_site, validate_prefix as verify_prefix,
 };
-use tonk_library::SPACE as STANDARD_LIBRARY;
 
-/// Whether the seeded standard library declares a concept called `name`.
+/// The standard-library notation document seeded into a freshly
+/// created repository: the built-in concepts, views, commands, and
+/// rules. Embedded at compile time (`include_str!`, not a runtime
+/// file read) so it travels with the binary and with test archives.
+/// This is the same `core.yaml` the worker fetches and lowers at
+/// repository creation.
+const STANDARD_LIBRARY: &str = include_str!("../../tonk-core/assets/library/core.yaml");
+
+/// Whether the seeded standard library declares a concept (or a
+/// command, its transient sibling) called `name`.
 ///
 /// Live schema enumeration also sees these runtime concepts, and on a
 /// fresh space they outnumber the author's own by forty to one.
 /// Agent-facing listings use this to keep the application vocabulary
 /// short — see [`crate::schema::is_system_concept`].
+///
+/// Only `concept!:` and `command!:` anchors count. The library also
+/// anchors attributes, views, and routes, but those live in a
+/// different namespace: a concept named after one of them is the
+/// author's, not the library's.
 pub(crate) fn standard_library_declares_concept(name: &str) -> bool {
     STANDARD_LIBRARY_CONCEPTS.contains(name)
 }
 
-/// Every concept the library declares, scanned once: a listing asks for each
-/// concept of the branch.
+/// Every concept and command anchor the library declares, scanned
+/// once. See [`STANDARD_LIBRARY_PINS`] for why these are sets and not
+/// a scan per lookup.
 static STANDARD_LIBRARY_CONCEPTS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     STANDARD_LIBRARY
-        .iter()
-        .filter_map(|name| tonk_library::document(name))
-        .flat_map(str::lines)
+        .lines()
         .filter_map(declared_concept)
         .collect()
 });
 
-/// The concept declared on one line of the library. `None` for every other
-/// line.
+/// The concept (or command) anchor declared on one standard-library
+/// line. `None` for every other line.
 fn declared_concept(line: &str) -> Option<&str> {
-    let name = line.strip_prefix("(concept :")?;
-    name.split_ascii_whitespace().next()
+    let anchor = line
+        .strip_prefix("concept!: &")
+        .or_else(|| line.strip_prefix("command!: &"))?;
+    anchor
+        .split_ascii_whitespace()
+        .next()
+        .map(|anchor| anchor.trim_end_matches(':'))
+}
+
+/// Whether the seeded standard library pins `uri` as the `this:` of
+/// one of its own declarations.
+///
+/// Every library declaration that matters here — its views above all —
+/// carries an explicit `this:`, so the set of pinned URIs is exactly
+/// the set of entities the library seeded. Listings of branch data
+/// (`tonk view`) use it to tell the library's twenty-five views
+/// from the author's own.
+///
+/// Query variables (`this: ?this`, inside the library's rules) are not
+/// entities and never match a claim's subject, so they are skipped.
+pub(crate) fn standard_library_pins_entity(uri: &str) -> bool {
+    STANDARD_LIBRARY_PINS.contains(uri)
+}
+
+/// Every entity the library pins, scanned once.
+///
+/// The listing that calls this asks per claim row and per renderable
+/// attribute, so a scan per lookup would walk the whole embedded
+/// document a few thousand times to list a handful of views.
+static STANDARD_LIBRARY_PINS: LazyLock<HashSet<&'static str>> =
+    LazyLock::new(|| STANDARD_LIBRARY.lines().filter_map(pinned_entity).collect());
+
+/// The `this:` value declared on one standard-library line, at any
+/// indentation. `None` for every other line, and for the query
+/// variables the library's rule bodies bind.
+fn pinned_entity(line: &str) -> Option<&str> {
+    let value = line.trim_start().strip_prefix("this:")?.trim();
+    (!value.is_empty() && !value.starts_with('?')).then_some(value)
 }
 
 /// Name of the dialog repository tonk uses inside `.tonk/`.
@@ -247,10 +296,6 @@ impl TonkSite {
     /// --site <path>` adopts pre-existing storage.
     pub async fn init_at_with(root: &Path, config: SiteConfig) -> Result<Self> {
         crate::connections::reject_generic_open(root)?;
-        admit(root).await?;
-        // Asked again when it is opened, but the directory is made by then.
-        let directory = config.profile_directory.clone();
-        crate::trial::admit_profile(&Location::new(directory, &config.profile_name)).await?;
         std::fs::create_dir_all(root)
             .with_context(|| format!("failed to create {}", root.display()))?;
         // Record the format beside the data, so the next incompatible change
@@ -302,7 +347,8 @@ impl TonkSite {
         };
 
         // Seed the standard library into a freshly-created repo, the
-        // same way the worker does at repository creation. Without this, a tonk-only
+        // same way the worker does at repository creation (it fetches
+        // and lowers `/library/core.yaml`). Without this, a tonk-only
         // repo lacks the built-in concepts (`tonk:view`, etc.) that
         // `tonk render` / `<tonk-display>` resolve against.
         if fresh {
@@ -312,28 +358,55 @@ impl TonkSite {
         Ok(site)
     }
 
-    /// Run the standard library against the main branch, as one commit.
+    /// Lower the standard library (`tonk-core/assets/library/core.yaml`)
+    /// into the main branch via the evaluate pipeline, committing the
+    /// built-in concepts/views/rules in one pass.
     async fn seed_standard_library(&self) -> Result<()> {
-        let library = STANDARD_LIBRARY.iter().copied();
-        let library = library.map(crate::eval::Source::Library).collect();
-        crate::eval::run_documents(self, library, crate::eval::Options::default())
-            .await
-            .map(|_| ())
-            .map_err(|e| anyhow::anyhow!("failed to seed standard library: {e}"))
+        crate::eval::run_against_site(
+            self,
+            crate::eval::Source::Library(STANDARD_LIBRARY.to_string()),
+            crate::eval::Options::default(),
+        )
+        .await
+        .map(|_| ())
+        .map_err(|e| anyhow::anyhow!("failed to seed standard library: {e}"))
     }
 
     /// Acquire a named branch on this site's repository.
     ///
-    /// Branches hold separate data and are converted separately, so anything
+    /// Branches hold separate data and are migrated separately, so anything
     /// walking a whole space names each in turn rather than assuming `main`.
     /// Hold the session while using its cached branch handle.
+    pub async fn named_branch(&self, branch: &str) -> Result<BranchSession, ReactorError> {
+        self.reactor
+            .repository(REPO_NAME)
+            .branch(branch)
+            .acquire(&self.operator)
+            .await
+    }
+
+    /// Acquire the site's active branch, naming the remedy when the data
+    /// predates this build's format.
     ///
-    /// A branch an earlier release wrote is moved to this one first, after a
-    /// pull where it has an upstream. While that can't be reached it is
-    /// refused ([`ReactorError::Waits`]) and nothing of it is changed: this
-    /// release does not read the earlier definitions.
-    pub async fn named_branch(&self, name: &str) -> Result<BranchSession, ReactorError> {
-        let branch = self.reactor.repository(REPO_NAME).branch(name);
+    /// The first acquisition in a process also moves what an earlier
+    /// release stored to the shape this one reads and writes
+    /// ([`BranchReference::migrate_once`]): the storage rewrite under the
+    /// number band, definitions recorded the earlier way, and rules stored
+    /// under an identity an earlier dialog release gave them, which would
+    /// otherwise be inert. The move is announced on stderr before it runs
+    /// and summed up after; a failed one is reported and the command
+    /// proceeds on what the earlier release left.
+    ///
+    /// [`BranchReference::migrate_once`]: dialog_reactor::BranchReference::migrate_once
+    pub async fn branch(&self) -> Result<BranchSession, ReactorError> {
+        let name = crate::branches::active_name(self).await.map_err(|error| {
+            ReactorError::BranchNotFound {
+                repo: REPO_NAME.to_owned(),
+                branch: "active".to_owned(),
+                reason: error.to_string(),
+            }
+        })?;
+        let branch = self.reactor.repository(REPO_NAME).branch(&name);
         let session = branch.acquire(&self.operator).await.map_err(|error| {
             let text = error.to_string();
             if tonk_account::is_legacy_format(&text) {
@@ -341,107 +414,47 @@ impl TonkSite {
                 // existing variant rather than needing a new one here.
                 return ReactorError::BranchNotFound {
                     repo: REPO_NAME.to_owned(),
-                    branch: name.to_owned(),
+                    branch: name.clone(),
                     reason: tonk_account::LEGACY_FORMAT_REMEDY.to_owned(),
                 };
             }
             error
         })?;
-        // Asked anew each time: what could not be moved is not to be read as
-        // if it had been.
-        session.state.retry_migration();
-        branch.migrate_once(&self.operator).await?;
-        // Nothing runs beside a command, so it is asked here, once. What has
-        // to be sent for it waits for a push: a command that reads changes
-        // nothing for the others.
-        if tonk_account::peer::upstream(session.handle()).is_none() {
-            branch.convert_late(&self.operator).await?;
+        if branch
+            .migration_pending(&self.operator)
+            .await
+            .unwrap_or(false)
+        {
+            eprintln!("note: moving this space to this release's storage format…");
         }
-        if name == BRANCH_NAME {
-            self.move_meta_after(session.handle()).await;
+        match branch.migrate_once(&self.operator).await {
+            Ok(Some(upgraded)) => {
+                if upgraded.storage.is_some() {
+                    eprintln!("note: rewrote the space's storage under one number band");
+                }
+                if !upgraded.definitions.is_empty() {
+                    eprintln!(
+                        "note: moved {} definition(s) to their current identity",
+                        upgraded.definitions.moves.len() + upgraded.definitions.rewritten.len()
+                    );
+                }
+                if !upgraded.rules.reinstalled.is_empty() {
+                    eprintln!(
+                        "note: re-installed {} rule(s) under their current identity",
+                        upgraded.rules.reinstalled.len()
+                    );
+                }
+                if !upgraded.rules.rewritten.is_empty() {
+                    eprintln!(
+                        "note: rewrote {} rule body(ies) in the current format",
+                        upgraded.rules.rewritten.len()
+                    );
+                }
+            }
+            Ok(None) => {}
+            Err(error) => eprintln!("warning: upgrade failed: {error}"),
         }
         Ok(session)
-    }
-
-    /// Say on the standard error that the branch `name` holds data of 0.5 that
-    /// the next push takes in, where it does.
-    async fn say_late(&self, name: &str) {
-        let branch = self.reactor.repository(REPO_NAME).branch(name);
-        if branch.finds_late(&self.operator).await.unwrap_or(false) {
-            eprintln!("this space holds data from 0.5 that the next `tonk push` takes in");
-        }
-    }
-
-    /// Acquire the branch `name` to read it, and to write nothing. While it
-    /// can't be moved to this release that is the branch which shows what is
-    /// here ([`dialog_reactor::BranchReference::read_aside`]), and why is said
-    /// on the standard error.
-    pub async fn named_branch_to_read(&self, name: &str) -> Result<BranchSession, ReactorError> {
-        let waits = match self.named_branch(name).await {
-            Err(error @ (ReactorError::Waits { .. } | ReactorError::Held { .. })) => error,
-            Ok(opened) => {
-                self.say_late(name).await;
-                return Ok(opened);
-            }
-            Err(error) => return Err(error),
-        };
-        let space = self.reactor.repository(REPO_NAME);
-        let Ok(Some(aside)) = space.branch(name).read_aside(&self.operator).await else {
-            return Err(waits);
-        };
-        eprintln!("this can only be read here for now: {waits}");
-        space.branch(&aside).acquire(&self.operator).await
-    }
-
-    /// Acquire the site's active branch to read it, as
-    /// [`Self::named_branch_to_read`] does.
-    pub async fn branch_to_read(&self) -> Result<BranchSession, ReactorError> {
-        self.named_branch_to_read(&self.active().await?).await
-    }
-
-    async fn active(&self) -> Result<String, ReactorError> {
-        let active = crate::branches::active_name(self).await;
-        active.map_err(|error| ReactorError::BranchNotFound {
-            repo: REPO_NAME.to_owned(),
-            branch: "active".to_owned(),
-            reason: error.to_string(),
-        })
-    }
-
-    /// Move `meta` to this release where `main` is of it already.
-    ///
-    /// Moving `main` was asked for, and `meta` never leaves this device, so
-    /// it is not asked for again ([`crate::trial`]). A `main` with nothing in
-    /// it, or that the earlier release can still read, says nothing about
-    /// that, and `meta` is left to what writes it.
-    ///
-    /// `main` reads the same whatever becomes of this. A failure is told and
-    /// tried again by the next command.
-    async fn move_meta_after(&self, main: &Branch) {
-        let is_moved = main
-            .revision()
-            .is_some_and(|head| matches!(head.format.level(), Ok(level) if level > 0));
-        if !is_moved {
-            return;
-        }
-        let moved = async {
-            let meta = self
-                .repository
-                .branch(crate::remote::META_BRANCH)
-                .open()
-                .perform(&self.operator)
-                .await?;
-            dialog_reactor::migrate(&meta, &crate::trial::Shipped, &self.operator).await?;
-            anyhow::Ok(())
-        };
-        if let Err(error) = crate::trial::converting(moved).await {
-            eprintln!("warning: this space's local records are still an earlier tonk's: {error:#}");
-        }
-    }
-
-    /// Acquire the site's active branch, as [`Self::named_branch`] does.
-    pub async fn branch(&self) -> Result<BranchSession, ReactorError> {
-        self.named_branch(&self.active().await?).await
     }
 }
 
@@ -1353,7 +1366,6 @@ pub(crate) async fn load_repository(
     operator: &Peer<NativeSpace, Session>,
     root: &Path,
 ) -> Result<Repository> {
-    crate::trial::admit(&site_location(root, REPO_NAME)?).await?;
     adopt_legacy_space(profile, root).await?;
     let credential = Subject::from(did!("local:storage"))
         .attenuate(storage_fx::Storage)
@@ -1362,6 +1374,9 @@ pub(crate) async fn load_repository(
         .perform(profile.storage())
         .await?;
     let repository = Repository::from(credential);
+    if before::goes_back() {
+        before::put_back(&repository.did(), before::LIST, operator).await?;
+    }
     repository.upgrade().perform(operator).await?;
     repository
         .subject()
@@ -1375,8 +1390,7 @@ pub(crate) async fn load_repository(
 /// A reactor over `profile` whose site repository is `repository`, the one
 /// [`load_repository`] loaded, rather than the space its name resolves to.
 pub(crate) fn reactor_for(profile: &Peer<NativeSpace>, repository: &Repository) -> Reactor {
-    let reactor =
-        Reactor::new(profile.credential().clone()).with_libraries(Arc::new(crate::trial::Shipped));
+    let reactor = Reactor::new(profile.credential().clone());
     reactor.repos().write().insert(
         REPO_NAME.to_owned(),
         Arc::new(RepositoryState::new(Arc::new(Repository::from(
@@ -1384,12 +1398,6 @@ pub(crate) fn reactor_for(profile: &Peer<NativeSpace>, repository: &Repository) 
         )))),
     );
     reactor
-}
-
-/// Refuse the site at `root` where the trial leaves it as it is
-/// ([`crate::trial`]). It writes nothing.
-pub(crate) async fn admit(root: &Path) -> Result<()> {
-    crate::trial::admit(&site_location(root, REPO_NAME)?).await
 }
 
 /// Where the space `name` of the site at `root` is stored: the directory
@@ -1413,7 +1421,6 @@ pub async fn open_profile(
     create: bool,
 ) -> Result<Peer<NativeSpace>> {
     let name = name.as_ref();
-    crate::trial::admit_profile(&Location::new(directory.clone(), name)).await?;
     let (credentials, system) = tonk_account::peer::open_system::<NativeSpace>(directory.clone())
         .await
         .context("failed to open the system key")?;
@@ -1426,7 +1433,7 @@ pub async fn open_profile(
         &credentials,
         &system,
         create,
-        &dialog_reactor::ProfileUpgrade(&crate::trial::Shipped),
+        &dialog_reactor::ProfileUpgrade,
     )
     .await
     .with_context(|| format!("failed to open profile '{name}'"))?;

@@ -633,9 +633,9 @@ class Grid implements TableGrid {
     this.#pendingSizes.record(entity, `col:${at}`, width);
     const row = this.#columnIndex.get(entity)?.get(at);
     if (row) {
-      this.#emit("resizecolumn", row.id, { resizeColumn: row.id, resizeWidth: width });
+      this.#emit("resizecolumn", { resizeColumn: row.id, resizeWidth: width });
     } else {
-      this.#emit("createcolumn", entity, {
+      this.#emit("createcolumn", {
         columnSheet: entity,
         columnAt: at,
         columnWidth: width,
@@ -653,9 +653,9 @@ class Grid implements TableGrid {
     this.#pendingSizes.record(entity, `row:${at}`, height);
     const row = this.#rowSizeIndex.get(entity)?.get(at);
     if (row) {
-      this.#emit("resizerow", row.id, { resizeRow: row.id, resizeHeight: height });
+      this.#emit("resizerow", { resizeRow: row.id, resizeHeight: height });
     } else {
-      this.#emit("createrow", entity, {
+      this.#emit("createrow", {
         rowSheet: entity,
         rowAt: at,
         rowHeight: height,
@@ -829,10 +829,9 @@ class Grid implements TableGrid {
 
   /** Claims-command events: only meaningful when a store backs the
    *  element. Observability events (`selectionchange`) bypass this and
-   *  use `#emitHost` directly in both modes. `row` is the entity whose
-   *  data row binds the event, or null when the element itself does. */
-  #emit(type: string, row: string | null, detail: Record<string, unknown>): void {
-    if (this.#mode.kind === "claims") this.#emitHost(type, detail, row);
+   *  use `#emitHost` directly in both modes. */
+  #emit(type: string, detail: Record<string, unknown>): void {
+    if (this.#mode.kind === "claims") this.#emitHost(type, detail);
   }
 
   /** Content snapshot of every CLAIM-MAPPED sheet (claims mode) or the
@@ -883,12 +882,12 @@ class Grid implements TableGrid {
         const row = this.#cellIndex.get(entity)?.get(at);
         if (row) {
           if (commit.content === "") {
-            this.#emit("clearcell", row.id, { clearCell: row.id });
+            this.#emit("clearcell", { clearCell: row.id });
           } else {
-            this.#emit("editcell", row.id, { editCell: row.id, editContent: commit.content });
+            this.#emit("editcell", { editCell: row.id, editContent: commit.content });
           }
         } else if (commit.content !== "") {
-          this.#emit("createcell", entity, {
+          this.#emit("createcell", {
             cellSheet: entity,
             cellAt: at,
             cellContent: commit.content,
@@ -911,7 +910,7 @@ class Grid implements TableGrid {
     const name = props[engineIndex]?.name;
     if (name === undefined || this.#pendingSheets.has(name)) return;
     this.#pendingSheets.set(name, engineIndex);
-    this.#emit("createsheet", null, {
+    this.#emit("createsheet", {
       sheetTable: this.#mode.subject,
       sheetName: name,
       sheetOrder: afterAll(this.#sheetRows),
@@ -1294,7 +1293,7 @@ class Grid implements TableGrid {
           if (this.#mode.kind === "claims") {
             const entity = this.#entityByEngineIndex[engineIndex];
             if (entity !== null && entity !== undefined) {
-              this.#emit("renamesheet", entity, {
+              this.#emit("renamesheet", {
                 renameSheet: entity,
                 renameName: name,
               });

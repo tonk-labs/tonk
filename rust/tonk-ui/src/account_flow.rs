@@ -373,9 +373,6 @@ pub(crate) mod tests {
                 .execute(
                     "const target = arguments[0];
                      return (async () => {
-                     // A press on a disabled button does nothing and says nothing:
-                     // wait, as a person does, for what it needs to load.
-                     if (target.disabled) return false;
                      // A fold reveals its children before its clipped edge finishes moving.
                      const fold = target.closest('.hub-fold');
                      if (fold) {
@@ -403,19 +400,7 @@ pub(crate) mod tests {
                      return !display || display.hasAttribute('data-bound'); })();",
                     vec![found.to_json()?],
                 )
-                .await;
-            // An element that was drawn again since it was found is found again.
-            let bound = match bound {
-                Ok(bound) => bound,
-                Err(error)
-                    if retryable_element_read_error(error.as_inner())
-                        && tokio::time::Instant::now() < deadline =>
-                {
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                    continue;
-                }
-                Err(error) => return Err(error.into()),
-            };
+                .await?;
             if bound.json().as_bool() != Some(true) {
                 if tokio::time::Instant::now() >= deadline {
                     return Err(anyhow!("timed out waiting for `{selector}` to be bound"));
@@ -572,16 +557,16 @@ pub(crate) mod tests {
     async fn enter_hub(driver: &WebDriver) -> Result<()> {
         enter_guest(driver).await?;
         element(driver, ".hub-page").await?;
-        // Dressed, not merely present: a row hovered or measured before the
-        // app's styles apply moves when they do.
+        // Dressed, not merely present: the chrome's stylesheet is minted
+        // after the views mount, and a row hovered or measured before it
+        // lands moves when it does. Every carrier, since the page and the
+        // stack each declare their own.
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         loop {
             let dressed = driver
                 .execute(
-                    r#"const styles = document.querySelector('style[data-tonk-app-css]');
-                       const page = document.querySelector('.hub-page');
-                       return !!(styles?.sheet?.cssRules.length && page
-                         && getComputedStyle(page).backgroundColor !== 'rgba(0, 0, 0, 0)');"#,
+                    r#"const links = [...document.querySelectorAll('link[data-tonk-embed]')];
+                       return links.length > 0 && links.every((link) => link.sheet && link.sheet.cssRules.length);"#,
                     Vec::new(),
                 )
                 .await?;
@@ -593,6 +578,54 @@ pub(crate) mod tests {
                 "the hub's stylesheet never loaded"
             );
             tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// Wait for the view's `with:src` embed to finish resolving.
+    ///
+    /// `enter_hub` only waits for `.hub-page` to EXIST. Resolving an
+    /// embed is two query round-trips that run after the view mounts,
+    /// so a read taken the moment the element appears samples an
+    /// arbitrary point in that work — usually resolved on a warm
+    /// machine, usually not on a cold one. Waiting for the stylesheet
+    /// to be loaded rather than for the attribute to be set: the
+    /// attribute is set before the browser has fetched the blob, and
+    /// what the assertions below read is computed style.
+    async fn hub_style_applied(driver: &WebDriver) -> Result<()> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let ready = driver
+                .execute(
+                    r#"const link = document.querySelector('link[data-tonk-embed]');
+                       return !!(link && link.sheet && link.sheet.cssRules.length);"#,
+                    Vec::new(),
+                )
+                .await
+                .ok()
+                .and_then(|ret| ret.json().as_bool());
+            if ready == Some(true) {
+                return Ok(());
+            }
+            if tokio::time::Instant::now() >= deadline {
+                let state = driver
+                    .execute(
+                        r#"const link = document.querySelector('link[data-tonk-embed]');
+                           return {
+                             carriers: document.querySelectorAll('link[data-tonk-embed]').length,
+                             minted: document.querySelectorAll('link[data-tonk-embed-src]').length,
+                             href: link ? link.getAttribute('href') : null,
+                             sheet: !!(link && link.sheet),
+                           };"#,
+                        Vec::new(),
+                    )
+                    .await
+                    .map(|ret| ret.json().clone())
+                    .unwrap_or(serde_json::Value::Null);
+                return Err(anyhow!(
+                    "the view's embedded stylesheet never applied; state={state}"
+                ));
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
 
@@ -1431,11 +1464,12 @@ pub(crate) mod tests {
         let branch = active_branch(&sender).await?;
         let id = "f2".repeat(32);
         let request = "request:browser-email-send";
-        let dispatched = post_json(&sender, &format!("/api/repository/profile:tonk/branch/{branch}/transact"), serde_json::json!({ "invoke": {
-            "command": ":tonk/send-email-invitation",
-            "record": { "id": id, "email": "email-recipient@example.com", "space": subject, "account": root },
-            "this": request,
-        } })).await?;
+        let field = |name: &str, kind: &str| serde_json::json!({"the":format!("xyz.tonk.send-email-invitation/{name}"),"as":kind,"cardinality":"one"});
+        let dispatched = post_json(&sender, &format!("/api/repository/profile:tonk/branch/{branch}/transact"), serde_json::json!({"claims":[{"op":"assert","application":{
+            "predicate":{"kind":"transient","concept":{"with":{
+                "id":field("id","Text"),"email":field("email","Text"),"space":field("space","Entity"),"account":field("account","Entity")
+            }}},"parameters":{"this":request,"id":id,"email":"email-recipient@example.com","space":subject,"account":root}
+        }}]})).await?;
         successful_body("send email invitation", &dispatched);
         let rows = await_subscription(&sender, &format!("/api/repository/profile:tonk/branch/{branch}/query"), serde_json::json!({
             "predicate":{"with":{
@@ -3030,37 +3064,140 @@ pub(crate) mod tests {
         Ok(())
     }
 
-    /// The hub and the settings wear Tonk's look, in the scheme the browser
-    /// is in: the ground and the ink `tonk-look.css` declares as light-dark
-    /// pairs. A transparent ground means that no style arrived.
+    /// The hub's chrome travels with its view, not with an injected
+    /// stylesheet.
+    ///
+    /// `tonk-ui/styles.css` used to carry these rules and was handed to
+    /// every sealed guest; they are now the `space` view's own
+    /// `style: ui`, embedded by `with:src`. So the values asserted here
+    /// can ONLY have arrived by the embed resolving and pointing the
+    /// view's own `<link rel=stylesheet>` at the minted content — if it
+    /// silently does nothing, the link keeps an empty `href`,
+    /// `.hub-page` falls back to a transparent background and default
+    /// text color, and this fails.
+    ///
+    /// `/settings` renders the same chrome and embeds the same style
+    /// cross-view (`ui@space`), which is the arrangement that keeps one
+    /// declaration dressing both pages.
     #[dialog_common::test]
-    async fn it_dresses_the_hub_and_the_settings(env: TestEnvironment) -> Result<()> {
+    async fn it_dresses_the_hub_from_the_view_that_declares_its_style(
+        env: TestEnvironment,
+    ) -> Result<()> {
         let driver = driver_with_prf(&env).await?;
         wait_for_service_worker(&driver).await?;
 
-        for path in ["", "settings"] {
-            goto(&driver, env.tonk_web.join(path)?.as_str()).await?;
-            enter_hub(&driver).await?;
-            let worn = driver
-                .execute(
-                    r#"const style = getComputedStyle(document.querySelector('.hub-page'));
-                       return {
-                         background: style.backgroundColor,
-                         color: style.color,
-                         dark: window.matchMedia('(prefers-color-scheme: dark)').matches,
-                       };"#,
-                    Vec::new(),
-                )
-                .await?;
-            let worn = worn.json();
-            let (ground, ink) = if worn["dark"] == true {
-                ("rgb(24, 13, 18)", "rgb(247, 246, 245)")
-            } else {
-                ("rgb(232, 230, 228)", "rgb(56, 24, 42)")
-            };
-            assert_eq!(worn["background"], ground, "/{path}: {worn}");
-            assert_eq!(worn["color"], ink, "/{path}: {worn}");
-        }
+        goto(&driver, env.tonk_web.as_str()).await?;
+        enter_hub(&driver).await?;
+        hub_style_applied(&driver).await?;
+        let hub = driver
+            .execute(
+                r#"const page = document.querySelector('.hub-page');
+                   const style = getComputedStyle(page);
+                   const carriers = document.querySelectorAll('link[data-tonk-embed]');
+                   return {
+                     background: style.backgroundColor,
+                     color: style.color,
+                     dark: window.matchMedia('(prefers-color-scheme: dark)').matches,
+                     carriers: carriers.length,
+                     hrefs: [...carriers].map((link) => link.getAttribute('href')),
+                     minted: document.querySelectorAll('link[data-tonk-embed-src]').length,
+                   };"#,
+                Vec::new(),
+            )
+            .await?;
+        let hub = hub.json();
+        // The page is `.tonk-hub`, which wears Tonk's look: the ground and
+        // the ink `tonk-look.css` declares as light-dark pairs, so the
+        // values to expect depend on the scheme the browser is actually
+        // in. Pinning the light literals would fail on a dark runner for a
+        // style that arrived perfectly well. Either way a transparent
+        // background means the style never arrived at all.
+        let (page, ink) = if hub["dark"] == true {
+            ("rgb(24, 13, 18)", "rgb(247, 246, 245)")
+        } else {
+            ("rgb(232, 230, 228)", "rgb(56, 24, 42)")
+        };
+        assert_eq!(
+            hub["background"], page,
+            "the hub must wear the page token its view declares; got {hub}",
+        );
+        assert_eq!(
+            hub["color"], ink,
+            "the hub must wear the ink token its view declares; got {hub}",
+        );
+        // The author's own `<link rel=stylesheet>` is what carries the
+        // style; the embed pass only fills in its `href`. So a carrier
+        // whose href is not a blob URL means the pass ran and gave it
+        // nothing, which is the failure the computed values above
+        // would also catch but not name.
+        assert!(
+            hub["carriers"].as_u64().is_some_and(|count| count >= 1),
+            "a view declares its `<link with:src>`; got {hub}",
+        );
+        assert!(
+            hub["hrefs"].as_array().is_some_and(|hrefs| {
+                hrefs
+                    .iter()
+                    .all(|href| href.as_str().is_some_and(|href| href.starts_with("blob:")))
+            }),
+            "the embed pass must point every carrier at minted content; got {hub}",
+        );
+        // Three contents: Tonk's look, the hub, and the view's own `ui`.
+        // Every carrier of one content points at the same blob.
+        let distinct = |page: &serde_json::Value| {
+            page["hrefs"]
+                .as_array()
+                .map(|hrefs| {
+                    hrefs
+                        .iter()
+                        .filter_map(|href| href.as_str())
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .len()
+                })
+                .unwrap_or_default()
+        };
+        assert_eq!(
+            distinct(hub),
+            3,
+            "one blob per content, however often the view re-renders; got {hub}",
+        );
+
+        // The settings route reads the same declaration cross-view.
+        driver.enter_default_frame().await?;
+        goto(&driver, env.tonk_web.join("settings")?.as_str()).await?;
+        enter_hub(&driver).await?;
+        hub_style_applied(&driver).await?;
+        let settings = driver
+            .execute(
+                r#"const style = getComputedStyle(document.querySelector('.hub-page'));
+                   const carriers = document.querySelectorAll('link[data-tonk-embed]');
+                   return {
+                     background: style.backgroundColor,
+                     carriers: carriers.length,
+                     hrefs: [...carriers].map((link) => link.getAttribute('href')),
+                     minted: document.querySelectorAll('link[data-tonk-embed-src]').length,
+                   };"#,
+                Vec::new(),
+            )
+            .await?;
+        let settings = settings.json();
+        assert_eq!(
+            settings["background"], page,
+            "/settings embeds the same style as the hub (`ui@space`); got {settings}",
+        );
+        assert!(
+            settings["hrefs"].as_array().is_some_and(|hrefs| {
+                hrefs
+                    .iter()
+                    .all(|href| href.as_str().is_some_and(|href| href.starts_with("blob:")))
+            }),
+            "the cross-view embed must resolve to minted content; got {settings}",
+        );
+        assert_eq!(
+            distinct(settings),
+            3,
+            "the cross-view embeds mint one blob per content, not a second copy; got {settings}",
+        );
 
         driver.quit().await?;
         Ok(())
@@ -3072,6 +3209,7 @@ pub(crate) mod tests {
         wait_for_service_worker(&driver).await?;
         goto(&driver, env.tonk_web.as_str()).await?;
         enter_hub(&driver).await?;
+        hub_style_applied(&driver).await?;
 
         wait_for_displayed(&driver, "[data-start-sheet]").await?;
 
@@ -3173,6 +3311,7 @@ pub(crate) mod tests {
         let key = await_new_space(&driver, &before).await?;
         goto(&driver, env.tonk_web.as_str()).await?;
         enter_hub(&driver).await?;
+        hub_style_applied(&driver).await?;
         let card = format!(".space-card[data-space-subject='{key}']");
         element(&driver, &card).await?;
 
@@ -3298,12 +3437,6 @@ pub(crate) mod tests {
             .click()
             .await?;
         element(&driver, ".join-closed").await?;
-        // It says what went wrong, and not that somebody turned the link off.
-        wait_for_displayed(&driver, ".join-closed [data-link-failed]").await?;
-        for other in ["[data-link-closed]", "[data-link-expired]"] {
-            let other = element(&driver, &format!(".join-closed {other}")).await?;
-            assert!(!other.is_displayed().await?, "only one reason is given");
-        }
         element(&driver, "join-paste input[name=link]").await?;
 
         // The address bar is the top page's, outside the guest.
@@ -4010,7 +4143,26 @@ pub(crate) mod tests {
     /// The `account/check-email` claim, in the shape the registration
     /// form dispatches it.
     fn check_email_claim_json(email: &str) -> serde_json::Value {
-        tonk_schema::command::request(":tonk/check-email", serde_json::json!({ "email": email }))
+        serde_json::json!({
+            "claims": [{
+                "op": "assert",
+                "application": {
+                    "predicate": {
+                        "kind": "transient",
+                        "concept": {
+                            "description": "Ask whether an address is registered.",
+                            "with": {
+                                "email": {
+                                    "the": "xyz.tonk.command.check-email/email",
+                                    "as": "Text"
+                                }
+                            }
+                        }
+                    },
+                    "parameters": { "email": email }
+                }
+            }]
+        })
     }
 
     /// Asking about an address answers on the overlay, and the answer
@@ -4353,22 +4505,33 @@ pub(crate) mod tests {
     /// the dialog and create nothing.
     #[dialog_common::test]
     async fn it_creates_a_space_from_a_seed_link(env: TestEnvironment) -> Result<()> {
-        let seed = r#"
-; A page defined by a seed.
-(concept :e2e/seeded :the test.e2e/seeded :as {:path text})
-(rule (deduce (?this :e2e/seeded {:path ?path}))
-  (?this :site/path ?path :in :session))
-
-(concept :e2e-seeded-view/ui :the test.e2e.seeded.view/ui :as {:html any})
-(view/html (?this :e2e-seeded-view/ui ?view)
-  (?this :e2e/seeded {:path _})
-  (?view = [:p {:class "seeded-mark"} "@include ./seeded.txt"]))
-
-(assert (:e2e/seeded :page/path* '[:seeded]))
-"#;
+        let seed = concat!(
+            "route!: &route/seeded\n",
+            "  this: id:tonk:e2e/route/seeded\n",
+            "  path: \"/seeded\"\n",
+            "  concept: tonk:e2e/seeded\n",
+            "\n",
+            "concept!: &e2e/seeded\n",
+            "  this: tonk:e2e/seeded\n",
+            "  description: A page defined by a seed.\n",
+            "  with:\n",
+            "    path:\n",
+            "      description: The active path, picked off the site.\n",
+            "      the: xyz.tonk.site/path\n",
+            "      cardinality: :one\n",
+            "      as: text\n",
+            "\n",
+            "view!:\n",
+            "  this: tonk:e2e/seeded\n",
+            "  show:\n",
+            "    ui: !include/text ./seeded.html\n",
+        );
         let base = serve_cross_origin(vec![
-            ("/lib/seed.clj", seed.to_owned()),
-            ("/lib/seeded.txt", "seeded from another site".to_owned()),
+            ("/lib/seed.yaml", seed.to_owned()),
+            (
+                "/lib/seeded.html",
+                "<p class=\"seeded-mark\">seeded from another site</p>\n".to_owned(),
+            ),
         ])?;
 
         let driver = driver_with_prf(&env).await?;
@@ -4376,16 +4539,13 @@ pub(crate) mod tests {
         let before = space_keys(&driver).await?;
 
         // A seed that is not there: the dialog says so, nothing is created.
-        let missing = format!("{base}/lib/missing.clj");
+        let missing = format!("{base}/lib/missing.yaml");
         driver
             .goto(env.tonk_web.join(&format!("seed/{missing}"))?.as_str())
             .await?;
         enter_guest(&driver).await?;
         // The dialog opens itself on arrival; its field is usable once shown.
-        // A key pressed while it still opens is refused, a click waits.
-        let name = "space-create[autoopen] input[name=name]";
-        click(&driver, name).await?;
-        element(&driver, name)
+        wait_for_displayed(&driver, "space-create[autoopen] input[name=name]")
             .await?
             .send_keys("Not seeded")
             .await?;
@@ -4409,13 +4569,12 @@ pub(crate) mod tests {
         );
 
         // The real seed: the page names where it comes from, and asks.
-        let source = format!("{base}/lib/seed.clj");
+        let source = format!("{base}/lib/seed.yaml");
         driver
             .goto(env.tonk_web.join(&format!("seed/{source}"))?.as_str())
             .await?;
         enter_guest(&driver).await?;
-        click(&driver, name).await?;
-        let name = element(&driver, name).await?;
+        let name = wait_for_displayed(&driver, "space-create[autoopen] input[name=name]").await?;
         wait_for_text_containing(
             &driver,
             "space-create[autoopen] .space-create-help",
@@ -4690,8 +4849,7 @@ pub(crate) mod tests {
         }
         goto(&driver, env.tonk_web.as_str()).await?;
         enter_hub(&driver).await?;
-        // Drawn disabled, until the code of the element around it takes a choice.
-        let sort = wait_for_displayed(&driver, "[data-space-sort]:enabled").await?;
+        let sort = wait_for_displayed(&driver, "[data-space-sort]").await?;
         thirtyfour::components::SelectElement::new(&sort)
             .await?
             .select_by_value("recent")
@@ -4721,6 +4879,7 @@ pub(crate) mod tests {
 
         goto(&driver, env.tonk_web.as_str()).await?;
         enter_hub(&driver).await?;
+        hub_style_applied(&driver).await?;
         driver.set_window_rect(0, 0, 390, 480).await?;
         let card = format!(".space-card[data-space-subject='{key}']");
         wait_for_displayed(&driver, &format!("{card} .hub-toggle")).await?;
@@ -4767,6 +4926,7 @@ pub(crate) mod tests {
         let opener_selector = format!("{remove} [data-space-remove-open]");
         let dialog_selector = format!("{remove} hub-row-task[data-space-remove-dialog]");
         let submit_selector = format!("{dialog_selector} [data-space-remove-submit]");
+        hub_style_applied(&driver).await?;
         click(&driver, &format!(".hub-row:has({remove}) .hub-toggle")).await?;
         click(
             &driver,
@@ -4995,7 +5155,7 @@ pub(crate) mod tests {
             .execute(
                 r#"return {
                     settingsVisible: !!document.querySelector('[data-settings-view]')?.getClientRects().length,
-                    spacesVisible: !!document.querySelector('[data-spaces-sheet]')?.getClientRects().length,
+                    spacesVisible: !!document.querySelector('hub-collection[data-spaces-view]')?.getClientRects().length,
                     noticeVisible: !!document.querySelector('.account-email-notice')?.getClientRects().length,
                 };"#,
                 Vec::new(),
@@ -5485,9 +5645,8 @@ pub(crate) mod tests {
         enter_hub(&owner)
             .await
             .context("old-writer scenario: mount owner Hub")?;
-        // The space first: a hub that hasn't drawn yet has no such text either.
-        wait_for_text_containing(&owner, "body", SPACE).await?;
         wait_for_text_without(&owner, "body", "no spaces yet").await?;
+        wait_for_text_containing(&owner, "body", SPACE).await?;
         owner.enter_default_frame().await?;
 
         successful_body(
@@ -5514,9 +5673,8 @@ pub(crate) mod tests {
         enter_hub(&owner)
             .await
             .context("old-writer scenario: mount owner Hub")?;
-        // The space first: a hub that hasn't drawn yet has no such text either.
-        wait_for_text_containing(&owner, "body", SPACE).await?;
         wait_for_text_without(&owner, "body", "no spaces yet").await?;
+        wait_for_text_containing(&owner, "body", SPACE).await?;
         owner.enter_default_frame().await?;
         await_account_name(&owner, NAME).await?;
 
@@ -5694,9 +5852,8 @@ pub(crate) mod tests {
     async fn await_url_containing(driver: &WebDriver, fragment: &str) -> Result<()> {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         loop {
-            // A link names a space with its colons escaped, or as they are.
-            let url = driver.current_url().await?.as_str().replace("%3A", ":");
-            if url.contains(fragment) {
+            let url = driver.current_url().await?;
+            if url.as_str().contains(fragment) {
                 return Ok(());
             }
             if tokio::time::Instant::now() >= deadline {
@@ -6266,8 +6423,7 @@ pub(crate) mod tests {
         // `name` alone: where a space syncs is the worker's to resolve
         // from the account's registration, and template seeding went
         // with the template libraries.
-        let claim =
-            tonk_schema::command::request(":space/create", serde_json::json!({ "name": name }));
+        let claim = tonk_worker_api::create_space_claim_json(name);
         let dispatched = post_json(
             driver,
             &format!("/api/repository/profile:tonk/branch/{branch}/transact"),
@@ -6381,23 +6537,19 @@ pub(crate) mod tests {
         Ok(result.json().clone())
     }
 
-    /// POST a document of notation, the way `/evaluate` takes source.
+    /// POST a YAML document, the way `/evaluate` takes source.
     ///
     /// The JSON routes cannot make a replica write real content, and a
     /// replica with nothing to write never presigns — which is what made
     /// every status-code assertion in this file vacuous.
-    async fn post_notation(
-        driver: &WebDriver,
-        path: &str,
-        body: &str,
-    ) -> Result<serde_json::Value> {
+    async fn post_yaml(driver: &WebDriver, path: &str, body: &str) -> Result<serde_json::Value> {
         let result = driver
             .execute_async(
                 r#"
                 const done = arguments[arguments.length - 1];
                 fetch(arguments[0], {
                     method: "POST",
-                    headers: { "content-type": "text/plain" },
+                    headers: { "content-type": "application/yaml" },
                     body: arguments[1],
                 }).then(async response => done({
                     status: response.status,
@@ -6527,28 +6679,86 @@ pub(crate) mod tests {
         Ok(result.json().clone())
     }
 
-    /// Whether `driver`'s replica of `key` holds `text` as the relation `the`
-    /// of anything, on the content branch.
+    /// Whether `driver`'s replica of `key` can see a bookmark named
+    /// `bookmark` on the content branch.
     ///
     /// This is the only honest oracle for revocation. A status code from
     /// the guest's own worker reports what the worker did locally, which
-    /// is decoupled from whether the access service served the upload, so
-    /// only the OTHER party's view distinguishes a revoked invite from a
-    /// working one.
-    async fn owner_reads(driver: &WebDriver, key: &str, the: &str, text: &str) -> Result<bool> {
+    /// is decoupled from whether the access service served the upload —
+    /// so only the OTHER party's view distinguishes a revoked invite from
+    /// a working one.
+    async fn owner_sees(driver: &WebDriver, key: &str, bookmark: &str) -> Result<bool> {
+        // The `Name` concept's wire shape, inlined: `tonk_worker::helpers`
+        // is feature-gated off in this build. `this` is the name entity,
+        // derived by prefixing `id:` — the row carries that, never the
+        // bare name string, so the match is on `id:<bookmark>`.
+        let query = serde_json::json!({
+            "terms": {
+                "this": { "?": { "name": "this", "type": { "primitive": { "bits": 64 } } } },
+                "entity": { "?": { "name": "entity", "type": { "primitive": { "bits": 64 } } } }
+            },
+            "predicate": {
+                "with": {
+                    "entity": {
+                        "the": "db.name/referent",
+                        "cardinality": "one",
+                        "as": "Entity"
+                    }
+                }
+            }
+        });
+        let response = post_json(
+            driver,
+            &format!("/api/repository/{key}/branch/main/query"),
+            query,
+        )
+        .await?;
+        let wanted = format!("id:{bookmark}");
+        let rows = response["body"].as_array().cloned().unwrap_or_default();
+        Ok(rows.iter().any(|row| {
+            row["fields"]["this"].as_str() == Some(wanted.as_str())
+                || row["this"].as_str() == Some(wanted.as_str())
+        }))
+    }
+
+    /// Whether the owner's branch holds `description` on the attribute
+    /// declared over the relation `the`.
+    async fn owner_sees_description(
+        driver: &WebDriver,
+        key: &str,
+        the: &str,
+        description: &str,
+    ) -> Result<bool> {
         let query = serde_json::json!({
             "terms": {
                 "this": { "?": { "name": "this" } },
-                "text": { "?": { "name": "text" } }
+                "id": { "?": { "name": "id" } },
+                "description": { "?": { "name": "description" } }
             },
             "predicate": {
-                "with": { "text": { "the": the, "as": "Text", "cardinality": "one" } }
+                "with": {
+                    "id": { "the": "db.attribute/id", "as": "text:" },
+                    "description": { "the": "db.meta/description", "as": "text:" }
+                }
             }
         });
-        let path = format!("/api/repository/{key}/branch/main/query");
-        let response = post_json(driver, &path, query).await?;
+        let response = post_json(
+            driver,
+            &format!("/api/repository/{key}/branch/main/query"),
+            query,
+        )
+        .await?;
         let rows = response["body"].as_array().cloned().unwrap_or_default();
-        Ok(rows.iter().any(|row| row["fields"]["text"] == text))
+        let field = |row: &serde_json::Value, name: &str| {
+            row["fields"][name]
+                .as_str()
+                .or_else(|| row[name].as_str())
+                .map(str::to_owned)
+        };
+        Ok(rows.iter().any(|row| {
+            field(row, "id").as_deref() == Some(the)
+                && field(row, "description").as_deref() == Some(description)
+        }))
     }
 
     fn successful_body<'a>(
@@ -6798,156 +7008,6 @@ pub(crate) mod tests {
         Ok(())
     }
 
-    /// Put the pointer down on `selector` and leave it down.
-    async fn hold(driver: &WebDriver, selector: &str) -> Result<()> {
-        let target = wait_for_displayed(driver, selector).await?;
-        driver
-            .execute(
-                "const target = arguments[0];
-                 return (async () => {
-                   const fold = target.closest('.hub-fold');
-                   if (fold) await Promise.allSettled([fold, ...fold.querySelectorAll('.hub-fold-in')]
-                     .flatMap((node) => node.getAnimations()).map((a) => a.finished));
-                   target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
-                 })();",
-                vec![target.to_json()?],
-            )
-            .await?;
-        driver
-            .action_chain()
-            .move_to_element_center(&target)
-            .click_and_hold()
-            .perform()
-            .await?;
-        Ok(())
-    }
-
-    /// Press `selector` the way a person does, with `redraw` run while the
-    /// button is held down. The pointer is down and up in two steps, so what
-    /// the browser makes of them is its own.
-    async fn press_over_a_redraw(driver: &WebDriver, selector: &str, redraw: &str) -> Result<()> {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        loop {
-            // The row may be drawn again between finding the button and
-            // pressing it: then nothing was pressed, and it is found again.
-            match hold(driver, selector).await {
-                Ok(()) => break,
-                Err(error)
-                    if error
-                        .downcast_ref::<thirtyfour::error::WebDriverError>()
-                        .is_some_and(|error| retryable_element_read_error(error.as_inner()))
-                        && tokio::time::Instant::now() < deadline =>
-                {
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                }
-                Err(error) => return Err(error).with_context(|| format!("pressing `{selector}`")),
-            }
-        }
-        driver.execute(redraw, Vec::new()).await?;
-        driver.action_chain().release().perform().await?;
-        Ok(())
-    }
-
-    /// The hub's elements draw themselves whole, buttons included, whenever
-    /// what they show is read again. Such a redraw can fall between the press
-    /// of a button and its release, and the press still counts, once. What was
-    /// chosen in the form and the focus outlive it too.
-    #[dialog_common::test]
-    async fn it_keeps_a_press_in_a_hub_row_over_a_redraw(env: TestEnvironment) -> Result<()> {
-        let driver = driver_with_prf(&env).await?;
-        sign_up(&driver, &env, "presser@example.com").await?;
-        let (key, first) = create_hub_space_with_link(&driver, &env, "Pressed Space").await?;
-        let row = format!(".space-card[data-space-subject='{key}']");
-        let links = format!("document.querySelector(\"{row} space-links\")");
-        let redraw = format!("{links}.render();");
-        enter_guest(&driver).await?;
-        wait_for_displayed(&driver, &format!("{row} .hub-link [data-link-copy]")).await?;
-
-        // Copy.
-        driver
-            .execute(r##"window.__tonkWrote = "";"##, Vec::new())
-            .await?;
-        press_over_a_redraw(&driver, &format!("{row} [data-link-copy]"), &redraw).await?;
-        assert_eq!(guest_copied_text(&driver).await?, first);
-        enter_guest(&driver).await?;
-
-        // Make a passlink: the form opens, keeps what was chosen in it and
-        // where the focus is, and is sent once.
-        press_over_a_redraw(&driver, &format!("{row} [data-link-new]"), &redraw).await?;
-        // The radio lies under its words, which a person presses.
-        click(
-            &driver,
-            &format!("{row} .hub-linkform .hub-opt:has([value=read]) span"),
-        )
-        .await?;
-        let kept = driver
-            .execute(
-                &format!(
-                    "{redraw}
-                     return {{ focus: document.activeElement?.value ?? null,
-                       role: {links}.querySelector('[name=role]:checked')?.value ?? null }};"
-                ),
-                Vec::new(),
-            )
-            .await?;
-        assert_eq!(
-            kept.json(),
-            &serde_json::json!({ "focus": "read", "role": "read" })
-        );
-        press_over_a_redraw(&driver, &format!("{row} [data-link-submit]"), &redraw).await?;
-        let remove = format!("{row} .hub-link [data-link-ask='remove']");
-        wait_for_displayed(&driver, &remove).await?;
-        let made = driver
-            .execute(
-                &format!("return {links}.querySelectorAll('.hub-link').length;"),
-                Vec::new(),
-            )
-            .await?;
-        assert_eq!(made.json(), 2, "the default passlink and the one just made");
-
-        // Remove it: the question, its safe answer, and the other one.
-        let safe = format!("{row} .hub-ask [data-link-keep]");
-        press_over_a_redraw(&driver, &remove, &redraw).await?;
-        press_over_a_redraw(&driver, &safe, &redraw).await?;
-        press_over_a_redraw(&driver, &remove, &redraw).await?;
-        let answer = format!("{row} .hub-ask [data-link-do]");
-        press_over_a_redraw(&driver, &answer, &redraw).await?;
-        wait_for_text_containing(
-            &driver,
-            "[data-hub-receipt]",
-            "removed a passlink from Pressed Space",
-        )
-        .await?;
-
-        // Reset the default one.
-        let reset = format!("{row} .hub-link [data-link-ask='reset']");
-        press_over_a_redraw(&driver, &reset, &redraw).await?;
-        press_over_a_redraw(&driver, &answer, &redraw).await?;
-        wait_for_text_containing(
-            &driver,
-            "[data-hub-receipt]",
-            "reset the default passlink of Pressed Space",
-        )
-        .await?;
-
-        // The row's members are drawn by another element, the same way.
-        click(&driver, &format!("{row} button[data-section=members]")).await?;
-        press_over_a_redraw(
-            &driver,
-            &format!("{row} [data-access=agents][aria-pressed=false]"),
-            &format!("document.querySelector(\"{row} space-access\").draw();"),
-        )
-        .await?;
-        wait_for_displayed(
-            &driver,
-            &format!("{row} [data-access=agents][aria-pressed=true]"),
-        )
-        .await?;
-
-        driver.quit().await?;
-        Ok(())
-    }
-
     /// Activation records the provider, and a space created after it
     /// attaches to that provider without the page naming one.
     ///
@@ -7183,34 +7243,6 @@ pub(crate) mod tests {
         Ok(())
     }
 
-    /// Have this document note whether its hub offers "add an account". The
-    /// guest is gone with its page, so the note is kept by the page above it,
-    /// where a reload leaves it.
-    async fn note_an_early_offer(driver: &WebDriver) -> Result<()> {
-        driver.enter_default_frame().await?;
-        driver
-            .execute(
-                r#"addEventListener("message", event => {
-                    if (event.data === "tonk:test:early") sessionStorage.setItem(event.data, "1");
-                });"#,
-                Vec::new(),
-            )
-            .await?;
-        enter_hub(driver).await?;
-        driver
-            .execute(
-                r#"const look = () => {
-                    const trigger = document.querySelector("[data-account-trigger]");
-                    if (trigger?.innerText.includes("add an account")) parent.postMessage("tonk:test:early", "*");
-                    setTimeout(look, 10);
-                };
-                look();"#,
-                Vec::new(),
-            )
-            .await?;
-        Ok(())
-    }
-
     /// The full deletion stack under the button, the way a person runs
     /// it: the reviewed dialog on the Hub's settings page, the typed
     /// address, the acknowledgement, the passkey the worker asks for
@@ -7263,8 +7295,6 @@ pub(crate) mod tests {
         click(&driver, "[data-delete-account-open]").await?;
         wait_for_displayed(&driver, "[data-delete-ask] [data-delete-account-submit]").await?;
 
-        note_an_early_offer(&driver).await?;
-
         // The passkey is asked for on this click, with no card between.
         click(&driver, "[data-delete-account-submit]").await?;
 
@@ -7279,19 +7309,6 @@ pub(crate) mod tests {
         wait_for_text_containing(&driver, "[data-account-trigger]", "add an account").await?;
         driver.enter_default_frame().await?;
 
-        // The page that asked shows the account until it is reloaded: what a
-        // person began on it there, the reload would take away.
-        let early = driver
-            .execute(
-                "return sessionStorage.getItem('tonk:test:early');",
-                Vec::new(),
-            )
-            .await?;
-        assert!(
-            early.json().is_null(),
-            "the old page offered an account before it was reloaded"
-        );
-
         // The profile is unlinked: the deletion plan is no longer
         // reviewable because there is no account to review.
         let after = get_json(&driver, "/api/account/deletion/plan").await?;
@@ -7299,25 +7316,16 @@ pub(crate) mod tests {
             after["status"], 404,
             "a deleted account leaves nothing to plan against: {after}"
         );
-        // The retired profile held no joined spaces, so it is forgotten
-        // rather than left behind as a ghost local workspace. The Hub offers
-        // an account as soon as the old one's data is gone, and the fresh
-        // profile is started and moved onto after that.
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        loop {
-            let profiles = get_json(&driver, "/api/profiles").await?;
-            let left = successful_body("list profiles after deletion", &profiles)["profiles"]
+        // The retired profile held no joined spaces, so it was forgotten
+        // rather than left behind as a ghost local workspace.
+        let profiles = get_json(&driver, "/api/profiles").await?;
+        assert_eq!(
+            successful_body("list profiles after deletion", &profiles)["profiles"]
                 .as_array()
-                .map(Vec::len);
-            if left == Some(1) {
-                break;
-            }
-            anyhow::ensure!(
-                tokio::time::Instant::now() < deadline,
-                "only the fresh profile remains: {profiles}"
-            );
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
+                .map(Vec::len),
+            Some(1),
+            "only the fresh profile remains: {profiles}"
+        );
 
         // The released email creates a genuinely new account on the
         // fresh profile.
@@ -7327,55 +7335,6 @@ pub(crate) mod tests {
             successful_body("load the recreated account", &recreated)["email"],
             email
         );
-
-        // An account made after that one signs out starts empty: the deleted
-        // one's branch isn't listed or landed on again.
-        open_hub_settings(&driver, &env).await?;
-        click(&driver, "[data-sign-out-open]").await?;
-        driver.enter_default_frame().await?;
-        let before_sign_out = driver
-            .execute("return performance.timeOrigin", Vec::new())
-            .await?
-            .json()
-            .clone();
-        enter_hub(&driver).await?;
-        click(&driver, "[data-sign-out-submit]").await?;
-        wait_for_top_reload(&driver, &before_sign_out, "sign-out").await?;
-        let next = "next@example.com";
-        sign_up(&driver, &env, next).await?;
-        let profiles = get_json(&driver, "/api/profiles").await?;
-        assert_eq!(
-            successful_body("list profiles after the next account", &profiles)["profiles"]
-                .as_array()
-                .map(Vec::len),
-            Some(2),
-            "the two living accounts are listed: {profiles}"
-        );
-        let branch = active_branch(&driver).await?;
-        let emails = post_json(
-            &driver,
-            &format!("/api/repository/profile:tonk/branch/{branch}/query"),
-            serde_json::json!({
-                "predicate": { "with": {
-                    "email": {
-                        "the": "xyz.tonk.account/customer-email",
-                        "as": "Text", "cardinality": "one"
-                    }
-                } },
-                "terms": {
-                    "this": { "?": { "name": "this" } },
-                    "email": { "?": { "name": "email" } }
-                }
-            }),
-        )
-        .await?;
-        let emails: Vec<_> = successful_body("read the next account", &emails)
-            .as_array()
-            .context("the rows were not an array")?
-            .iter()
-            .map(|row| row["fields"]["email"].clone())
-            .collect();
-        assert_eq!(emails, [next], "an account holds its own address alone");
 
         driver.quit().await?;
         Ok(())
@@ -7580,10 +7539,7 @@ pub(crate) mod tests {
             driver.find_all(By::Css(".hub-row")).await?.is_empty(),
             "an empty Hub roster must not render a space row"
         );
-        let second_stack = element(&driver, "[data-spaces-sheet]")
-            .await?
-            .text()
-            .await?;
+        let second_stack = element(&driver, ".hub-rows").await?.text().await?;
         assert!(
             !second_stack.contains("First Garden"),
             "the second account's Hub must omit the first account's space"
@@ -7959,10 +7915,19 @@ pub(crate) mod tests {
         let result = post_json(
             driver,
             &format!("/api/repository/profile:tonk/branch/{branch}/transact"),
-            tonk_schema::command::request(
-                ":tonk/new-agent-invite",
-                serde_json::json!({ "space": key, "time": now }),
-            ),
+            serde_json::json!({
+                "claims": [{"op":"assert","application":{
+                    "predicate":{"kind":"transient","concept":{
+                        "description":"Create an agent invitation for this space.",
+                        "with":{
+                            "time":{"the":"xyz.tonk.agent-handoff/time","as":"float:64"},
+                            "space":{"the":"xyz.tonk.agent-handoff/space","as":"Entity"},
+                            "fresh":{"the":"xyz.tonk.agent-handoff/fresh","as":"Text"}
+                        }
+                    }},
+                    "parameters":{"space":key,"time":now,"fresh":"new"}
+                }}]
+            }),
         )
         .await?;
         successful_body("issue agent invitation", &result);
@@ -8101,7 +8066,7 @@ pub(crate) mod tests {
                 .get("account")
                 .is_none_or(serde_json::Value::is_null)
         );
-        let document = "(concept :agent/built :the test.agent/built :as text)\n(assert (id:agent-built :agent/built \"Built after browser shutdown\"))\n";
+        let document = "attribute!: &agent-built\n  description: Built after browser shutdown\n  the: test.agent/built\n  as: text\n  cardinality: :one\n";
         let built = run_cli(
             &env,
             &profile,
@@ -8198,15 +8163,15 @@ pub(crate) mod tests {
         // reference holds only the leaves its own reads and writes
         // touched; a write into any other leaf needs the remote, which
         // has just refused this bearer. So the retained work rewrites the
-        // note this replica made while it was still connected: the
-        // leaf holding `id:agent-built` is one this replica minted, and a
+        // declaration this replica made while it was still connected: the
+        // leaf holding `&agent-built` is one this replica minted, and a
         // `last` write there supersedes the earlier description without
         // leaving the local archive. A declaration of a fresh attribute
         // would land wherever its hash falls, and whether that leaf is
         // held is a matter of the space's size, not of the bearer.
         let retained = run_cli(&env, &profile, &[
             "--space".into(), "ordinary-agent".into(), "eval".into(), "-c".into(),
-            "(concept :agent/built :the test.agent/built :as text)\n(assert (id:agent-built :agent/built \"Retained offline work\"))\n".into(),
+            "attribute!: &agent-built\n  description: Retained offline work\n  the: test.agent/built\n  as: text\n  cardinality: :one\n".into(),
             "--no-sync".into(),
         ]).await?;
         assert!(retained.status.success(), "{}", retained.stderr);
@@ -8382,19 +8347,10 @@ pub(crate) mod tests {
                 .get("account")
                 .is_none_or(serde_json::Value::is_null)
         );
-        let schema = r#"
-(concept :agent-note/title :the test.agent/title :as text)
-(concept :agent/note :the test.agent/note :as {:title text})
-(rule (deduce (?this :agent/note {:title ?title}))
-  (?this :agent-note/title ?title))
-(concept :agent-note-view/ui :the test.agent.note.view/ui :as {:html any})
-(view/html (?this :agent-note-view/ui ?view)
-  (?this :agent/note {:title ?title})
-  (?view = [:h1 ?title]))
-"#;
+        let schema = "attribute!: &agent-title\n  description: Agent note title\n  the: test.agent/title\n  as: text\n  cardinality: :one\nconcept!: &agent-note\n  description: Agent authored note\n  with:\n    title: agent-title\nattribute!: &agent-html\n  description: Agent page body\n  the: \"text/html\"\n  as: text\n  cardinality: :many\nconcept!: &agent-page\n  description: Agent authored page\n  with:\n    body: agent-html\n";
         for document in [
             schema,
-            "(assert (id:agent-note-one :agent-note/title \"Built with scoped authority\"))\n",
+            "agent-note!: &agent-note-one\n  title: Built with scoped authority\nagent-page!: &agent-page-one\n  body: '<h1>Scoped browser build</h1>'\n",
         ] {
             let built = run_cli(
                 &env,
@@ -8918,9 +8874,11 @@ pub(crate) mod tests {
             .context("space new omitted its DID")?
             .to_owned();
         let key = subject.clone();
-        let marker = r#"
-(concept :e2e/proof :the test.e2e/proof :as text)
-(assert (id:local-space-link-proof :e2e/proof "linked from the terminal"))
+        let marker = r#"attribute!: &local-space-link-proof
+  the:         xyz.tonk.e2e/local-space-link-proof
+  as:          text
+  cardinality: :one
+  description: local space link e2e marker
 "#;
         let wrote = run_cli(
             &env,
@@ -9215,7 +9173,7 @@ pub(crate) mod tests {
         .await?;
         successful_body("pull linked local space", &pulled);
         anyhow::ensure!(
-            owner_reads(&driver, &key, "test.e2e/proof", "linked from the terminal").await?,
+            owner_sees(&driver, &key, "local-space-link-proof").await?,
             "the browser account did not receive the original local fact"
         );
 
@@ -9920,38 +9878,14 @@ pub(crate) mod tests {
         }
     }
 
-    /// Whether the build under test is a release, as whoever chose it says in
-    /// `TONK_BUILD`. A build that is not what is said of it fails the tests
-    /// that ask.
-    fn released() -> bool {
-        std::env::var("TONK_BUILD").as_deref() == Ok("release")
-    }
-
-    /// A trial signs nobody in through another deployment: the account is a
-    /// real one there, and a trial reaches no service but its own. It says so
-    /// where it was asked, and the page stays where it is.
-    async fn a_trial_refuses(env: &TestEnvironment) -> Result<()> {
-        let driver = driver_with_prf(env).await?;
-        let home = env.tonk_web.origin().ascii_serialization();
-        ask_to_sign_in_through(&driver, env, &home).await?;
-        wait_for_text_containing(&driver, "#tonk-register", "This is a trial of Tonk").await?;
-        assert_eq!(
-            driver.current_url().await?.origin(),
-            env.sibling_web().origin(),
-            "the page left for the other deployment"
-        );
-        driver.quit().await?;
-        Ok(())
-    }
-
-    /// Ask the sibling deployment for a sign-in through `home`: Option on
-    /// its "add an account", and `home` in the dialog that asks which Tonk.
-    async fn ask_to_sign_in_through(
-        driver: &WebDriver,
-        env: &TestEnvironment,
-        home: &str,
-    ) -> Result<()> {
+    /// Sign the sibling deployment in through `home`, the way a person
+    /// does: Option on its "add an account", name `home` in the dialog that
+    /// asks which Tonk, approve on `home` with its passkey, and come back to
+    /// the sibling's Hub. Reports the pane's status and the browser log when
+    /// the sibling never comes back signed in.
+    async fn sign_in_through(driver: &WebDriver, env: &TestEnvironment, home: &str) -> Result<()> {
         let here = env.sibling_web();
+        let here_origin = here.origin().ascii_serialization();
         // Option on "add an account" asks which Tonk holds the account.
         goto(driver, here.as_str()).await?;
         enter_hub(driver).await?;
@@ -9974,17 +9908,6 @@ pub(crate) mod tests {
         let field = wait_for_displayed(driver, "#tonk-register #tonk-register-via").await?;
         field.send_keys(home).await?;
         click(driver, "#tonk-register #tonk-register-action").await?;
-        Ok(())
-    }
-
-    /// Sign the sibling deployment in through `home`, the way a person
-    /// does: Option on its "add an account", name `home` in the dialog that
-    /// asks which Tonk, approve on `home` with its passkey, and come back to
-    /// the sibling's Hub. Reports the pane's status and the browser log when
-    /// the sibling never comes back signed in.
-    async fn sign_in_through(driver: &WebDriver, env: &TestEnvironment, home: &str) -> Result<()> {
-        let here_origin = env.sibling_web().origin().ascii_serialization();
-        ask_to_sign_in_through(driver, env, home).await?;
 
         // The deployment holding the account presents the connection approval.
         await_url_containing(driver, &format!("{home}/settings/link?")).await?;
@@ -10107,9 +10030,6 @@ pub(crate) mod tests {
         const NAME: &str = "Via";
         const SPACE: &str = "Made elsewhere";
 
-        if !released() {
-            return a_trial_refuses(&env).await;
-        }
         let driver = driver_with_prf(&env).await?;
         sign_up(&driver, &env, EMAIL).await?;
         let home = env.tonk_web.origin().ascii_serialization();
@@ -10218,9 +10138,6 @@ pub(crate) mod tests {
         const AT_HOME: &str = "Made at home";
         const BEFORE: &str = "Made before signing in";
 
-        if !released() {
-            return a_trial_refuses(&env).await;
-        }
         let driver = driver_with_prf(&env).await?;
         sign_up(&driver, &env, EMAIL).await?;
         let home = env.tonk_web.origin().ascii_serialization();
@@ -10317,9 +10234,6 @@ pub(crate) mod tests {
         const KEPT: &str = "Kept by the account";
         const MADE: &str = "Made while signed out";
 
-        if !released() {
-            return a_trial_refuses(&env).await;
-        }
         let driver = driver_with_prf(&env).await?;
         sign_up(&driver, &env, EMAIL).await?;
         let home = env.tonk_web.origin().ascii_serialization();
@@ -10484,20 +10398,22 @@ pub(crate) mod tests {
         // invite was revoked. The guest in those versions never wrote
         // anything at all, so the write path this test exists to check was
         // never exercised.
-        let marker = "test.e2e/revocation";
-        let before = "written before revocation";
-        let after = "written after revocation";
-        let written = |text: &str| {
+        let marker = "xyz.tonk.e2e/revocation";
+        let after_description = "written after revocation";
+        let declare = |description: &str| {
             format!(
-                "(concept :e2e/revocation :the {marker} :as text)\n\
-                 (assert (id:before-revocation :e2e/revocation \"{text}\"))\n"
+                r#"attribute!: &before-revocation
+  the:         {marker}
+  as:          text
+  description: {description}
+"#
             )
         };
 
-        let wrote = post_notation(
+        let wrote = post_yaml(
             &guest,
             &format!("/api/repository/{key}/branch/main/evaluate"),
-            &written(before),
+            &declare("revocation e2e marker"),
         )
         .await?;
         assert_eq!(
@@ -10523,7 +10439,8 @@ pub(crate) mod tests {
             )
             .await?,
         );
-        let owner_sees_before = owner_reads(&owner, &key, marker, before).await?;
+        let owner_sees_before = owner_sees(&owner, &key, "before-revocation").await?
+            && owner_sees_description(&owner, &key, marker, "revocation e2e marker").await?;
         assert!(
             owner_sees_before,
             "the guest's pre-revocation write must reach the owner, or the \
@@ -10565,17 +10482,18 @@ pub(crate) mod tests {
         // only the owner's view distinguishes a revoked invite from a
         // working one.
         //
-        // The write replaces the text the guest wrote while
+        // The write rewrites the declaration the guest made while
         // connected. A replica that pulled by reference holds only the
         // leaves its own reads and writes touched, and a commit reads the
-        // leaf its write lands in: a fresh fact lands wherever its hash
-        // falls, and when that leaf is not held the commit needs the
-        // remote that has just refused this bearer. The same thing's same
-        // relation stays in the leaf this replica minted.
-        let wrote_after = post_notation(
+        // leaf its write lands in: a fresh declaration lands wherever its
+        // hash falls, and when that leaf is not held the commit needs the
+        // remote that has just refused this bearer. The description is
+        // not part of the attribute's identity, so the rewrite stays in
+        // the leaf this replica minted.
+        let wrote_after = post_yaml(
             &guest,
             &format!("/api/repository/{key}/branch/main/evaluate"),
-            &written(after),
+            &declare(after_description),
         )
         .await?;
         assert_eq!(
@@ -10602,7 +10520,7 @@ pub(crate) mod tests {
             )
             .await?;
             assert!(
-                !owner_reads(&owner, &key, marker, after).await?,
+                !owner_sees_description(&owner, &key, marker, after_description).await?,
                 "a revoked invite still reached storage: the owner can see \
                  the guest's post-revocation write"
             );
@@ -10998,13 +10916,27 @@ pub(crate) mod tests {
         let created = post_json(
             &creator,
             &format!("/api/repository/profile:tonk/branch/{branch}/transact"),
-            tonk_schema::command::request(
-                ":space/create",
-                serde_json::json!({
-                    "name": "Custodied After Assertion",
-                    "remote": env.tonk_web.join("ucan/")?,
-                }),
-            ),
+            serde_json::json!({
+                "claims": [{
+                    "op": "assert",
+                    "application": {
+                        "predicate": {
+                            "kind": "transient",
+                            "concept": {
+                                "description": "A request to create a new space from the wizard form.",
+                                "with": {
+                                    "name":   { "the": "xyz.tonk.command.create-space/name", "as": "Text" },
+                                    "remote": { "the": "xyz.tonk.command.create-space/remote", "as": "Text" }
+                                }
+                            }
+                        },
+                        "parameters": {
+                            "name": "Custodied After Assertion",
+                            "remote": env.tonk_web.join("ucan/")?
+                        }
+                    }
+                }]
+            }),
         )
         .await?;
         successful_body("create space command", &created);

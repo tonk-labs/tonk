@@ -11,7 +11,7 @@ use ::axum::{
 };
 use axum::extract::Query as AxumQuery;
 use base64::Engine;
-use dialog_corpus::{Cardinality, Entity, Relation, Selector, Statement, Update, Value};
+use dialog_corpus::{Entity, Pick, Relation, Selector, Statement, Update, Value};
 use dialog_repository::RepositoryExt as _;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -103,16 +103,16 @@ pub(crate) struct RawClaim {
     pub(crate) the: Relation,
     pub(crate) of: Entity,
     pub(crate) is: Value,
-    pub(crate) policy: Cardinality,
+    pub(crate) policy: Pick,
 }
 
 impl Statement for RawClaim {
     fn assert(self, update: &mut impl Update) {
-        tonk_schema::concept::write_fact(update, self.the, self.of, self.is, self.policy);
+        update.associate(self.the, self.of, self.is, self.policy);
     }
 
     fn retract(self, update: &mut impl Update) {
-        tonk_schema::concept::withdraw_fact(update, self.the, self.of, self.is);
+        update.dissociate(self.the, self.of, self.is);
     }
 }
 
@@ -193,9 +193,6 @@ fn value_to_json(value: &Value) -> serde_json::Value {
             serde_json::Value::String(encoded)
         }
         Value::Symbol(s) => serde_json::Value::String(s.to_string()),
-        // As text: a JSON number would round it.
-        Value::Decimal(d) => serde_json::Value::String(d.to_string()),
-        Value::Composite(_) => serde_json::to_value(value).unwrap_or(serde_json::Value::Null),
     }
 }
 
@@ -228,11 +225,6 @@ pub async fn assert_claim(
     let attribute: Relation = attribute_str
         .parse()
         .map_err(|e| TonkWorkerError::Router(format!("Invalid attribute: {}", e)))?;
-    if dialog_corpus::tree::is_reserved(attribute.as_str()) {
-        return Err(TonkWorkerError::Forbidden(format!(
-            "{attribute} is dialog's own"
-        )));
-    }
 
     // Get content type and parse value
     let content_type = headers.get("content-type").and_then(|v| v.to_str().ok());
@@ -247,7 +239,7 @@ pub async fn assert_claim(
         the: attribute,
         of: entity,
         is: value,
-        policy: dialog_corpus::Cardinality::Many,
+        policy: dialog_corpus::Pick::All,
     };
 
     tonk_state
@@ -316,17 +308,12 @@ pub async fn retract_claim(
     let attribute: Relation = attribute_str
         .parse()
         .map_err(|e| TonkWorkerError::Router(format!("Invalid attribute: {}", e)))?;
-    if dialog_corpus::tree::is_reserved(attribute.as_str()) {
-        return Err(TonkWorkerError::Forbidden(format!(
-            "{attribute} is dialog's own"
-        )));
-    }
 
     let claim = RawClaim {
         the: attribute,
         of: entity,
         is: value,
-        policy: dialog_corpus::Cardinality::Many,
+        policy: dialog_corpus::Pick::All,
     };
 
     tonk_state

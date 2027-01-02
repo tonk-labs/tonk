@@ -137,6 +137,7 @@ async fn removed_workflows_preserve_existing_local_state() -> Result<()> {
             ],
             "account approval page must use HTTP or HTTPS",
         ),
+        (vec!["migrate", "account"], "unrecognized subcommand"),
         (
             vec!["join", "https://example.test/join#never-print-secret"],
             "invalid invite",
@@ -175,18 +176,6 @@ async fn removed_workflows_preserve_existing_local_state() -> Result<()> {
 }
 
 #[dialog_common::test]
-async fn migrating_an_account_says_that_none_is_signed_in_to() -> Result<()> {
-    let home = tempfile::tempdir()?;
-    let mut command = cli(home.path(), home.path());
-    command.args(["migrate", "account"]);
-    let output = run(command).await?;
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("no account is signed in"), "{stderr}");
-    Ok(())
-}
-
-#[dialog_common::test]
 async fn connection_receipts_are_grant_set_specific_and_failed_pull_writes_none() -> Result<()> {
     let site = common::TestSite::new().await?;
     let first = "1".repeat(64);
@@ -197,9 +186,7 @@ async fn connection_receipts_are_grant_set_specific_and_failed_pull_writes_none(
             .is_err()
     );
     let query = |id: &str| {
-        format!(
-            "(select (id:tonk:agent-connection:{id} :tonk/agent-connection {{:status ?status}}))"
-        )
+        format!("agent-connection:\n  this: id:tonk:agent-connection:{id}\n  status: ?status\n")
     };
     assert!(
         site.eval_inline(&query(&first))
@@ -221,7 +208,7 @@ async fn connection_receipts_are_grant_set_specific_and_failed_pull_writes_none(
     }
     assert!(
         site.eval_inline(
-            "(select (id:tonk:agent-connection :tonk/agent-connection {:status ?status}))"
+            "agent-connection:\n  this: id:tonk:agent-connection\n  status: ?status\n"
         )
         .await?
         .response
@@ -260,7 +247,7 @@ async fn connection_receipts_are_grant_set_specific_and_failed_pull_writes_none(
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0].installation.0, saved.installation);
     assert_eq!(reports[0].name.0, saved.name);
-    let route = tonk_cli::render::RenderRoute::parse("tonk/agent-connection")?;
+    let route = tonk_cli::render::RenderRoute::parse("tonk:agent-connection")?;
     let html = tonk_cli::render::render(&site.site, &route).await?;
     for id in [&first, &second] {
         assert!(
@@ -680,8 +667,7 @@ async fn connection_command_imports_bearer_restarts_and_keeps_account_state() ->
         .revision()
         .unwrap()
         .tree;
-    let document =
-        "(concept :connection/after-revoke :the test.connection/offline-after-revoke :as text)";
+    let document = "attribute!: &after-revoke\n  description: Offline edit after revocation\n  the: test.connection/offline-after-revoke\n  as: text\n  cardinality: :one\n";
     let mut command = cli(&home, &project);
     command.args(["--space", "agent", "eval", "-c", document, "--no-sync"]);
     let output = run(command).await?;

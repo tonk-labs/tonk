@@ -33,9 +33,6 @@ pub enum JoinFailureKind {
     /// The space keeps no public ticket and this account holds no access
     /// to it: opening it takes an invite from someone in it.
     Private,
-    /// This build is one to try, and the space is kept where it reaches
-    /// nothing.
-    Trial,
 }
 
 impl JoinFailureKind {
@@ -51,7 +48,6 @@ impl JoinFailureKind {
             Self::Outdated => "outdated",
             Self::ClaimFailed => "claim-failed",
             Self::Private => "private",
-            Self::Trial => "trial",
         }
     }
 
@@ -62,7 +58,7 @@ impl JoinFailureKind {
             Self::AudienceMismatch => "This invite was issued to a different identity.",
             Self::Expired => "This passlink expired. Ask for a new one.",
             Self::Revoked => "This invite has been revoked.",
-            Self::Unavailable => "Tonk could not open this space. Try again.",
+            Self::Unavailable => "Tonk could not reach this space. Try again.",
             Self::Refused => {
                 "This space's host declined the invite. Its owner needs to check the space's plan."
             }
@@ -71,10 +67,6 @@ impl JoinFailureKind {
             }
             Self::ClaimFailed => "Tonk could not join this space.",
             Self::Private => "This space is private. Ask someone in it for a passlink.",
-            Self::Trial => {
-                "This is a trial of Tonk. It does not open spaces kept anywhere else, so that \
-                 nothing real is changed by it."
-            }
         }
     }
 

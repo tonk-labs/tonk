@@ -221,7 +221,7 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
         let expiry = path.invocation.expiration().ok_or(Invalid)?.to_unix();
         if path.issuer() != account.issuer()
             || path.subject() != &slot.space
-            || !self.addressed(&path)
+            || path.invocation.audience() != &self.service.did()
             || path.command().0 != ["use", "personal-invite"]
             || !path.arguments().is_empty()
             || expiry <= self.now
@@ -299,7 +299,8 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
             .map_err(|_| Unavailable)?;
         let mut active = caller.to_owned();
         let mut state;
-        let response = match action {
+        let response;
+        match action {
             Action::Claim { .. } | Action::Poll => {
                 state = loaded.ok_or(Gone)?;
                 if authority.is_some() || caller == inviter || state.blocked.contains(caller) {
@@ -341,7 +342,7 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
                         expires,
                     },
                 );
-                json!({"status":"pending"})
+                response = json!({"status":"pending"});
             }
             _ => {
                 let (path, prefix, ceiling) = self
@@ -485,9 +486,9 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
                 if let Some((recipient, _)) = &state.prepared {
                     impact["prepared"] = json!(recipient);
                 }
-                impact
+                response = impact;
             }
-        };
+        }
         deadline = deadline.min(state.expires.unwrap_or(deadline));
         let state = serde_json::to_string(&state).map_err(|_| Unavailable)?;
         if state.len() > 1_000_000 {

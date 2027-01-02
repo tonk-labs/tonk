@@ -7,12 +7,11 @@
 use super::BranchReference;
 use super::env::{BranchOpenProvider, LoadProvider, PushProvider};
 use super::error::ReactorError;
-use super::moving::MoveProvider;
 use dialog_capability::Provider;
-use dialog_capability::Subject;
 use dialog_common::Blake3Hash as NodeHash;
 use dialog_common::ConditionalSync;
 use dialog_corpus::Index;
+use dialog_effects::archive::prelude::CatalogScope;
 use dialog_repository::{PushError, Revision, Upstream};
 use dialog_search_tree::{DialogSearchTreeError, TreeDifference};
 
@@ -29,7 +28,7 @@ fn is_missing_local_tree_node(error: &PushError) -> bool {
 }
 
 /// Materialize the search-tree nodes push's novelty diff will visit —
-/// the divergent paths between `base` and `current` in `subject` — by
+/// the divergent paths between `base` and `current` in `catalog` — by
 /// reading them through `store`, whose load answers a node locally or
 /// hydrates it from the remote and caches it.
 ///
@@ -40,7 +39,7 @@ fn is_missing_local_tree_node(error: &PushError) -> bool {
 /// re-replicated the entire space one authorized round trip per block to
 /// satisfy a diff that needed a handful of nodes.
 async fn hydrate_divergence<S>(
-    subject: &Subject,
+    catalog: &CatalogScope,
     base: &NodeHash,
     current: &NodeHash,
     store: &S,
@@ -50,8 +49,8 @@ where
         + Provider<dialog_search_tree::nodes::Preload<dialog_corpus::tree::CorpusNode>>
         + ConditionalSync,
 {
-    let base_tree = Index::at(subject.clone(), base.clone());
-    let current_tree = Index::at(subject.clone(), current.clone());
+    let base_tree = Index::at(catalog.clone(), base.clone());
+    let current_tree = Index::at(catalog.clone(), current.clone());
     // The compute itself performs every read: each node it expands passes
     // through the caching store, so by the time it returns, the local
     // store holds the divergent paths and the retry's local-only diff
@@ -88,8 +87,7 @@ impl<'a> Push<'a> {
         self
     }
 
-    /// Execute the push, unless the branch may not be synced
-    /// ([`BranchReference::may_sync`]).
+    /// Execute the push.
     ///
     /// Answers with the revision upstream now stands at, or `None` when
     /// there was nothing to push. A caller that would otherwise read the
@@ -98,9 +96,8 @@ impl<'a> Push<'a> {
     /// cell this call just settled.
     pub async fn perform<Env>(self, env: &Env) -> Result<Option<Revision>, ReactorError>
     where
-        Env: LoadProvider + BranchOpenProvider + MoveProvider + PushProvider,
+        Env: LoadProvider + BranchOpenProvider + PushProvider,
     {
-        self.branch.may_sync(env).await?;
         let cached = self.branch.acquire(env).await?;
 
         // Dialog's push novelty diff reads through a local-only index with
@@ -120,10 +117,7 @@ impl<'a> Push<'a> {
         };
 
         let error = match push().perform(env).await {
-            Ok(pushed) => {
-                cached.state.sent(pushed.is_some());
-                return Ok(pushed);
-            }
+            Ok(pushed) => return Ok(pushed),
             Err(error) if is_missing_local_tree_node(&error) => error,
             Err(error) => return Err(error.into()),
         };
@@ -151,7 +145,7 @@ impl<'a> Push<'a> {
         // are cached — referenced blob payloads are still transferred by
         // push's normal shipment phase.
         hydrate_divergence(
-            &cached.handle().subject(),
+            &cached.handle().archive().index(),
             &NodeHash::from(*base.hash()),
             &NodeHash::from(*revision.tree.hash()),
             env,
@@ -162,9 +156,7 @@ impl<'a> Push<'a> {
         // The retry confirms upstream regardless: the first attempt
         // failed on a shape that means our local view was incomplete,
         // so this is no longer the caller's "I just read it" case.
-        let pushed = cached.handle().push().perform(env).await?;
-        cached.state.sent(pushed.is_some());
-        Ok(pushed)
+        Ok(cached.handle().push().perform(env).await?)
     }
 }
 
@@ -245,8 +237,9 @@ mod tests {
                     the: "item/title".parse().unwrap(),
                     of: format!("item:{index}").parse().unwrap(),
                     is: Value::String(format!("Item {index}")),
+                    cause: None,
                 },
-                dialog_corpus::Cardinality::Many,
+                dialog_corpus::Pick::All,
             )
         });
         tree.apply(remote, &mut delta, stream::iter(instructions))
@@ -266,8 +259,7 @@ mod tests {
     async fn it_hydrates_only_the_divergent_paths_before_push() -> anyhow::Result<()> {
         let remote = Blocks::new();
         let catalog = remote.catalog().clone();
-        let subject = remote.subject();
-        let mut tree = Index::empty_in(subject.clone());
+        let mut tree = Index::empty_in(catalog.clone());
 
         // A wide base the two heads share, then a single-item divergence:
         // the shape of a lazily adopted branch pushing one commit.
@@ -279,7 +271,7 @@ mod tests {
         let remote_reads = Arc::new(AtomicUsize::new(0));
         let local = Blocks::in_catalog(catalog.clone());
         hydrate_divergence(
-            &subject,
+            &catalog,
             &base_root,
             &current_root,
             &CachingStore {
@@ -290,8 +282,8 @@ mod tests {
         )
         .await?;
 
-        let base = Index::at(subject.clone(), base_root);
-        let current = Index::at(subject, current_root);
+        let base = Index::at(catalog.clone(), base_root);
+        let current = Index::at(catalog, current_root);
         if let Err(error) = TreeDifference::compute(&base, &current, &local, &local).await {
             panic!("push's local-only tree differential must succeed after hydration: {error:?}");
         }

@@ -1,11 +1,12 @@
 //! The worker's [`EnvProvider`] — how the language server reaches
-//! the live branch of a document.
+//! the live source + env pair for a document.
 //!
 //! The language server defines the [`EnvProvider`] port and is
 //! handed one per request. The worker implements it: given a
 //! `(repo, branch)` pair (parsed by the language server from the
-//! document URI), it acquires the reactor's session and pairs its
-//! branch with the operator the session's operations take. A [`Repo::Profile`] repo resolves through the
+//! document URI), it acquires the reactor's session and pairs the
+//! branch (as a [`Source`]) with the operator the session's
+//! operations take. A [`Repo::Profile`] repo resolves through the
 //! reactor's profile handle rather than the named-repo namespace,
 //! so `/inspector` (which inspects the profile DB) reaches a live
 //! branch like any space does.
@@ -15,8 +16,8 @@
 //! `Server::handle_message`.
 
 use async_trait::async_trait;
-use dialog_repository::Branch;
 use tonk_language_server::{EnvProvider, Opened, Repo};
+use tonk_schema::query_source::Source;
 
 use crate::reactor::BranchSession;
 use crate::router::AppState;
@@ -42,8 +43,8 @@ impl EnvProvider for LspEnvProvider {
 
     async fn open(&self, repo: &Repo, branch: &str) -> Option<Self::Opened> {
         // Hold a read guard for the request's lifetime — the
-        // operator the branch is read through lives inside
-        // `TonkState`, and nothing is written, so concurrent
+        // operator the resolution chain takes lives inside
+        // `TonkState`, and resolution is read-only so concurrent
         // readers are fine.
         let guard = self.state.clone().read_owned().await;
         // The profile lives outside the named-repo namespace, so it
@@ -73,8 +74,8 @@ pub struct LiveEnvironment {
 impl Opened for LiveEnvironment {
     type Env = DefaultOperator;
 
-    fn branch(&self) -> &Branch {
-        self.session.handle()
+    fn source(&self) -> Source<'_> {
+        Source::from(self.session.handle())
     }
 
     fn env(&self) -> &Self::Env {

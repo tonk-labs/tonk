@@ -59,6 +59,4 @@ mod space_link;
 mod sync;
 mod telemetry;
 mod transfer;
-#[cfg(feature = "integration-tests")]
-mod untouched;
 mod update;

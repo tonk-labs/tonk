@@ -212,7 +212,7 @@ The crate's library side (see [`src/lib.rs`](./src/lib.rs)) provides the pieces 
 
 ### Routing
 
-The worker resolves paths through the profile library's `:page/path*` facts and
+The worker resolves paths through the profile library's `route!` records and
 mounts the selected model in `<tonk-site>`. The profile branch owns `/`,
 `/settings`, `/settings/link`, `/join` and `/inspector`. Space paths
 mount the selected repository and branch, with `/space/:space/*subject`
@@ -267,4 +267,4 @@ before a new space is allocated. Storage failures after allocation can leave an
 unfinished copy, reported through the existing creation receipt.
 
 The profile `space/create` command accepts an optional `copy-from` source DID
-(`:copy-from`), mutually exclusive with `seed`.
+(`xyz.tonk.command.create-space/copy-from`), mutually exclusive with `seed`.

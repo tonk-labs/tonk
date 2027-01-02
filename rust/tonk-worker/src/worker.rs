@@ -11,7 +11,7 @@ use crate::{
     LspHub,
     axum::{RequestConversion, ResponseConversion},
     bootstrap_profile,
-    router::{AppState, BridgeRegistry, ClientId, OwnPage, ViewBindings, api_router_with_state},
+    router::{AppState, BridgeRegistry, ClientId, ViewBindings, api_router_with_state},
 };
 use axum::{
     Router,
@@ -172,18 +172,6 @@ fn is_shared_asset(path: &str) -> bool {
     matches!(path, "/__tonk/bridge.js")
 }
 
-/// Whether a request is a navigation that would write. No page of tonk's
-/// makes one, so the worker answers none.
-fn navigates_to_write(navigates: bool, method: &str) -> bool {
-    navigates && !matches!(method, "GET" | "HEAD")
-}
-
-/// Whether a page made the request itself: `client` is the page it is from,
-/// and not the one that a navigation opens.
-fn is_of_a_page(navigates: bool, client: &str) -> bool {
-    !navigates && !client.is_empty()
-}
-
 /// Route the request through the axum router, apply response
 /// headers (CORS, client-id echo), and convert back to a browser
 /// `Response`.
@@ -196,7 +184,6 @@ async fn handle_via_router(
     router: Arc<Mutex<Router>>,
     browser_request: Request,
     client_id: String,
-    own: bool,
     lifetime: FetchLifetime,
     rewritten_path: Option<String>,
 ) -> Result<JsValue, JsValue> {
@@ -205,10 +192,6 @@ async fn handle_via_router(
         .await
         .map_err(JsValue::from)?;
 
-    // A guest's request is rewritten, or never gets here ([`route_for`]).
-    if own && rewritten_path.is_none() {
-        request.extensions_mut().insert(OwnPage);
-    }
     if let Some(new_path) = rewritten_path {
         let uri_string = match request.uri().query() {
             Some(q) => format!("{}?{}", new_path, q),
@@ -299,8 +282,7 @@ fn conversion_failure_response() -> Result<JsValue, JsValue> {
     .map(JsValue::from)
 }
 
-/// Synthesise the response of a request that the router does not get, such
-/// as a 404 for view clients hitting `/api/...`.
+/// Synthesise a 404 response for view clients hitting `/api/...`.
 ///
 /// The bridge is the only data plane an iframe gets; everything
 /// else is closed off so the iframe-side bug — "tried to fetch
@@ -308,18 +290,20 @@ fn conversion_failure_response() -> Result<JsValue, JsValue> {
 ///
 /// Only reachable at runtime from `on_fetch`, which is invoked
 /// exclusively in a WASM service-worker context.
-fn reject(status: u16, reason: &str) -> Result<JsValue, JsValue> {
+fn reject_404() -> Result<JsValue, JsValue> {
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     {
         let init = web_sys::ResponseInit::new();
-        init.set_status(status);
-        let response = web_sys::Response::new_with_opt_str_and_init(Some(reason), &init)?;
+        init.set_status(404);
+        let response = web_sys::Response::new_with_opt_str_and_init(
+            Some("view clients cannot reach /api/; use the bridge"),
+            &init,
+        )?;
         Ok(JsValue::from(response))
     }
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     {
-        let _ = (status, reason);
-        unreachable!("reject is only callable in a WASM service-worker context")
+        unreachable!("reject_404 is only callable in a WASM service-worker context")
     }
 }
 
@@ -612,17 +596,6 @@ mod route_for_tests {
             },
         );
         app_state
-    }
-
-    #[dialog_common::test]
-    fn it_takes_writes_from_pages_alone() {
-        for method in ["POST", "PUT", "DELETE", "PATCH"] {
-            assert!(navigates_to_write(true, method), "{method}");
-            assert!(!navigates_to_write(false, method), "{method}");
-        }
-        assert!(!navigates_to_write(true, "GET") && !navigates_to_write(true, "HEAD"));
-        assert!(is_of_a_page(false, "page"));
-        assert!(!is_of_a_page(true, "page") && !is_of_a_page(true, "") && !is_of_a_page(false, ""));
     }
 
     #[dialog_common::test]
@@ -1920,7 +1893,7 @@ pub(crate) async fn boot_state_with_profile_library(
 ///
 /// For a hosted peer, whose profile is a throwaway signing identity that
 /// is never synced or browsed: the bootstrap's commits and its
-/// `/library/profile.clj` fetch cost every open and serve nothing.
+/// `/library/profile.yaml` fetch cost every open and serve nothing.
 #[cfg(any(feature = "volatile-storage", test))]
 pub(crate) async fn boot_unbootstrapped_state(
     storage: Storage<DefaultSpace>,
@@ -1951,7 +1924,7 @@ async fn open_state(
             )
             .await?
     };
-    let reactor = crate::reactor_for(profile.credential().clone());
+    let reactor = crate::Reactor::new(profile.credential().clone());
     // Session construction reads branch reference cells, but no longer
     // walks or retains delegation content. Hydrating after a construction
     // failure cannot repair entropy, signing, or local reference errors;
@@ -2212,19 +2185,7 @@ impl TonkServiceWorker {
         let lsp = self.lsp.clone();
         let state = self.state.clone();
         future_to_promise(async move {
-            // Write the overlay while the query streams are still open. They
-            // are what keeps this worker alive: this runs in no event that
-            // extends its life, and the browser stops a worker with no work
-            // left once a successor waits, about 50 ms after its streams
-            // end, which is often before the write below has landed.
-            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-            let earlier = {
-                let overlays = state.read().await.reactor.export_overlays();
-                let earlier = crate::handoff::earlier().await;
-                crate::handoff::save(earlier.as_deref(), overlays).await;
-                earlier
-            };
-            // Latch query retirement before LSP shutdown. If
+            // Latch query retirement before the first independent await. If
             // LSP shutdown ran first, the successor could activate and clear
             // `registration.waiting` while query reconnects still saw this
             // generation as live. The reactor gate makes the latch and every
@@ -2236,15 +2197,14 @@ impl TonkServiceWorker {
                 tonk.retire();
                 overlays
             };
-            // Written again, for a row written since, and even when empty,
-            // so the successor finds a snapshot
+            // Written even when empty, so the successor finds a snapshot
             // whenever this worker announced one; the JS shim releases the
             // successor's activation once this promise resolves. Written
             // before the language-server stream is released: an open
             // stream is what keeps this worker alive, and a worker with
             // none left may be stopped before a later write lands.
             #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-            crate::handoff::save(earlier.as_deref(), overlays).await;
+            crate::handoff::save(overlays).await;
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
             drop(overlays);
             lsp.shutdown().await;
@@ -2297,10 +2257,6 @@ impl TonkServiceWorker {
         let client_id = event.client_id().unwrap_or_default();
         let resulting_client_id = event_resulting_client_id(&event);
 
-        let is_navigation = request.mode() == web_sys::RequestMode::Navigate;
-        let refused = navigates_to_write(is_navigation, &request.method());
-        let own = is_of_a_page(is_navigation, &client_id);
-
         // Prefer `clientId` (subresource fetches) over
         // `resultingClientId` (navigations). Exactly one is
         // populated for any fetch a service worker sees.
@@ -2311,6 +2267,8 @@ impl TonkServiceWorker {
         };
 
         let url = request.url();
+        let is_navigation = request.mode() == web_sys::RequestMode::Navigate;
+
         let path = url::Url::parse(&url)
             .map(|u| u.path().to_string())
             .unwrap_or_default();
@@ -2357,20 +2315,18 @@ impl TonkServiceWorker {
             crate::router::bridge::sweep_stale_clients(&state).await;
 
             match route_for(&path, &effective_client_id, &state).await {
-                Route::Handle { .. } if refused => reject(403, "a navigation writes nothing"),
                 Route::Handle { rewritten_path } => {
                     handle_via_router(
                         router,
                         request,
                         effective_client_id,
-                        own,
                         routed_lifetime,
                         rewritten_path,
                     )
                     .await
                 }
                 Route::Passthrough => passthrough(request, is_navigation).await,
-                Route::Reject => reject(404, "view clients cannot reach /api/; use the bridge"),
+                Route::Reject => reject_404(),
             }
         });
         // Register the response synchronously so handlers may add further
@@ -2502,14 +2458,7 @@ impl TonkServiceWorker {
         future_to_promise(async move {
             if offline {
                 crate::router::mark_offline(&state).await;
-                return Ok(JsValue::UNDEFINED);
-            }
-            // A space that waits for its server to be moved is tried now, and
-            // not when the time between two tries is over.
-            for branch in state.read().await.reactor.cached_branch_states() {
-                branch.hurry();
-            }
-            if scheduler.may_drain(js_sys::Date::now(), pending_local_work(&state).await) {
+            } else if scheduler.may_drain(js_sys::Date::now(), pending_local_work(&state).await) {
                 scheduler.begin_drain();
                 crate::router::drain_sync(&state).await;
                 scheduler.end_drain(js_sys::Date::now());
@@ -2535,18 +2484,6 @@ impl TonkServiceWorker {
                 crate::router::drain_sync(&state).await;
                 scheduler.end_drain(js_sys::Date::now());
             }
-            Ok(JsValue::UNDEFINED)
-        })
-    }
-
-    /// A page opened and listens: say to it what a newer version of tonk gave
-    /// its library, which may have been found before.
-    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-    #[wasm_bindgen(js_name = "onlistening")]
-    pub fn on_listening(&self) -> Promise {
-        let state = self.state.clone();
-        future_to_promise(async move {
-            crate::router::tell_later_libraries(&*state.read().await);
             Ok(JsValue::UNDEFINED)
         })
     }
@@ -2922,7 +2859,7 @@ mod native_host_tests {
         );
         let repository: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         let key = repository["name"].as_str().expect("routing key");
-        let document = "(concept :host/example :the example.host/title :as text)\n(assert (urn:host:record :host/example \"Shared worker\"))";
+        let document = "concept!: &host-example\n  with:\n    title: { the: example.host/title, as: text, description: Test title }\nhost-example!:\n  this: urn:host:record\n  title: Shared worker\n";
         let evaluated = router
             .clone()
             .oneshot(
@@ -2946,8 +2883,8 @@ mod native_host_tests {
             String::from_utf8_lossy(&bytes)
         );
         for document in [
-            "(:library/install! {:component tonk:library/notebook :time 1.0})",
-            "(assert (urn:host:notebook :notebook/title \"General commands\"))\n(:block/edit! {:subject urn:host:block :notebook urn:host:notebook :source \"Written through the shared worker\"})",
+            "library/install!:\n  component: tonk:library/notebook\n  time: 1.0\n",
+            "notebook/named!:\n  this: urn:host:notebook\n  title: General commands\nblock/edit!:\n  subject: urn:host:block\n  notebook: urn:host:notebook\n  source: Written through the shared worker\n",
         ] {
             let response = router
                 .clone()
@@ -2986,9 +2923,7 @@ mod native_host_tests {
                         "/api/repository/{key}/branch/main/evaluate?transact=false"
                     ))
                     .header("content-type", "text/plain")
-                    .body(::axum::body::Body::from(
-                        "(select (?block :block/source ?source))",
-                    ))
+                    .body(::axum::body::Body::from("notebook/block:\n"))
                     .unwrap(),
             )
             .await

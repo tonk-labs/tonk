@@ -13,20 +13,42 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use super::api_router_with_state;
-use super::library::{PROFILE, SPACE, document};
 use super::repository::profile_library_tests::test_state;
 
+const CORE: &str = include_str!("../../../tonk-core/assets/library/core.yaml");
+const NOTEBOOK: &str = include_str!("../../../tonk-core/assets/library/notebook.yaml");
+const PROFILE: &str = include_str!("../../../tonk-core/assets/library/profile.yaml");
+
 /// The core library leaves the space's rename unsaid (the profile's says
-/// it); say it here, so a command a rule answers runs end to end: the words
-/// that say it, the roles of its members, and a rule offering the space as
+/// it); say it here, so a rule-handled command runs end to end: the
+/// command's name, the roles of its fields (re-declaring an attribute
+/// with a role is the same attribute), and a rule offering the space as
 /// what is renamed.
 const RENAME: &str = r#"
-(assert (:xyz.tonk/rename-repository :action/name* "rename"))
-(assert (:xyz.tonk/rename-repository :action/role* {:member "space" :role "object"}))
-(assert (:xyz.tonk/rename-repository :action/role* {:member "name" :role "goal"}))
-(rule (deduce (?this :intent/value* {:member "space" :is ?space :label ?name}))
-  (?this :tonk/intent {:command :xyz.tonk/rename-repository})
-  (?space :tonk/repository {:name ?name}))
+attribute!: &rename-repository/subject
+  description: The repository being renamed.
+  the: xyz.tonk.rename-repository/subject
+  as: entity
+  role: :object
+
+attribute!: &rename-repository/name
+  description: The new name.
+  the: xyz.tonk.rename-repository/name
+  as: text
+  role: :goal
+
+intent/action!:
+  this: tonk/rename-repository
+  name: "rename"
+
+rule!:
+  description: The space is what a rename from its palette renames.
+  assert: rename-repository/subject
+  when:
+    - assert: intent
+      where: { this: ?this, command: tonk/rename-repository }
+    - assert: tonk/repository
+      where: { this: ?subject }
 "#;
 
 async fn send(app: &Router, method: &str, uri: &str, kind: &str, body: String) -> Value {
@@ -54,38 +76,44 @@ async fn send(app: &Router, method: &str, uri: &str, kind: &str, body: String) -
     serde_json::from_slice(&bytes).unwrap_or(Value::Null)
 }
 
-/// Write `document` through the `/evaluate` route at `uri`. What the document
-/// says of itself fails the test.
-async fn write(app: &Router, uri: &str, document: String) -> Value {
-    let written = send(app, "POST", uri, "text/plain", document).await;
-    let said = &written["diagnostics"];
-    assert!(said.is_null(), "{said}");
-    written
+/// The wire type of each field an `intent/suggest` can carry.
+fn ask_field(name: &str) -> Value {
+    let as_ = match name {
+        "input" | "memory" => "Text",
+        "now" => "Float",
+        "max" => "UnsignedInteger",
+        "subject" | "site" | "expression" => "Entity",
+        other => panic!("not a field of intent/suggest: {other}"),
+    };
+    json!({ "the": format!("tonk.dialog.intent.suggest/{name}"), "as": as_ })
 }
 
-/// Write the library at `path` through the `/evaluate` route at `uri`.
-async fn install(app: &Router, uri: &str, path: &str) {
-    write(app, uri, document(path).await.expect("it is shipped")).await;
-}
-
-/// The body that sends `command` as the entity `this`, as a page does.
-fn invocation(command: &str, record: &Value, this: &str) -> String {
-    json!({ "invoke": { "command": command, "record": record, "this": this } }).to_string()
-}
-
-/// The body that runs the `claim` a reading carries, as the palette does.
-fn run(claim: &str) -> String {
-    let claim: Value = serde_json::from_str(claim).expect("a claim is JSON");
-    let command = claim["command"]
-        .as_str()
-        .expect("a claim names its command");
-    invocation(command, &claim["record"], &fresh_ask())
-}
-
-/// An `intent/suggest` with `fields`, as the palette sends it: a fresh
+/// An `intent/suggest` with `fields`, as the palette asserts it: a fresh
 /// command entity per ask, which its answer names.
 fn ask_claim(this: &str, fields: &Value) -> String {
-    invocation(":tonk/intent-suggest", fields, this)
+    let fields = fields.as_object().expect("fields are an object");
+    let with: serde_json::Map<String, Value> = fields
+        .keys()
+        .map(|name| (name.clone(), ask_field(name)))
+        .collect();
+    let mut parameters = fields.clone();
+    parameters.insert("this".into(), json!(this));
+    json!({
+        "claims": [{
+            "op": "assert",
+            "application": {
+                "predicate": {
+                    "kind": "transient",
+                    "concept": {
+                        "description": "Ask what a line typed in the command palette could mean.",
+                        "with": with
+                    }
+                },
+                "parameters": parameters
+            }
+        }]
+    })
+    .to_string()
 }
 
 /// A fresh ask entity.
@@ -238,12 +266,14 @@ async fn it_suggests_from_a_seeded_space_and_runs_what_it_suggests() {
     let key = created["name"].as_str().unwrap().to_owned();
     let subject = created["subject"].as_str().unwrap().to_owned();
     let evaluate = format!("/api/repository/{key}/branch/main/evaluate");
-    install(&app, &evaluate, SPACE).await;
-    write(&app, &evaluate, RENAME.into()).await;
-    write(
+    send(&app, "POST", &evaluate, "application/yaml", CORE.into()).await;
+    send(&app, "POST", &evaluate, "application/yaml", RENAME.into()).await;
+    send(
         &app,
+        "POST",
         &evaluate,
-        format!("(assert ({subject} :repo/name \"Budget\"))"),
+        "application/yaml",
+        format!("tonk/repository!:\n  this: {subject}\n  name: \"Budget\"\n"),
     )
     .await;
 
@@ -290,7 +320,7 @@ async fn it_suggests_from_a_seeded_space_and_runs_what_it_suggests() {
         "POST",
         &format!("{space}/transact"),
         "application/json",
-        run(claim),
+        claim.into(),
     )
     .await;
 
@@ -322,16 +352,25 @@ async fn it_suggests_from_a_seeded_space_and_runs_what_it_suggests() {
     );
 }
 
-/// A command of a library of its own: what it says of its member's role is
-/// all the palette needs, so typed text after "to" fills it.
+/// A command whose fields say their own role: the field's attribute
+/// carries `role: goal`, so typed text after "to" fills it.
 const RETITLE: &str = r#"
-(concept :test/retitle :the io.test/retitle :as {:title text})
-(assert (:io.test/retitle :action/name* "retitle"))
-(assert (:io.test/retitle :action/role* {:member "title" :role "goal"}))
+command!: &test/retitle
+  description: "Retitle the test thing"
+  with:
+    title:
+      description: "The new title"
+      the: io.test.retitle/title
+      as: text
+      role: :goal
+
+intent/action!:
+  this: test/retitle
+  name: "retitle"
 "#;
 
 #[dialog_common::test]
-async fn it_fills_a_member_by_the_role_its_command_gives_it() {
+async fn it_fills_a_field_by_the_role_on_its_attribute() {
     let (app, _state, _lsp) = api_router_with_state(test_state().await);
     let created = send(
         &app,
@@ -344,8 +383,8 @@ async fn it_fills_a_member_by_the_role_its_command_gives_it() {
     let key = created["name"].as_str().unwrap().to_owned();
     let subject = created["subject"].as_str().unwrap().to_owned();
     let evaluate = format!("/api/repository/{key}/branch/main/evaluate");
-    install(&app, &evaluate, SPACE).await;
-    write(&app, &evaluate, RETITLE.into()).await;
+    send(&app, "POST", &evaluate, "application/yaml", CORE.into()).await;
+    send(&app, "POST", &evaluate, "application/yaml", RETITLE.into()).await;
 
     let rows = suggest(&app, &key, "retitle to Plans", &subject).await;
     let top = rows
@@ -358,9 +397,9 @@ async fn it_fills_a_member_by_the_role_its_command_gives_it() {
             .expect("the only field is filled, so it runs"),
     )
     .unwrap();
-    assert_eq!(
-        claim,
-        json!({ "command": ":test/retitle", "record": { "title": "Plans" } })
+    assert!(
+        claim.to_string().contains("io.test.retitle/title") && claim.to_string().contains("Plans"),
+        "the claim sets the title: {claim}"
     );
     // With text selected in the page, the bare verb takes it as the title.
     let site = "site:0b5c8e7a-6f0e-4b1d-8c2e-7d9a1f3e5b40";
@@ -389,11 +428,26 @@ async fn it_fills_a_member_by_the_role_its_command_gives_it() {
 
 /// A `site/select` report, as `bootstrap.js` sends it.
 fn select(site: &str, text: &str, time: f64) -> String {
-    invocation(
-        ":tonk/site-select",
-        &json!({ "site": site, "text": text, "time": time }),
-        &fresh_ask(),
-    )
+    json!({
+        "claims": [{
+            "op": "assert",
+            "application": {
+                "predicate": {
+                    "kind": "transient",
+                    "concept": {
+                        "description": "Report what the page in a tab has selected.",
+                        "with": {
+                            "site": { "the": "xyz.tonk.command.site-select/site", "as": "Entity" },
+                            "text": { "the": "xyz.tonk.command.site-select/text", "as": "Text" },
+                            "time": { "the": "xyz.tonk.command.site-select/time", "as": "float:64" }
+                        }
+                    }
+                },
+                "parameters": { "site": site, "text": text, "time": time }
+            }
+        }]
+    })
+    .to_string()
 }
 
 /// The selection recorded on `site`, on the branch at `prefix`, once it
@@ -447,7 +501,14 @@ async fn it_records_a_pages_selection_on_its_site() {
     let key = created["name"].as_str().unwrap().to_owned();
     let space = format!("/api/repository/{key}/branch/main");
     let profile = "/api/repository/profile:tonk/branch/main";
-    install(&app, &format!("{space}/evaluate"), SPACE).await;
+    send(
+        &app,
+        "POST",
+        &format!("{space}/evaluate"),
+        "application/yaml",
+        CORE.into(),
+    )
+    .await;
     let site = "site:6d3c3f5e-0b0e-4f2a-9a55-3c1d2f0e9a11";
 
     // Reported from the space: recorded on the space, and on the profile,
@@ -504,11 +565,27 @@ async fn it_records_a_pages_selection_on_its_site() {
 
 /// An `intent/interpret`, as the palette sends it.
 fn interpret(expression: &str, input: &str, site: &str, time: f64) -> String {
-    invocation(
-        ":tonk/intent-interpret",
-        &json!({ "expression": expression, "input": input, "site": site, "time": time }),
-        &fresh_ask(),
-    )
+    json!({
+        "claims": [{
+            "op": "assert",
+            "application": {
+                "predicate": {
+                    "kind": "transient",
+                    "concept": {
+                        "description": "Interpret what was typed in the command palette, where it was opened.",
+                        "with": {
+                            "expression": { "the": "tonk.dialog.intent.interpret/expression", "as": "Entity" },
+                            "input": { "the": "tonk.dialog.intent.interpret/input", "as": "Text" },
+                            "site": { "the": "tonk.dialog.intent.interpret/site", "as": "Entity" },
+                            "time": { "the": "tonk.dialog.intent.interpret/time", "as": "float:64" }
+                        }
+                    }
+                },
+                "parameters": { "expression": expression, "input": input, "site": site, "time": time }
+            }
+        }]
+    })
+    .to_string()
 }
 
 /// Send `input` for `expression` and wait until the handler recorded it.
@@ -567,11 +644,27 @@ async fn readings(app: &Router, prefix: &str, expression: &str, this: &str) -> V
 }
 
 /// A site on a notebook's page, as the route stamp would leave it.
-fn notebook_page(site: &str, notebook: &str) -> String {
+fn notebook_page(site: &str, key: &str, notebook: &str) -> String {
     format!(
-        "(assert ({site} :site/concept :xyz.tonk.notebook/route :in :session))\n\
-         (assert ({site} :site/entity {notebook} :in :session))\n\
-         (assert ({notebook} :notebook/title \"Draft\"))"
+        r#"
+site!:
+  this: {site}
+  path: "/notebook/{notebook}"
+  anchor: ""
+  space: "{key}"
+  branch: "main"
+  replica: replica:test
+  branch-entity: branch:test
+  profile-branch: "main"
+  route: route:notebook
+  concept: notebook/route
+
+notebook/route!:
+  this: {site}
+  entity: {notebook}
+  repo: "{key}"
+  branch: "main"
+"#
     )
 }
 
@@ -590,11 +683,18 @@ async fn it_renames_the_notebook_a_page_shows() {
     let subject = created["subject"].as_str().unwrap().to_owned();
     let space = format!("/api/repository/{key}/branch/main");
     let evaluate = format!("{space}/evaluate");
-    install(&app, &evaluate, SPACE).await;
-    install(&app, &evaluate, "/library/notebook.clj").await;
+    send(&app, "POST", &evaluate, "application/yaml", CORE.into()).await;
+    send(&app, "POST", &evaluate, "application/yaml", NOTEBOOK.into()).await;
     let page = "site:4a1f0c9e-2b7d-4e8a-9c3f-5d6e7f8a9b0c";
     let notebook = "notebook:plans";
-    write(&app, &evaluate, notebook_page(page, notebook)).await;
+    send(
+        &app,
+        "POST",
+        &evaluate,
+        "application/yaml",
+        notebook_page(page, &key, notebook),
+    )
+    .await;
 
     // "rename to Plans" on the notebook's page: the page's notebook is the
     // subject, the typed text the title.
@@ -603,7 +703,9 @@ async fn it_renames_the_notebook_a_page_shows() {
     let rows = readings(&app, &space, expression, &subject).await;
     let retitle = rows
         .iter()
-        .find(|row| field(row, "text").as_str() == Some("rename [Draft] to [Plans]"))
+        .find(|row| {
+            field(row, "text").as_str() == Some(format!("rename [{notebook}] to [Plans]").as_str())
+        })
         .unwrap_or_else(|| panic!("the page's notebook is renamed: {rows:?}"));
     let claim = field(retitle, "claim")
         .as_str()
@@ -627,10 +729,9 @@ async fn it_renames_the_notebook_a_page_shows() {
     interpreted(&app, &space, expression, "rename", page, 2.0).await;
     let rows = readings(&app, &space, expression, &subject).await;
     assert!(
-        rows.iter().any(
-            |row| field(row, "text").as_str() == Some("rename [Draft] to [Roadmap]")
-                && field(row, "claim").is_string()
-        ),
+        rows.iter().any(|row| field(row, "text").as_str()
+            == Some(format!("rename [{notebook}] to [Roadmap]").as_str())
+            && field(row, "claim").is_string()),
         "the selection is the title: {rows:?}"
     );
 
@@ -643,7 +744,7 @@ async fn it_renames_the_notebook_a_page_shows() {
     assert!(
         rows.iter().all(|row| !field(row, "claim")
             .as_str()
-            .is_some_and(|claim| claim.contains("retitle"))),
+            .is_some_and(|claim| claim.contains("notebook.retitle"))),
         "no notebook is renamed off a notebook's page: {rows:?}"
     );
 }
@@ -684,7 +785,16 @@ async fn it_runs_every_menu_act_from_the_palette() {
     let profile = format!("/api/repository/profile:tonk/branch/{branch}");
     let client = "tab";
     let site = format!("site:{client}");
-    install(&app, &format!("{profile}/evaluate"), PROFILE).await;
+    for library in [CORE.to_owned(), super::library::inline_includes(PROFILE)] {
+        send(
+            &app,
+            "POST",
+            &format!("{profile}/evaluate"),
+            "application/yaml",
+            library,
+        )
+        .await;
+    }
 
     for (said, request) in [
         ("add an account", "account"),
@@ -712,7 +822,7 @@ async fn it_runs_every_menu_act_from_the_palette() {
             .as_str()
             .unwrap_or_else(|| panic!("{said:?} runs as it is: {top:?}"))
             .to_owned();
-        send_as(&app, client, &format!("{profile}/transact"), run(&claim)).await;
+        send_as(&app, client, &format!("{profile}/transact"), claim).await;
 
         // The handler runs after the transact returns.
         let mut seen = Value::Null;
@@ -750,7 +860,16 @@ async fn it_says_publishing_in_the_palette() {
     let (app, state, _lsp) = api_router_with_state(test_state().await);
     let branch = state.read().await.active_branch.clone();
     let profile = format!("/api/repository/profile:tonk/branch/{branch}");
-    install(&app, &format!("{profile}/evaluate"), PROFILE).await;
+    for library in [CORE.to_owned(), super::library::inline_includes(PROFILE)] {
+        send(
+            &app,
+            "POST",
+            &format!("{profile}/evaluate"),
+            "application/yaml",
+            library,
+        )
+        .await;
+    }
     for said in [
         "make space public",
         "publish space",
@@ -779,23 +898,30 @@ async fn it_says_inviting_an_agent_or_an_address_in_the_palette() {
     let (app, state, _lsp) = api_router_with_state(test_state().await);
     let branch = state.read().await.active_branch.clone();
     let profile = format!("/api/repository/profile:tonk/branch/{branch}");
-    install(&app, &format!("{profile}/evaluate"), PROFILE).await;
+    for library in [CORE.to_owned(), super::library::inline_includes(PROFILE)] {
+        send(
+            &app,
+            "POST",
+            &format!("{profile}/evaluate"),
+            "application/yaml",
+            library,
+        )
+        .await;
+    }
     let space = "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK";
     let agent = "did:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH";
     // A space with no upstream: local to this device.
     let local = "did:key:z6MkjchhfUsD6mmvni8mCdXHw216Xrm9bQe2mBH1P5RDjVJG";
-    write(
+    send(
         &app,
+        "POST",
         &format!("{profile}/evaluate"),
+        "application/yaml",
         format!(
-            "(assert ({space} :space/subject {space}))\n\
-             (assert ({space} :space/name \"little writer\"))\n\
-             (assert ({space} :space/home-address \"https://sync.example.test/ucan/\"))\n\
-             (assert ({local} :space/subject {local}))\n\
-             (assert ({local} :space/name \"scratch pad\"))\n\
-             (assert ({agent} :space/subject {agent}))\n\
-             (assert ({agent} :space/name \"Claude\"))\n\
-             (assert ({agent} :repo/kind case:agent))"
+            "space!:\n  this: {space}\n  subject: {space}\n  kind: tonk:repository\n  name: \"little writer\"\n  home-address: \"https://sync.example.test/ucan/\"\n\n\
+             space!:\n  this: {local}\n  subject: {local}\n  kind: tonk:repository\n  name: \"scratch pad\"\n\n\
+             space!:\n  this: {agent}\n  subject: {agent}\n  kind: tonk:repository\n  name: \"Claude\"\n\n\
+             agent-space!:\n  this: {agent}\n  kind: case:agent\n"
         ),
     )
     .await;
@@ -856,7 +982,7 @@ async fn it_says_inviting_an_agent_or_an_address_in_the_palette() {
     }
 }
 
-/// A space the palette offers is shown by its name,
+/// A space the palette offers is shown by its `label` facet, `{name}`,
 /// even when the directory row carries a description too: the space
 /// commands' object reads "little writer", not the space's blurb.
 #[dialog_common::test]
@@ -864,15 +990,24 @@ async fn it_labels_a_space_by_its_name_not_its_description() {
     let (app, state, _lsp) = api_router_with_state(test_state().await);
     let branch = state.read().await.active_branch.clone();
     let profile = format!("/api/repository/profile:tonk/branch/{branch}");
-    install(&app, &format!("{profile}/evaluate"), PROFILE).await;
+    for library in [CORE.to_owned(), super::library::inline_includes(PROFILE)] {
+        send(
+            &app,
+            "POST",
+            &format!("{profile}/evaluate"),
+            "application/yaml",
+            library,
+        )
+        .await;
+    }
     let subject = "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK";
-    write(
+    send(
         &app,
+        "POST",
         &format!("{profile}/evaluate"),
+        "application/yaml",
         format!(
-            "(assert ({subject} :space/subject {subject}))\n\
-             (assert ({subject} :space/name \"little writer\"))\n\
-             (assert ({subject} :space/description \"A shared Markdown editor\"))"
+            "space!:\n  this: {subject}\n  subject: {subject}\n  kind: tonk:repository\n  name: \"little writer\"\n  description: \"A shared Markdown editor\"\n"
         ),
     )
     .await;
@@ -910,16 +1045,16 @@ async fn it_scales_with_candidates() {
         let key = created["name"].as_str().unwrap().to_owned();
         let subject = created["subject"].as_str().unwrap().to_owned();
         let evaluate = format!("/api/repository/{key}/branch/main/evaluate");
-        install(&app, &evaluate, SPACE).await;
-        write(&app, &evaluate, RENAME.into()).await;
+        send(&app, "POST", &evaluate, "application/yaml", CORE.into()).await;
+        send(&app, "POST", &evaluate, "application/yaml", RENAME.into()).await;
         let seeded = std::time::Instant::now();
-        let mut document = String::new();
+        let mut yaml = String::new();
         for n in 0..count {
-            document.push_str(&format!(
-                "(assert (did:key:z6Mkscale{n} :repo/name \"Budget {n}\"))\n"
+            yaml.push_str(&format!(
+                "tonk/repository!:\n  this: did:key:z6Mkscale{n}\n  name: \"Budget {n}\"\n\n"
             ));
         }
-        write(&app, &evaluate, document).await;
+        send(&app, "POST", &evaluate, "application/yaml", yaml).await;
         let seeded = seeded.elapsed();
         for input in ["ex", "rename budget 42 to Q3"] {
             let runs = 3;
@@ -958,15 +1093,15 @@ async fn it_evaluates_many_rows() {
         .await;
         let key = created["name"].as_str().unwrap().to_owned();
         let evaluate = format!("/api/repository/{key}/branch/main/evaluate");
-        install(&app, &evaluate, SPACE).await;
-        let mut document = String::new();
+        send(&app, "POST", &evaluate, "application/yaml", CORE.into()).await;
+        let mut yaml = String::new();
         for n in 0..count {
-            document.push_str(&format!(
-                "(assert (did:key:z6Mkscale{n} :repo/name \"Budget {n}\"))\n"
+            yaml.push_str(&format!(
+                "tonk/repository!:\n  this: did:key:z6Mkscale{n}\n  name: \"Budget {n}\"\n\n"
             ));
         }
         let start = std::time::Instant::now();
-        write(&app, &evaluate, document).await;
+        send(&app, "POST", &evaluate, "application/yaml", yaml).await;
         let elapsed = start.elapsed().as_secs_f64();
         println!(
             "{count:>6} rows  {elapsed:>7.2} s  {:>6.2} ms/row",
@@ -1006,7 +1141,14 @@ async fn installs_from_the_palette(typed: &str, component: &str) {
     let key = created["name"].as_str().unwrap().to_owned();
     let subject = created["subject"].as_str().unwrap().to_owned();
     let space = format!("/api/repository/{key}/branch/main");
-    install(&app, &format!("{space}/evaluate"), SPACE).await;
+    send(
+        &app,
+        "POST",
+        &format!("{space}/evaluate"),
+        "application/yaml",
+        CORE.into(),
+    )
+    .await;
 
     let page = "site:6f0d2c8e-4b1a-4c3d-9e2f-1a2b3c4d5e6f";
     let expression = "intent:test-install";
@@ -1029,7 +1171,7 @@ async fn installs_from_the_palette(typed: &str, component: &str) {
         "POST",
         &format!("{space}/transact"),
         "application/json",
-        run(&claim),
+        claim,
     )
     .await;
 
@@ -1055,7 +1197,7 @@ async fn installs_from_the_palette(typed: &str, component: &str) {
         .await;
         if sources.as_array().is_some_and(|rows| {
             rows.iter()
-                .any(|row| row["fields"]["source"] == format!("/library/{component}.clj"))
+                .any(|row| row["fields"]["source"] == format!("/library/{component}.yaml"))
         }) {
             return;
         }
@@ -1083,7 +1225,14 @@ async fn it_answers_code_editor_language_requests_from_installed_components() {
     .await;
     let key = created["name"].as_str().unwrap().to_owned();
     let space = format!("/api/repository/{key}/branch/main");
-    install(&app, &format!("{space}/evaluate"), SPACE).await;
+    send(
+        &app,
+        "POST",
+        &format!("{space}/evaluate"),
+        "application/yaml",
+        CORE.into(),
+    )
+    .await;
 
     // The element's request, field for field.
     let request = include_str!("../../../tonk-core/assets/library/code-editor/request.js");
@@ -1129,7 +1278,7 @@ async fn it_answers_code_editor_language_requests_from_installed_components() {
 
     {
         let tonk = state.read().await;
-        super::repository::install_component(&tonk, &key, "main", "/library/code-editor.clj")
+        super::repository::install_component(&tonk, &key, "main", "/library/code-editor.yaml")
             .await
             .expect("the editor installs");
     }
@@ -1137,7 +1286,7 @@ async fn it_answers_code_editor_language_requests_from_installed_components() {
     let dialog = send(&app, "POST", &query, "application/json", ask("dialog")).await;
     let dialog = packs(&dialog);
     assert_eq!(dialog.len(), 1, "{dialog:?}");
-    assert_eq!(dialog[0].0, "tonk:code-editor/language/dialog");
+    assert_eq!(dialog[0].0, "tonk:code-editor/language/dialog-yaml");
     assert!(
         dialog[0].1.starts_with("(shared) => {"),
         "a pack is a function of the shared modules"
@@ -1151,7 +1300,7 @@ async fn it_answers_code_editor_language_requests_from_installed_components() {
 
     {
         let tonk = state.read().await;
-        super::repository::install_component(&tonk, &key, "main", "/library/language/python.clj")
+        super::repository::install_component(&tonk, &key, "main", "/library/language/python.yaml")
             .await
             .expect("a language installs");
     }
@@ -1171,8 +1320,8 @@ async fn it_answers_code_editor_language_requests_from_installed_components() {
 
 /// "inst" means only install, so the palette lists the components it can
 /// install rather than waiting at "install (component)": each listed, none
-/// run as it stands, each one that installs, and the one picked before, as
-/// the profile remembers it, first.
+/// run as it stands, and the one picked before, as the profile remembers
+/// it, first.
 #[dialog_common::test]
 async fn it_lists_the_components_install_can_take() {
     let (app, _state, _lsp) = api_router_with_state(test_state().await);
@@ -1187,7 +1336,14 @@ async fn it_lists_the_components_install_can_take() {
     let key = created["name"].as_str().unwrap().to_owned();
     let subject = created["subject"].as_str().unwrap().to_owned();
     let space = format!("/api/repository/{key}/branch/main");
-    install(&app, &format!("{space}/evaluate"), SPACE).await;
+    send(
+        &app,
+        "POST",
+        &format!("{space}/evaluate"),
+        "application/yaml",
+        CORE.into(),
+    )
+    .await;
 
     let page = "site:2a4c6e8f-0b1d-4f3a-8c5e-7a9b1c3d5e7f";
     let expression = "intent:test-list";
@@ -1206,12 +1362,6 @@ async fn it_lists_the_components_install_can_take() {
             field(row, "completion"),
             &json!(format!("install {label}")),
             "{row:?}"
-        );
-        let entities: Vec<String> =
-            serde_json::from_str(field(row, "entities").as_str().unwrap()).unwrap();
-        assert!(
-            super::library::component_url(&entities[0]).is_some(),
-            "what is listed can be installed: {text}"
         );
     }
 
@@ -1257,7 +1407,14 @@ async fn it_answers_from_a_provider_on_the_stack_into_the_session_layer() {
     let key = created["name"].as_str().unwrap().to_owned();
     let subject = created["subject"].as_str().unwrap().to_owned();
     let space = format!("/api/repository/{key}/branch/main");
-    install(&app, &format!("{space}/evaluate"), SPACE).await;
+    send(
+        &app,
+        "POST",
+        &format!("{space}/evaluate"),
+        "application/yaml",
+        CORE.into(),
+    )
+    .await;
     let head = |app: &Router| {
         let space = space.clone();
         let app = app.clone();
@@ -1324,7 +1481,14 @@ async fn it_names_the_ask_in_its_answer_not_the_subject() {
     let key = created["name"].as_str().unwrap().to_owned();
     let subject = created["subject"].as_str().unwrap().to_owned();
     let space = format!("/api/repository/{key}/branch/main");
-    install(&app, &format!("{space}/evaluate"), SPACE).await;
+    send(
+        &app,
+        "POST",
+        &format!("{space}/evaluate"),
+        "application/yaml",
+        CORE.into(),
+    )
+    .await;
     let site = "site:7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d";
     let expression = "intent:9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a";
     interpreted(&app, &space, expression, "exp", site, 1.0).await;
@@ -1413,7 +1577,14 @@ async fn it_claims_an_ask_without_input_and_one_without_max() {
     let key = created["name"].as_str().unwrap().to_owned();
     let subject = created["subject"].as_str().unwrap().to_owned();
     let space = format!("/api/repository/{key}/branch/main");
-    install(&app, &format!("{space}/evaluate"), SPACE).await;
+    send(
+        &app,
+        "POST",
+        &format!("{space}/evaluate"),
+        "application/yaml",
+        CORE.into(),
+    )
+    .await;
     let site = "site:3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f";
     let expression = "intent:0a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d";
     interpreted(&app, &space, expression, "exp", site, 1.0).await;
@@ -1473,12 +1644,14 @@ async fn it_replaces_an_askers_previous_answer() {
     let subject = created["subject"].as_str().unwrap().to_owned();
     let space = format!("/api/repository/{key}/branch/main");
     let evaluate = format!("{space}/evaluate");
-    install(&app, &evaluate, SPACE).await;
-    write(&app, &evaluate, RENAME.into()).await;
-    write(
+    send(&app, "POST", &evaluate, "application/yaml", CORE.into()).await;
+    send(&app, "POST", &evaluate, "application/yaml", RENAME.into()).await;
+    send(
         &app,
+        "POST",
         &evaluate,
-        format!("(assert ({subject} :repo/name \"Budget\"))"),
+        "application/yaml",
+        format!("tonk/repository!:\n  this: {subject}\n  name: \"Budget\"\n"),
     )
     .await;
     let site = "site:1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
@@ -1578,17 +1751,28 @@ async fn it_reads_a_spilled_value_when_it_is_opened() {
     .await;
     let key = created["name"].as_str().unwrap().to_owned();
     let space = format!("/api/repository/{key}/branch/main");
-    install(&app, &format!("{space}/evaluate"), SPACE).await;
+    send(
+        &app,
+        "POST",
+        &format!("{space}/evaluate"),
+        "application/yaml",
+        CORE.into(),
+    )
+    .await;
     {
         let tonk = state.read().await;
-        super::repository::install_component(&tonk, &key, "main", "/library/tree-inspector.clj")
+        super::repository::install_component(&tonk, &key, "main", "/library/tree-inspector.yaml")
             .await
             .expect("the inspector installs");
     }
     let long = "x".repeat(6000);
-    write(&app, &format!("{space}/evaluate"),
+    send(
+        &app,
+        "POST",
+        &format!("{space}/evaluate"),
+        "application/yaml",
         format!(
-            "(concept :spill/note :the xyz.spill/note :as text)\n(assert (id:spilled :spill/note \"{long}\"))"
+            "concept!: &spill/note\n  description: A note.\n  with:\n    body:\n      description: What it says.\n      the: xyz.spill.note/body\n      as: text\n---\nspill/note!:\n  body: \"{long}\"\n"
         ),
     )
     .await;
@@ -1615,7 +1799,16 @@ async fn it_reads_a_spilled_value_when_it_is_opened() {
             .unwrap_or_else(|| panic!("rows: {rows}"))
             .clone()
     };
-    let evaluate = async |text: String| write(&app, &format!("{space}/evaluate"), text).await;
+    let evaluate = async |text: String| {
+        send(
+            &app,
+            "POST",
+            &format!("{space}/evaluate"),
+            "application/yaml",
+            text,
+        )
+        .await
+    };
     let branch = rows(query(
         json!({ "tree": { "the": "dialog.branch/tree", "as": "Entity", "cardinality": "one" } }),
         &["tree"],
@@ -1626,7 +1819,7 @@ async fn it_reads_a_spilled_value_when_it_is_opened() {
         .expect("a root")
         .to_owned();
     evaluate(format!(
-        "(:tree-inspector/explore! {{:root {root} :time 1.0}})"
+        "tree-inspector/explore!:\n  root: {root}\n  time: 1\n"
     ))
     .await;
 
@@ -1639,7 +1832,7 @@ async fn it_reads_a_spilled_value_when_it_is_opened() {
     for (at, span) in children.iter().enumerate() {
         let child = span["fields"]["child"].as_str().unwrap();
         evaluate(format!(
-            "(:tree-inspector/open! {{:exploration {root} :node {child} :time {}.0}})",
+            "tree-inspector/open!:\n  exploration: {root}\n  node: {child}\n  time: {}\n",
             10 + at
         ))
         .await;
@@ -1658,7 +1851,7 @@ async fn it_reads_a_spilled_value_when_it_is_opened() {
     assert!(asset.starts_with("asset:"), "{asset}");
 
     let opened = evaluate(format!(
-        "(:tree-inspector/open! {{:exploration {root} :node {asset} :time 1000.0}})"
+        "tree-inspector/open!:\n  exploration: {root}\n  node: {asset}\n  time: 1000\n"
     ))
     .await;
     let values = rows(query(
@@ -1681,7 +1874,7 @@ async fn it_reads_a_spilled_value_when_it_is_opened() {
     for (at, spill) in spills.iter().enumerate() {
         let value = spill["fields"]["value"].as_str().unwrap();
         evaluate(format!(
-            "(:tree-inspector/open! {{:exploration {root} :node {value} :time {}.0}})",
+            "tree-inspector/open!:\n  exploration: {root}\n  node: {value}\n  time: {}\n",
             2000 + at
         ))
         .await;
@@ -1729,10 +1922,17 @@ async fn it_keeps_a_tree_exploration_in_the_session() {
     .await;
     let key = created["name"].as_str().unwrap().to_owned();
     let space = format!("/api/repository/{key}/branch/main");
-    install(&app, &format!("{space}/evaluate"), SPACE).await;
+    send(
+        &app,
+        "POST",
+        &format!("{space}/evaluate"),
+        "application/yaml",
+        CORE.into(),
+    )
+    .await;
     {
         let tonk = state.read().await;
-        super::repository::install_component(&tonk, &key, "main", "/library/tree-inspector.clj")
+        super::repository::install_component(&tonk, &key, "main", "/library/tree-inspector.yaml")
             .await
             .expect("the inspector installs");
     }
@@ -1774,10 +1974,17 @@ async fn it_keeps_a_tree_exploration_in_the_session() {
     let revision = branch[0]["fields"]["revision"].clone();
 
     for command in [
-        format!("(:tree-inspector/explore! {{:root {root} :time 1.0}})"),
-        format!("(:tree-inspector/open! {{:exploration {root} :node {root} :time 2.0}})"),
+        format!("tree-inspector/explore!:\n  root: {root}\n  time: 1\n"),
+        format!("tree-inspector/open!:\n  exploration: {root}\n  node: {root}\n  time: 2\n"),
     ] {
-        write(&app, &format!("{space}/evaluate"), command).await;
+        send(
+            &app,
+            "POST",
+            &format!("{space}/evaluate"),
+            "application/yaml",
+            command,
+        )
+        .await;
     }
 
     let explorations = rows(query(

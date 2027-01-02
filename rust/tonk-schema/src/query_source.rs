@@ -50,7 +50,7 @@ pub enum QuerySource<'a, Q> {
     /// A query staged against a branch session.
     Branch(SelectQuery<'a, Q>),
     /// A query staged against a transaction's pending-writes overlay.
-    Transaction(Box<TransactionSelectQuery<'a, Q>>),
+    Transaction(TransactionSelectQuery<'a, Q>),
 }
 
 /// The result stream of [`QuerySource::perform`].
@@ -73,7 +73,7 @@ impl<'a, Q> From<SelectQuery<'a, Q>> for QuerySource<'a, Q> {
 
 impl<'a, Q> From<TransactionSelectQuery<'a, Q>> for QuerySource<'a, Q> {
     fn from(query: TransactionSelectQuery<'a, Q>) -> Self {
-        Self::Transaction(Box::new(query))
+        Self::Transaction(query)
     }
 }
 
@@ -169,7 +169,9 @@ impl Source<'_> {
     pub fn select<Q: Application>(&self, query: Q) -> QuerySource<'_, Q> {
         match self {
             Self::Branch(layer) => QuerySource::Branch(layer.select(query)),
-            Self::Transaction(transaction) => transaction.query().select(query).into(),
+            Self::Transaction(transaction) => {
+                QuerySource::Transaction(transaction.query().select(query))
+            }
         }
     }
 }

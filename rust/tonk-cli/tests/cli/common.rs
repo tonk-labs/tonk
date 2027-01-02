@@ -325,40 +325,82 @@ impl AccountFixture {
     }
 }
 
-/// The fields of a `task`.
+/// Notation declaration of the `task-title` and `task-done`
+/// attributes — used by every test that needs a task schema.
 pub const ATTRIBUTE_DECL: &str = r#"
-(concept :task/title :the xyz.tonk.task/title :as text @description "task title")
-(concept :task/done :the xyz.tonk.task/done :as boolean @description "task done flag")
+attribute!: &task-title
+  description: "task title"
+  the:         xyz.tonk.task/title
+  as:          text
+  cardinality: :one
+
+attribute!: &task-done
+  description: "task done flag"
+  the:         xyz.tonk.task/done
+  as:          boolean
+  cardinality: :one
 "#;
 
-/// A `tonk/task` of the fields above, which the verbs call `task`.
+/// Notation declaration of a `task` concept referencing the
+/// attributes above.
 pub const CONCEPT_DECL: &str = r#"
-(concept :tonk/task :the xyz.tonk/task :as {:title text :done boolean} @description "a task")
-(rule (deduce (?this :tonk/task {:title ?title :done ?done}))
-  (?this :task/title ?title)
-  (?this :task/done ?done))
+concept!: &task
+  description: "a task"
+  with:
+    title: task-title
+    done:  task-done
 "#;
 
-/// A field a note has one of, and one it may have many of.
+/// Attributes for the cardinality-many lock tests: a one-cardinality
+/// `body` and a many-cardinality `tag`.
 pub const NOTE_ATTRIBUTE_DECL: &str = r#"
-(concept :note/body :the xyz.tonk.note/body :as text @description "note body")
-(concept :note/tag :the xyz.tonk.note/tag :as text @description "a tag on a note")
+attribute!: &note-body
+  description: "note body"
+  the:         xyz.tonk.note/body
+  as:          text
+  cardinality: :one
+
+attribute!: &note-tag
+  description: "a tag on a note"
+  the:         xyz.tonk.note/tag
+  as:          text
+  cardinality: :many
 "#;
 
-/// A `tonk/note` of the fields above. No record says `tag`, which is what a
-/// field of many values looks like.
+/// A `note` concept referencing the attributes above — one required
+/// one-cardinality field plus one required many-cardinality field.
 pub const NOTE_CONCEPT_DECL: &str = r#"
-(concept :tonk/note :the xyz.tonk/note :as {:body text} @description "a tagged note")
-(rule (deduce (?this :tonk/note {:body ?body}))
-  (?this :note/body ?body))
+concept!: &note
+  description: "a tagged note"
+  with:
+    body: note-body
+    tag:  note-tag
 "#;
 
-/// A view of a `task`, as `tonk view add task` writes it.
+/// Seed schema for HTML views: a `text/html`-bound attribute and
+/// a `view` concept that uses it. Pasted at the top of any test
+/// that needs `view!` heads. Shared with [`tonk_cli::guide`] so the
+/// agent-facing reference matches what the tests exercise.
+/// An author's own HTML-page concept, plus the `text/html` attribute
+/// it stores its body under.
+///
+/// Deliberately NOT named `view`: `view` is a built-in concept, and a
+/// built-in shadows a branch declaration of the same name, so a
+/// document written after this one is seeded would resolve `view!:` to
+/// the built-in's `show:` shape rather than to this. The listing these
+/// fixtures exercise keys off the `text/html` attribute and the `show`
+/// dictionary, never off a concept name, so the name is free.
 pub const VIEW_DECL: &str = r#"
-(concept :task-view/ui :the xyz.tonk.task.view/ui :as {:html any})
-(view/html (?this :task-view/ui ?view)
-  (?this :tonk/task {:title ?title})
-  (?view = [:p ?title]))
+attribute!: &html-body
+  description: "HTML body of a tonk-authored view"
+  the:         "text/html"
+  as:          text
+  cardinality: :many
+
+concept!: &page
+  description: "An HTML page, served via the host route"
+  with:
+    body: html-body
 "#;
 
 /// A stand-in for the browser authorization page.

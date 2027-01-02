@@ -7,25 +7,14 @@
 //! It is drawn by the top document because its button reloads the app, which
 //! no guest frame is allowed to do. It is not modal: what this device holds
 //! can still be read and edited behind it.
-//!
-//! A newer version can also have given a space, or the profile, its library
-//! (`library: true`). All of that still syncs, and this says that there is an
-//! update.
-//!
-//! In a trial of the next version it also says that the account is one of an
-//! earlier version (`{ type: "earlier-account" }`), which a trial leaves alone,
-//! and offers to sign out.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde::Deserialize;
-use tonk_host::events;
 use wasm_bindgen::prelude::*;
-use wasm_bindgen_futures::{JsFuture, future_to_promise, spawn_local};
-use web_sys::{
-    CustomEvent, Document, Element, HtmlButtonElement, MessageEvent, ServiceWorkerRegistration,
-};
+use wasm_bindgen_futures::{JsFuture, spawn_local};
+use web_sys::{Document, Element, HtmlButtonElement, MessageEvent, ServiceWorkerRegistration};
 
 const NOTICE_ID: &str = "tonk-update-notice";
 
@@ -43,9 +32,6 @@ struct UpdateNeeded {
     /// The page's own join is what could not go on.
     #[serde(default)]
     join: bool,
-    /// Only the library is a newer version's: everything else goes on.
-    #[serde(default)]
-    library: bool,
 }
 
 fn here() -> bool {
@@ -58,12 +44,6 @@ struct Told {
     /// Each space, and whether any of it is on this device.
     spaces: BTreeMap<String, bool>,
     account: bool,
-    /// Each space that has the library of a newer version.
-    libraries: BTreeSet<String>,
-    /// The profile has the library of a newer version.
-    library: bool,
-    /// The account is one of an earlier version, and this is a trial.
-    earlier: bool,
     /// The address a join could not open.
     join: Option<String>,
     /// The person closed the notice: it stays closed until the next load.
@@ -81,18 +61,9 @@ enum About {
     Account,
     /// A space of which nothing is here: a join, or one never opened here.
     Unopened,
-    /// The account, which this trial leaves to the earlier version.
-    Earlier,
-    /// A space or a profile with the library of a newer version.
-    Library,
 }
 
 impl About {
-    /// Whether its button signs out, where no update helps.
-    fn signs_out(self) -> bool {
-        self == Self::Earlier
-    }
-
     fn statement(self) -> &'static str {
         match self {
             Self::Space => {
@@ -107,16 +78,6 @@ impl About {
             }
             Self::Unopened => {
                 "This space was moved by a newer version of tonk. Update the app to open it."
-            }
-            Self::Library => {
-                "There is an update of tonk. A newer version is in use here already, so some \
-                 things may not work as they should until you update. Everything is still saved \
-                 and synced."
-            }
-            Self::Earlier => {
-                "Your account was made with an earlier version of tonk. This is a trial of the \
-                 next version, which leaves it as it is: nothing in your account was changed, \
-                 and your spaces are not shown here. Sign out to try this version without it."
             }
         }
     }
@@ -147,14 +108,7 @@ impl Told {
                 About::Unopened
             });
         }
-        if self.earlier {
-            return Some(About::Earlier);
-        }
-        if self.account {
-            return Some(About::Account);
-        }
-        let of_shown = |space: &String| shown.is_some_and(|shown| same_space(space, shown));
-        (self.library || self.libraries.iter().any(of_shown)).then_some(About::Library)
+        self.account.then_some(About::Account)
     }
 }
 
@@ -178,13 +132,6 @@ pub fn install() {
     let _ =
         container.add_event_listener_with_callback("message", listener.as_ref().unchecked_ref());
     listener.forget();
-    // The worker may have said it before this page was there.
-    if let Some(worker) = container.controller() {
-        let listening = serde_json::json!({ "type": "listening" }).to_string();
-        if let Ok(listening) = js_sys::JSON::parse(&listening) {
-            let _ = worker.post_message(&listening);
-        }
-    }
 
     // A new worker took over in place: it is the update, and says again
     // whatever still holds for it.
@@ -200,41 +147,16 @@ pub fn install() {
     let moved = Closure::<dyn FnMut()>::new(draw);
     let _ = window.add_event_listener_with_callback("popstate", moved.as_ref().unchecked_ref());
     moved.forget();
-
-    // An account that waits to be moved is left where the page says so.
-    let left = Closure::<dyn FnMut(CustomEvent)>::new(leave);
-    let _ =
-        window.add_event_listener_with_callback(events::SIGN_OUT, left.as_ref().unchecked_ref());
-    left.forget();
-}
-
-/// Serve [`events::SIGN_OUT`]: leave the account, and load the page without it.
-fn leave(event: CustomEvent) {
-    event.stop_propagation();
-    event.prevent_default();
-    let left = future_to_promise(async {
-        let left = crate::api::sign_out().await;
-        left.map_err(|error| JsValue::from(js_sys::Error::new(&error.to_string())))?;
-        tonk_host::reload_page();
-        Ok(JsValue::UNDEFINED)
-    });
-    let _ = js_sys::Reflect::set(&event.detail(), &"result".into(), &left);
 }
 
 fn receive(data: JsValue) {
     let Ok(message) = serde_wasm_bindgen::from_value::<UpdateNeeded>(data) else {
         return;
     };
-    let earlier = message.kind == "earlier-account";
-    if message.kind != "update-needed" && !earlier {
+    if message.kind != "update-needed" {
         return;
     }
     TOLD.with_borrow_mut(|told| match message.space {
-        _ if earlier => told.earlier = true,
-        Some(space) if message.library => {
-            told.libraries.insert(space);
-        }
-        None if message.library => told.library = true,
         Some(space) => {
             told.spaces.insert(space, message.arrived);
         }
@@ -273,14 +195,6 @@ fn draw() {
     {
         statement.set_text_content(Some(about.statement()));
     }
-    for (button, shown) in [
-        ("[data-update-now]", !about.signs_out()),
-        ("[data-update-sign-out]", about.signs_out()),
-    ] {
-        if let Ok(Some(button)) = notice.query_selector(button) {
-            let _ = button.toggle_attribute_with_force("hidden", !shown);
-        }
-    }
 }
 
 fn build(document: &Document) -> Result<Element, JsValue> {
@@ -293,7 +207,6 @@ fn build(document: &Document) -> Result<Element, JsValue> {
         r#"<p data-update-statement></p>
 <p data-update-outcome hidden></p>
 <div><button type="button" data-update-dismiss>not now</button>
-<button type="button" data-update-sign-out hidden>sign out</button>
 <button type="button" data-update-now>update</button></div>"#,
     );
     let on_dismiss = Closure::<dyn FnMut()>::new(|| {
@@ -312,42 +225,11 @@ fn build(document: &Document) -> Result<Element, JsValue> {
         now.add_event_listener_with_callback("click", on_update.as_ref().unchecked_ref())?;
     }
     on_update.forget();
-    let on_sign_out = Closure::<dyn FnMut()>::new({
-        let notice = notice.clone();
-        move || spawn_local(sign_out(notice.clone()))
-    });
-    if let Some(button) = notice.query_selector("[data-update-sign-out]")? {
-        button.add_event_listener_with_callback("click", on_sign_out.as_ref().unchecked_ref())?;
-    }
-    on_sign_out.forget();
     document
         .body()
         .ok_or_else(|| JsValue::from_str("no body"))?
         .append_child(&notice)?;
     Ok(notice)
-}
-
-/// Leave the account, and load the page without it.
-async fn sign_out(notice: Element) {
-    let button = notice
-        .query_selector("[data-update-sign-out]")
-        .ok()
-        .flatten()
-        .and_then(|button| button.dyn_into::<HtmlButtonElement>().ok());
-    if let Some(button) = &button {
-        button.set_disabled(true);
-    }
-    say(&notice, "Signing out…");
-    match crate::api::sign_out().await {
-        Ok(()) => tonk_host::reload_page(),
-        Err(error) => {
-            web_sys::console::warn_2(&"sign-out failed".into(), &error.to_string().into());
-            say(&notice, "Signing out did not work. Try again.");
-            if let Some(button) = &button {
-                button.set_disabled(false);
-            }
-        }
-    }
 }
 
 /// Load the new version, or say there is none yet.
@@ -452,48 +334,6 @@ mod tests {
         };
         assert_eq!(told.about("/"), Some(About::Account));
         assert_eq!(told.about("/join"), Some(About::Unopened));
-    }
-
-    #[dialog_common::test]
-    fn it_says_there_is_an_update_where_only_the_library_is_newer() {
-        let mut told = Told::default();
-        told.libraries.insert("z6MkSpace".to_owned());
-        assert_eq!(told.about("/space/did:key:z6MkSpace"), Some(About::Library));
-        assert_eq!(told.about("/space/did:key:z6MkOther"), None);
-        // One that cannot sync is what matters more.
-        told.spaces.insert("z6MkSpace".to_owned(), true);
-        assert_eq!(told.about("/space/did:key:z6MkSpace"), Some(About::Space));
-        told.library = true;
-        assert_eq!(told.about("/"), Some(About::Library));
-
-        TOLD.with_borrow_mut(|told| *told = Told::default());
-        tell(serde_json::json!({ "type": "update-needed", "library": true }));
-        let standing = notice().expect("the notice");
-        let text = standing.text_content().unwrap_or_default();
-        assert!(text.contains("There is an update of tonk"), "{text}");
-        standing.remove();
-        TOLD.with_borrow_mut(|told| *told = Told::default());
-    }
-
-    #[dialog_common::test]
-    fn it_offers_to_sign_out_of_an_account_a_trial_leaves_alone() {
-        TOLD.with_borrow_mut(|told| *told = Told::default());
-        tell(serde_json::json!({ "type": "earlier-account" }));
-        let standing = notice().expect("the notice");
-        let text = standing.text_content().unwrap_or_default();
-        assert!(
-            text.contains("nothing in your account was changed"),
-            "{text}"
-        );
-        assert!(!text.contains("Update the app"), "{text}");
-        let hidden = |button: &str| {
-            let button = standing.query_selector(button).unwrap().expect("a button");
-            button.has_attribute("hidden")
-        };
-        assert!(hidden("[data-update-now]"), "there is no update");
-        assert!(!hidden("[data-update-sign-out]"));
-        standing.remove();
-        TOLD.with_borrow_mut(|told| *told = Told::default());
     }
 
     #[dialog_common::test]

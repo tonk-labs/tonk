@@ -4,6 +4,8 @@
 //! lifecycle outcomes, and remote initialization primitive. Higher-level
 //! mounting and projection policy remains with the worker and CLI adapters.
 
+/// Going back to what a profile was before tonk 0.6 migrated it.
+pub mod before;
 /// Customer registration contracts for the access service.
 pub mod customer;
 /// Retaining space authority into the account repository.
@@ -218,7 +220,6 @@ fn map_fetch_error(error: FetchRemoteBranchError) -> RemoteError {
     match error {
         FetchRemoteBranchError::Resolve(error) => map_resolve_error(error),
         FetchRemoteBranchError::Publish(error) => map_publish_leaf(error),
-        other => RemoteError::Other(other.to_string()),
     }
 }
 

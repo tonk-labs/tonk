@@ -22,7 +22,8 @@ use serde::{Deserialize, Serialize};
 use crate::rule::{InductiveRule, Polarity};
 
 /// Wire form of a rule head's polarity — `"assert"` / `"retract"`
-/// on the JSON side. (Dialog's own [`Polarity`] is not a serde
+/// on the JSON side, mirroring the notation's `assert!:` /
+/// `retract!:` fields. (Dialog's own [`Polarity`] is not a serde
 /// type; the head field of the embedded descriptor already carries
 /// the same information, so this is a convenience projection.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,10 +55,9 @@ impl From<Polarity> for RulePolarity {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RuleDefinition {
     /// The inductive rule descriptor: head concept + premises.
-    pub rule: dialog_query::rule::InduceDescriptor,
-    /// Whether the head asserts or retracts when the body matches, `None`
-    /// for a rule that does both.
-    pub polarity: Option<RulePolarity>,
+    pub rule: dialog_query::InductiveRuleDescriptor,
+    /// Whether the head asserts or retracts when the body matches.
+    pub polarity: RulePolarity,
 }
 
 impl RuleDefinition {
@@ -65,7 +65,7 @@ impl RuleDefinition {
     fn from_rule(rule: &InductiveRule) -> Self {
         Self {
             rule: rule.descriptor(),
-            polarity: rule.polarity().map(Into::into),
+            polarity: rule.polarity().into(),
         }
     }
 }
@@ -212,7 +212,7 @@ impl Application for AnonymousRuleQuery {
 /// Takes the raw `Provider<Select>` selection env that
 /// [`Application::evaluate`] is handed, rather than a `&Branch`.
 /// Returns `None` when the entity has no `source` claim (a dangling
-/// index entry) or what it holds is a deductive rule (a
+/// index entry) or the body decodes as a deductive rule (a
 /// `dialog.rule/induces` claim on a deductive body is inert).
 async fn load_stored_rule<'a, Env>(
     entity: &Entity,
@@ -223,15 +223,20 @@ where
 {
     let source_claims: Vec<dialog_query::Claim> = the!("dialog.rule/source")
         .of(Term::<Entity>::from(entity.clone()))
-        .is(Term::<dialog_corpus::Composite>::var("__rule_query_source"))
+        .is(Term::<Vec<u8>>::var("__rule_query_source"))
         .perform(env)
         .try_vec()
         .await?;
     let Some(source_claim) = source_claims.into_iter().next() else {
         return Ok(None);
     };
+    let Value::Bytes(source) = source_claim.is else {
+        return Err(EvaluationError::Store(
+            "dialog.rule/source claim was not bytes".to_string(),
+        ));
+    };
 
-    Ok(InductiveRule::restore(&source_claim.is).ok())
+    Ok(InductiveRule::decode(&source).ok())
 }
 
 /// The well-known descriptor for the "rule of rules" head.
@@ -372,6 +377,7 @@ mod tests {
         // Install one assert-polarity rule on the branch.
         let rule = InductiveRule::new(counter_head(), increment_body()).expect("rule compiles");
         let rule_entity = rule.this();
+        let expected = rule.descriptor();
         branch
             .transaction()
             .assert(&rule)
@@ -414,11 +420,20 @@ mod tests {
         )
         .expect("definition binding must be a string");
         let definition: RuleDefinition = serde_json::from_str(&definition_json)?;
-        assert_eq!(definition.polarity, Some(RulePolarity::Assert));
-        // 0.6 stores a rule under canonical names, so what is read back is
-        // the same rule, not the same spelling.
-        let read: InductiveRule = serde_json::from_value(serde_json::to_value(&definition.rule)?)?;
-        assert_eq!(read.this(), rule_entity);
+        assert_eq!(definition.polarity, RulePolarity::Assert);
+        assert_eq!(
+            definition
+                .rule
+                .assert
+                .as_ref()
+                .map(dialog_query::ConceptDescriptor::this),
+            expected
+                .assert
+                .as_ref()
+                .map(dialog_query::ConceptDescriptor::this)
+        );
+        assert_eq!(definition.rule.when.len(), expected.when.len());
+        assert_eq!(definition.rule.unless.len(), expected.unless.len());
         Ok(())
     }
 }

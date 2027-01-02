@@ -254,7 +254,7 @@ impl Views {
                     .unwrap_or_default();
                 // Confirms the space is joined before the app loads it.
                 match peer
-                    .call("tonk_query", json!({ "space": space, "document": format!("(select (:memory claim-one {{:the :xyz.tonk.repo/name :of {space} :is ?name}}))") }))
+                    .call("tonk_query", json!({ "space": space, "document": format!("tonk/repository:\n  this: {space}\n") }))
                     .await
                 {
                     Ok(_) if items.is_empty() => {
@@ -377,11 +377,7 @@ fn summarize(matches: &Value) -> String {
         .iter()
         .map(|group| {
             let count = group["results"].as_array().map(Vec::len).unwrap_or(0);
-            let label = group["label"].as_str().unwrap_or("result");
-            match group["error"].as_str() {
-                Some(error) => format!("{label} not answered: {error}"),
-                None => format!("{count} {label}"),
-            }
+            format!("{count} {}", group["label"].as_str().unwrap_or("result"))
         })
         .collect::<Vec<_>>();
     if parts.is_empty() {

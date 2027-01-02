@@ -250,7 +250,12 @@ verify_a() {
   local owner_label="$4"
   local repository_did="$5"
   local response
-  response="$(run_tonk "$profile_home" "$spaces_state" query task --json)"
+  response="$(
+    run_tonk "$profile_home" "$spaces_state" eval -c 'task:
+  this: ?task
+  title: ?title
+  done: ?done' --format json --no-sync
+  )"
   jq -n \
     --slurpfile pre "$pair_dir/pre-claim.json" \
     --slurpfile post "$pair_dir/post-claim.json" \
@@ -258,7 +263,12 @@ verify_a() {
     --argjson response "$response" \
     --arg owner_label "$owner_label" \
     --arg repository_did "$repository_did" '
-    [$response[] | {this, title, done}] as $tasks
+    [
+      $response.matches_after[]
+      | select(.label == "task")
+      | .results[]
+      | {this, title: .fields.title, done: .fields.done}
+    ] as $tasks
     | ($post[0].markdown // "") as $markdown
     | {
         task_passed: (

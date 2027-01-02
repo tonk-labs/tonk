@@ -30,12 +30,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  nightlies:
-    uses: ./.github/workflows/nightlies.yml
-
   deploy:
-    needs: nightlies
-    if: (github.ref != 'refs/heads/main' || needs.nightlies.outputs.publish == 'true') && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'closed'))
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'closed')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -44,10 +40,6 @@ jobs:
       pull-requests: write
     timeout-minutes: 240
     name: Cloudflare Artifacts
-    env:
-      # A preview is a trial of tonk, which converts nothing an earlier release
-      # wrote. What `main` and a tag deploy is a release.
-      TONK_BUILD: ${{ github.event_name == 'push' && 'release' || 'release' }}
     outputs:
       channel: ${{ github.event_name == 'pull_request' && 'preview' || github.ref == 'refs/heads/main' && 'dev' || steps.release.outputs.channel }}
       provider: ${{ steps.deploy-preview.outputs.url || github.ref == 'refs/heads/main' && 'https://tonk.foundation' || steps.release.outputs.channel == 'staging' && 'https://staging.tonk.xyz' || 'https://tonk.network' }}
@@ -79,9 +71,6 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
 
       - uses: ./.github/actions/nothing-but-nix
-        with:
-          # The MCP worker and the view peer are built in the checkout.
-          root-safe-haven: 20480
       - uses: ./.github/actions/install-nix
         with:
           nix_path: nixpkgs=channel:nixos-unstable
@@ -101,8 +90,13 @@ jobs:
 
       - name: Build assets
         env:
-          ARTIFACTS: ${{ github.event_name == 'push' && 'tonk-cloudflare-release-artifacts' || 'tonk-cloudflare-release-artifacts' }}
-        run: nix build --accept-flake-config ".#$ARTIFACTS"
+          DEPLOY_EVENT: ${{ github.event_name }}
+        run: |
+          artifact=tonk-cloudflare-artifacts
+          if [ "$DEPLOY_EVENT" = pull_request ]; then
+            artifact=tonk-cloudflare-ci-artifacts
+          fi
+          nix build --accept-flake-config ".#$artifact"
 
       - name: Assemble MCP browser assets from this build
         run: |
@@ -399,14 +393,6 @@ jobs:
             "$WASM_BINDGEN_BIN" --target web --out-dir "$0/view-peer" \
               target/wasm32-unknown-unknown/release/tonk_view_peer.wasm
             rm -rf target
-            # The first two are over the 25 MiB Cloudflare takes as one
-            # asset, and all four it would compress less than this does. So
-            # what is deployed is compressed copies of them, which the
-            # access service sends under the names of the files. Packed in
-            # this copy only: the release check serves the build as it is.
-            node ../tonk-ui/scripts/pack-wasm.mjs \
-              "$0/worker_bg.wasm" "$0/view-peer/tonk_view_peer_bg.wasm" \
-              "$0"/ui-*_bg.wasm "$0"/guest/guest_bg-*.wasm
           ' "$assets"
           {
             for path in /space-runtime.json /worker-guest.html /worker-guest /view-peer/* /library/*; do
@@ -607,8 +593,7 @@ jobs:
   # release the container runs, so the binary links the same glibc.
   agent-worker:
     name: MCP runtime build
-    needs: nightlies
-    if: (github.ref != 'refs/heads/main' || needs.nightlies.outputs.publish == 'true') && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository))
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     container: rust:1.93.0-bookworm
@@ -616,9 +601,6 @@ jobs:
       contents: read
     env:
       CARGO_INCREMENTAL: '0'
-      # A preview is a trial of tonk, which converts nothing an earlier release
-      # wrote. What `main` and a tag deploy is a release.
-      TONK_BUILD: ${{ github.event_name == 'push' && 'release' || 'release' }}
     steps:
       - uses: actions/checkout@v4
         with:

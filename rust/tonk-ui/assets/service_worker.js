@@ -72,9 +72,9 @@ self.addEventListener("unhandledrejection", event => {
 // times initialization has been attempted.
 const workerHealth = {
     state: "idle", // idle | initializing | ok | failed
-    // Hash prefix of the Wasm this glue booted, set once it has started. The
-    // bytes were checked against it when they were downloaded, before they were
-    // stored under this build's name, and not again at each start.
+    // Digest of the exact ArrayBuffer handed to wasm-bindgen init. This is
+    // runtime evidence that the active glue booted its own verified Wasm, not
+    // merely that the expected bytes existed in an install fixture.
     workerWasm: null,
     error: null,
     attempts: 0,
@@ -132,7 +132,7 @@ function healthResponse() {
 const SHELL_CACHE = `TONK_SHELL_${BUILD_ID}`;
 
 // Where this worker's own wasm lives. Separate from the shell graph because it
-// is started in here rather than returned to a page.
+// is instantiated as bytes rather than returned as an ordinary response.
 const WORKER_CACHE = `TONK_WORKER_${BUILD_ID}`;
 // A first install verifies and pins only the worker's own executable runtime
 // before activation. The complete offline generation is assembled after the
@@ -151,7 +151,6 @@ const ASSET_MANIFEST_URL = new URL("./asset-manifest.json", self.location.href).
 const FINAL_SHELL_CACHE_RE = /^TONK_SHELL_([0-9a-f]{16})$/;
 const FINAL_WORKER_CACHE_RE = /^TONK_WORKER_([0-9a-f]{16})$/;
 const RUNTIME_CACHE_RE = /^TONK_RUNTIME_([0-9a-f]{16})$/;
-const DOWNLOAD_CACHE_RE = /^TONK_DOWNLOAD_([0-9a-f]{16})_[0-9a-f]{64}$/;
 const GENERATION_CACHE_RE = /^TONK_GENERATION_([0-9a-f]{16})$/;
 const SHELL_STAGE_CACHE_RE = /^TONK_SHELL_STAGE_([0-9a-f]{16})_([0-9a-f]{32})$/;
 const WORKER_STAGE_CACHE_RE = /^TONK_WORKER_STAGE_([0-9a-f]{16})_([0-9a-f]{32})$/;
@@ -170,10 +169,6 @@ function parseFinalWorkerGeneration(name) {
 
 function parseRuntimeGeneration(name) {
     return parsedBuild(name, RUNTIME_CACHE_RE);
-}
-
-function parseDownloadGeneration(name) {
-    return parsedBuild(name, DOWNLOAD_CACHE_RE);
 }
 
 function parseGenerationMarkerCache(name) {
@@ -221,7 +216,7 @@ const INIT_RETRY_HOLDOFF_MS = 5000;
 //
 // The fix is to make the worker self-contained. At install we fetch the
 // wasm, verify it against the hash stamped alongside THIS glue, and
-// store it in a per-build cache. `init()` instantiates from that cached response.
+// store it in a per-build cache. `init()` instantiates from those cached bytes.
 // If storage evicts them, recovery accepts a `no-store` fetch only after the
 // same digest check and never writes it back into the retained generation.
 
@@ -275,10 +270,8 @@ async function readResponseClone(response, onChunk) {
     return bytes.buffer;
 }
 
-async function fetchVerified(
-    url, expectedHash, label, onChunk = null, options = { cache: "no-store" },
-) {
-    const response = await fetch(url, options);
+async function fetchVerified(url, expectedHash, label, onChunk = null) {
+    const response = await fetch(url, { cache: "no-store" });
     if (!response.ok) {
         throw new Error(`${label} fetch failed: ${response.status}`);
     }
@@ -296,23 +289,6 @@ async function fetchVerified(
         }
     }
     return { bytes, response };
-}
-
-/// The copy of `url` that the page's own requests left in the browser's HTTP
-/// cache, or null where it is not the file `expectedHash` names. Such a copy
-/// may be of another build, and only its hash tells. Where there is none the
-/// network is not asked; WebKit does ask it, and that response is verified too.
-async function browserCopy(url, expectedHash, label, onChunk) {
-    // A development build stamps no hash to tell a stale file by.
-    if (expectedHash === "dev") return null;
-    try {
-        return (await fetchVerified(
-            url, expectedHash, label, onChunk,
-            { cache: "only-if-cached", mode: "same-origin" },
-        )).response;
-    } catch {
-        return null;
-    }
 }
 
 async function fetchVerifiedWorkerWasm(cacheNames = []) {
@@ -454,10 +430,9 @@ async function sharedVerifiedAsset(path, hash, cacheNames = [], onChunk = null) 
             const cached = await verifiedGenerationResponse(
                 [DOWNLOAD_CACHE, ...cacheNames], assetCacheKey(path), hash,
             );
-            const url = new URL(path, self.location.origin).href;
-            const label = `asset ${path}`;
-            const response = cached ?? await browserCopy(url, hash, label, onChunk) ??
-                (await fetchVerified(url, hash, label, onChunk)).response;
+            const response = cached ?? (await fetchVerified(
+                new URL(path, self.location.origin).href, hash, `asset ${path}`, onChunk,
+            )).response;
             try {
                 const cache = await caches.open(DOWNLOAD_CACHE);
                 await cache.put(assetCacheKey(path), response.clone());
@@ -571,7 +546,7 @@ async function installWorkerRuntime() {
 
     const names = await caches.keys();
     const reusable = names.filter(name => {
-        const build = parseFinalWorkerGeneration(name) ?? parseRuntimeGeneration(name);
+        const build = parseFinalWorkerGeneration(name);
         return build != null && build !== BUILD_ID;
     });
     const bytes = await fetchVerifiedWorkerWasm(reusable);
@@ -844,7 +819,7 @@ async function installGeneration() {
 function lifecycleCacheBuild(name) {
     return parseFinalShellGeneration(name) ??
         parseFinalWorkerGeneration(name) ??
-        parseDownloadGeneration(name) ??
+        parsedBuild(name, /^TONK_DOWNLOAD_([0-9a-f]{16})_[0-9a-f]{64}$/) ??
         parseRuntimeGeneration(name) ??
         parseGenerationMarkerCache(name) ??
         parseShellStageGeneration(name) ??
@@ -952,92 +927,46 @@ function extendOfflineGeneration(event) {
     event.waitUntil(offlineFillScheduled);
 }
 
-/// The stored copy of this worker's wasm in `cacheName`, as a response, or
-/// null where there is none.
-async function storedWorkerWasm(cacheName) {
-    return await caches.match(WORKER_WASM_URL, { cacheName }) ?? null;
-}
-
-/// Whether the stored copy is the file this glue was stamped with. A
-/// development build stamps no hash, so there is nothing to tell it by.
-async function storedWorkerWasmIsSound(cacheName) {
-    if (WORKER_WASM_HASH === "dev") return true;
-    return await verifiedGenerationResponse(
-        [cacheName],
-        WORKER_WASM_URL,
-        WORKER_WASM_HASH,
-    ) != null;
-}
-
-/// Put a verified copy in place of the damaged ones. It goes into the runtime
-/// cache, which a start asks second: a retained generation is never written to,
-/// it only loses the entry that is of no use to it. A start does not depend on
-/// this: where storage refuses, the next one downloads again.
-async function replaceDamagedWorkerWasm(damaged, bytes) {
-    try {
-        const runtime = await caches.open(RUNTIME_CACHE);
-        await runtime.put(WORKER_WASM_URL, new Response(bytes, {
-            headers: { "content-type": "application/wasm" },
-        }));
-        for (const cacheName of damaged) {
-            if (cacheName === RUNTIME_CACHE) continue;
-            await (await caches.open(cacheName)).delete(WORKER_WASM_URL);
-        }
-    } catch (error) {
-        log("Unable to replace the damaged worker wasm:", error);
-    }
-}
-
-/// Start the wasm this glue was built with: from the complete offline
-/// generation, then from the first-install runtime pin.
-///
-/// The browser gets the stored response as it is. It compiles while it reads,
-/// and may keep the compiled code beside the response for the next start. Every
-/// copy was verified before it was stored under this build's name, so its hash
-/// is not computed again for a start that works. It is for one that does not:
-/// a copy that is damaged is replaced by one verified download, and a sound one
-/// failed for another reason, which is the caller's to report.
-///
-/// If storage pressure evicts both entries, recover only by fetching with
-/// `no-store` and verifying against this glue's stamp. Those bytes may boot this
-/// instance but must not backfill the retained cache.
-async function startWorkerWasm() {
-    const damaged = [];
-    for (const cacheName of [WORKER_CACHE, RUNTIME_CACHE]) {
-        const module_or_path = await storedWorkerWasm(cacheName);
-        if (!module_or_path) continue;
-        try {
-            await init({ module_or_path });
-            workerHealth.workerWasm = WORKER_WASM_HASH;
-            return;
-        } catch (error) {
-            if (await storedWorkerWasmIsSound(cacheName)) throw error;
-            log(`Worker wasm in ${cacheName} is damaged — refetching:`, error);
-            damaged.push(cacheName);
-        }
-    }
-    if (damaged.length === 0) log("Worker wasm missing from cache — refetching");
-    const bytes = await fetchVerifiedWorkerWasm();
-    await init({ module_or_path: bytes });
-    workerHealth.workerWasm = WORKER_WASM_HASH;
-    if (damaged.length > 0) await replaceDamagedWorkerWasm(damaged, bytes);
+/// The wasm bytes this worker boots from: prefer the complete offline
+/// generation, then the first-install runtime pin. If storage pressure evicts
+/// both entries, recover only by fetching with `no-store` and re-verifying
+/// against this glue's stamp. The verified bytes may boot this instance but
+/// must not backfill the retained cache.
+async function workerWasmModule() {
+    const cached = await caches.match(WORKER_WASM_URL, { cacheName: WORKER_CACHE }) ??
+        await caches.match(WORKER_WASM_URL, { cacheName: RUNTIME_CACHE });
+    if (cached) return cached.arrayBuffer();
+    log("Worker wasm missing from cache — refetching");
+    return fetchVerifiedWorkerWasm();
 }
 
 async function activateWorker() {
     if (tonkServiceWorkerResolves == null) {
         const now = Date.now();
-        // What a trial found is still there at the next try, which could fail
-        // for another reason, such as the network, and hide it.
         if (
             workerHealth.state === "failed" &&
-            (foundEarlierTonk() || now - workerHealth.lastAttemptAt < INIT_RETRY_HOLDOFF_MS)
+            now - workerHealth.lastAttemptAt < INIT_RETRY_HOLDOFF_MS
         ) {
             throw new Error(`worker initialization failed: ${workerHealth.error}`);
         }
         workerHealth.state = "initializing";
         workerHealth.attempts += 1;
         workerHealth.lastAttemptAt = now;
-        tonkServiceWorkerResolves = startWorkerWasm()
+        tonkServiceWorkerResolves = workerWasmModule()
+            .then(async module_or_path => {
+                if (WORKER_WASM_HASH === "dev") {
+                    workerHealth.workerWasm = "dev";
+                    return init({ module_or_path });
+                }
+                const actual = await digestOf(module_or_path);
+                if (actual.slice(0, WORKER_WASM_HASH.length) !== WORKER_WASM_HASH) {
+                    throw new Error(
+                        `worker wasm hash mismatch: expected ${WORKER_WASM_HASH}, got ${actual}`,
+                    );
+                }
+                workerHealth.workerWasm = actual.slice(0, WORKER_WASM_HASH.length);
+                return init({ module_or_path });
+            })
             .then(() => activate(BUILD_ID, ASSET_PATHS))
             .then(worker => {
                 workerHealth.state = "ok";
@@ -1064,43 +993,13 @@ async function activateWorker() {
     return tonkServiceWorkerResolves;
 }
 
-/// Whether this install should pin only the worker runtime and defer the
-/// offline graph. True on a first install, and also when replacing an
-/// incumbent that itself only pinned a bootstrap runtime (its offline
-/// generation never finished, so it has no offline-safe shell to preserve).
-/// An incumbent that already downloaded its page is preserved too: it opens
-/// offline, which a successor holding only its runtime would not.
-async function shouldBootstrapInstall() {
-    if (self.registration.active == null) return true;
-    try {
-        if (await readGenerationMarker()) return false;
-    } catch {
-        return false;
-    }
-    const names = await caches.keys();
-    let hasOtherRuntime = false;
-    for (const name of names) {
-        const shellBuild = parseFinalShellGeneration(name);
-        if (shellBuild != null && shellBuild !== BUILD_ID) return false;
-        const runtimeBuild = parseRuntimeGeneration(name);
-        if (runtimeBuild != null && runtimeBuild !== BUILD_ID) hasOtherRuntime = true;
-        const downloadBuild = parseDownloadGeneration(name);
-        if (
-            downloadBuild != null && downloadBuild !== BUILD_ID &&
-            await caches.match("/", { cacheName: name })
-        ) return false;
-    }
-    return hasOtherRuntime;
-}
-
 self.oninstall = event => {
     event.waitUntil((async () => {
         // A first page must not wait for the whole offline graph. Pin only the
         // worker's glue-bound Wasm, then assemble the graph under later
-        // fetch/message lifetimes. An update still fills behind an incumbent
-        // that already has a shell generation, preserving offline-safe
-        // replacement.
-        if (await shouldBootstrapInstall()) {
+        // fetch/message lifetimes. An update still fills behind its live
+        // incumbent before takeover, preserving offline-safe replacement.
+        if (self.registration.active == null) {
             await installWorkerRuntime();
         } else {
             await installGeneration();
@@ -1464,26 +1363,12 @@ function evictionRecoveryResponse() {
   const retry = document.getElementById("retry");
   let settled = false;
   let timer = null;
-  let channel = null;
   let updateFound = false;
   let attempt = 0;
 
-  const armTimer = currentAttempt => {
-    if (currentAttempt !== attempt || settled) return;
-    if (timer !== null) clearTimeout(timer);
-    timer = setTimeout(() => failed(currentAttempt), 30000);
-  };
-  const onProgress = message => {
-    if (message?.type === "tonk-install-progress") armTimer(attempt);
-  };
-  const onWorkerMessage = event => onProgress(event.data);
   const stop = () => {
     if (timer !== null) clearTimeout(timer);
-    timer = null;
     serviceWorkers.removeEventListener("controllerchange", adopted);
-    serviceWorkers.removeEventListener?.("message", onWorkerMessage);
-    try { channel?.close(); } catch {}
-    channel = null;
   };
   const failed = currentAttempt => {
     if (currentAttempt !== attempt || settled) return;
@@ -1502,9 +1387,7 @@ function evictionRecoveryResponse() {
   const observe = (candidate, currentAttempt) => {
     if (!candidate) return;
     const changed = () => {
-      if (currentAttempt !== attempt || settled) return;
       if (candidate.state === "redundant") failed(currentAttempt);
-      else armTimer(currentAttempt);
     };
     changed();
     candidate.addEventListener?.("statechange", changed);
@@ -1516,14 +1399,7 @@ function evictionRecoveryResponse() {
     retry.hidden = true;
     status.textContent = "A required file is no longer available locally. Tonk is checking for the current version without changing your local data.";
     serviceWorkers.addEventListener("controllerchange", adopted, { once: true });
-    serviceWorkers.addEventListener?.("message", onWorkerMessage);
-    try {
-      if (typeof BroadcastChannel === "function") {
-        channel = new BroadcastChannel("${INSTALL_PROGRESS_CHANNEL}");
-        channel.addEventListener("message", event => onProgress(event.data));
-      }
-    } catch {}
-    armTimer(currentAttempt);
+    timer = setTimeout(() => failed(currentAttempt), 30000);
     try {
       const before = serviceWorkers.controller;
       const registration = await serviceWorkers.getRegistration();
@@ -1543,9 +1419,7 @@ function evictionRecoveryResponse() {
     }
   };
 
-  // A reload asks the worker in control now for the page, which may be the
-  // successor by then, and checks for an update again if it has none.
-  retry.addEventListener("click", () => location.reload());
+  retry.addEventListener("click", check);
   try {
     if (sessionStorage.getItem(key) === "1") {
       sessionStorage.removeItem(key);
@@ -1771,42 +1645,7 @@ async function routeFetch(event, path) {
 /// A real error page for a worker that cannot start: the actual error,
 /// a retry, and a pointer at /api/health — never an endless spinner.
 
-// What the worker says when it is a trial and found what an earlier Tonk
-// stored: `refusal` in `dialog-reactor/src/trial.rs`.
-const TRIAL_REFUSAL = "this build is a trial";
-
-/// Whether this worker didn't start as it is a trial and found what an earlier
-/// Tonk stored.
-function foundEarlierTonk() {
-    return String(workerHealth.error).includes(TRIAL_REFUSAL);
-}
-
-/// The page of a trial in a browser that used Tonk at this address before.
-/// It isn't a fault, and trying again changes nothing.
-function trialPage() {
-    return new Response(
-        `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>A trial version of Tonk</title>
-<style>
-  body { font: 16px/1.5 system-ui, sans-serif; margin: 0; display: grid;
-         place-items: center; min-height: 100vh; min-height: 100dvh;
-         background: #111; color: #eee; }
-  main { max-width: 36rem; padding: 2rem; }
-  h1 { font-size: 1.3rem; }
-</style></head><body><main>
-<h1>This is a trial version of Tonk</h1>
-<p>You have used Tonk at this address before. This version would have to convert what is stored here, for good, so it did not start.</p>
-<p>Nothing was changed. Your spaces and your account are as you left them.</p>
-<p>To try this version, open it at an address where you have not used Tonk, or in a new browser profile.</p>
-</main>
-</body></html>`,
-        { status: 503, headers: { "content-type": "text/html; charset=utf-8" } },
-    );
-}
-
 function failurePage() {
-    if (foundEarlierTonk()) return trialPage();
     const detail = String(workerHealth.error || "unknown error");
     // Dialog's refusal of a head in a newer format: this browser's data was
     // moved by a newer version of tonk (one a rolled back deploy replaced).
@@ -1905,12 +1744,11 @@ self.onfetch = event => {
     if (workerHealth.state === "failed") {
         if (event.request.mode === "navigate" && !path.startsWith("/api/")
             && path !== "/doctor" && path !== "/doctor/") {
-            // Try to initialize again (the holdoff inside activateWorker
-            // paces it) and answer with what came of it: "Try again" is a
-            // reload, and has to open the page once the cause has healed.
-            event.respondWith(
-                activateWorker().then(() => routeFetch(event, path), () => failurePage()),
-            );
+            // Kick a background re-initialization (the holdoff inside
+            // activateWorker paces it) so "Try again" can actually
+            // succeed once the cause has healed.
+            activateWorker().catch(() => {});
+            event.respondWith(failurePage());
             return;
         }
         if (path.startsWith("/api/")) {
@@ -2035,20 +1873,6 @@ self.onmessage = event => {
                     await worker.onconnectivity?.();
                 } catch (err) {
                     log("connectivity dispatch failed:", err);
-                }
-            })(),
-        );
-        return;
-    }
-    // A page listens for notices: say again which of them stand.
-    if (event.data && event.data.type === "listening") {
-        event.waitUntil?.(
-            (async () => {
-                try {
-                    const worker = await activateWorker();
-                    await worker.onlistening?.();
-                } catch (err) {
-                    log("listening dispatch failed:", err);
                 }
             })(),
         );

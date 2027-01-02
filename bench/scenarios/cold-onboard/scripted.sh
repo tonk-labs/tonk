@@ -11,8 +11,19 @@ npx --yes tonk join "$INVITE_URL"
 npx --yes tonk status
 
 npx --yes tonk eval -c '
-(concept :note/title :the bench.note/title :as text @description "The note title")
-(assert (id:onboarded :note/title "Cold onboarding worked"))
+attribute!: &note-title
+  description: "The note title"
+  the: bench.note/title
+  as: text
+  cardinality: one
+
+concept!: &note
+  description: "A note"
+  with:
+    title: note-title
+
+note!:
+  title: "Cold onboarding worked"
 '
 npx --yes tonk push || true
 npx --yes tonk status

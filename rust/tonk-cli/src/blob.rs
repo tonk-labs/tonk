@@ -4,7 +4,7 @@
 //! (`Blob::import(..).write(branch.blobs())`), which returns the
 //! content-addressed `blob:<hash>` [`Entity`] directly, and asserts
 //! extrinsic metadata (media type, file name) as ordinary facts on
-//! that entity using the standard library's `:tonk/asset` attributes
+//! that entity using the standard library's `tonk:asset` attributes
 //! (`tonk.dialog.asset/media-type`, `tonk.dialog.asset/name`). `cat`
 //! reads a blob's bytes back out by reference. `ls` enumerates those
 //! metadata facts, and the legacy `xyz.tonk.blob/*` ones blobs were
@@ -269,7 +269,7 @@ pub async fn add(
         .map_err(|e| BlobError::Site(format!("write blob: {e}")))?;
 
     // Extrinsic metadata as ordinary facts on the blob entity.
-    // `name` always lands: the `:tonk/blob` concept query behind the
+    // `name` always lands: the `tonk:blob` concept query behind the
     // seeded media view matches only rows with every field present, so
     // a nameless blob would never render. A path with no file name
     // (`.`/`..`) falls back to the content-addressed entity string.
@@ -444,7 +444,7 @@ async fn claims_by_entity(
     session: &BranchSession,
     the: dialog_query::attribute::Relation,
 ) -> Result<std::collections::HashMap<Entity, String>, String> {
-    use dialog_query::{AttributeQuery, Output as _, Term};
+    use dialog_query::{AttributeQuery, Output as _, Term, attribute};
 
     let claims: Vec<dialog_query::Claim> = session
         .handle()
@@ -453,7 +453,7 @@ async fn claims_by_entity(
             Term::from(the),
             Term::<Entity>::var("of"),
             Term::<dialog_query::Any>::var("is"),
-            Term::<Vec<u8>>::blank(),
+            Term::<attribute::Cause>::blank(),
             None,
         ))
         .perform(&site.operator)
@@ -471,19 +471,19 @@ async fn claims_by_entity(
 }
 
 /// Media type of an asset's content. Matches the standard library's
-/// `:tonk/asset` concept (`tonk.dialog.asset/media-type`).
+/// `tonk:asset` concept (`tonk.dialog.asset/media-type`).
 #[derive(Attribute, Clone)]
 #[domain("tonk.dialog.asset")]
 struct MediaType(String);
 
 /// Human-readable file name of an asset. Matches the standard
-/// library's `:tonk/asset` concept (`tonk.dialog.asset/name`).
+/// library's `tonk:asset` concept (`tonk.dialog.asset/name`).
 #[derive(Attribute, Clone)]
 #[domain("tonk.dialog.asset")]
 struct Name(String);
 
-/// The attributes blobs were described with before `:tonk/asset`: the
-/// standard library's `:tonk/blob` concept. Nothing here writes them any
+/// The attributes blobs were described with before `tonk:asset`: the
+/// standard library's `tonk:blob` concept. Nothing here writes them any
 /// more, but blobs recorded with them, and templates that still write
 /// them, are read alongside the current ones.
 mod legacy {
@@ -506,8 +506,8 @@ mod tests {
 
     /// The `#[derive(Attribute)]` naming convention (struct name to
     /// kebab-case) must land on exactly the URIs Task 8 put in
-    /// `core.clj`'s `:tonk/blob` concept. If this ever drifts, the
-    /// library and the derive have gone out of sync and one of them
+    /// `core.yaml`'s `tonk:blob` concept. If this ever drifts, the
+    /// yaml and the derive have gone out of sync and one of them
     /// needs to change — not this test.
     #[test]
     fn derived_attribute_uris_match_the_standard_library() {

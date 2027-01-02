@@ -5,12 +5,14 @@
 //! to the system tonk runs as on this device. The worker and the CLI open
 //! their profiles the same way, so the steps live here once.
 
-use dialog_capability::{Provider, Subject, did};
+use crate::before;
+use dialog_capability::{Fork, Provider, Subject, did};
 use dialog_common::ConditionalSync;
 use dialog_credentials::{Credential, SignerCredential};
 use dialog_did_web::Discover;
 use dialog_effects::authority::{Identify, OperatorExt as _};
 use dialog_effects::credential::{self as credential_fx, CredentialError, prelude::*};
+use dialog_effects::memory::Resolve;
 use dialog_effects::peer::RemoveAddress;
 use dialog_effects::storage::{self as storage_fx, Directory, Location, LocationExt as _};
 use dialog_peer::{
@@ -19,7 +21,7 @@ use dialog_peer::{
 use dialog_remote_ucan::UcanAddress;
 use dialog_repository::{
     ACCESS_BRANCH, AddAddressError, Branch, ConnectError, ConnectedBranch, ConnectedReplica,
-    HeldCaches, PeersEnv, Repository, ResolveEnv, ResolveError, SiteAddress, Upstream, contact,
+    HeldCaches, PeersEnv, RemoteSite, Repository, ResolveEnv, SiteAddress, Upstream, contact,
 };
 use dialog_storage::provider::storage::{CredentialStore, Storage};
 use dialog_storage::resource::Resource;
@@ -55,7 +57,7 @@ pub trait Upgrade<S: PeerSpace>: ConditionalSync {
 pub const SYSTEM_CREDENTIAL: &str = "tonk-system";
 
 /// The name of the vault a peer's space records the account it acts for
-/// in: the one dialog's own [`Peer::authority`] reads.
+/// in.
 pub const ACCOUNT_VAULT: &str = "account";
 
 /// The name the key guarding a profile's account before sign-in is kept
@@ -109,24 +111,9 @@ where
             .at(directory)
             .perform(&credentials)
             .await
-            .map_err(|error| unopened(format!("failed to open the system key: {error}")))?,
+            .map_err(|error| PeerError::Open(format!("failed to open the system key: {error}")))?,
     };
     Ok((credentials.owned_by(system.did()), system))
-}
-
-/// Why a profile or its key did not open, where the error is of a type that
-/// [`PeerError::Open`] does not hold.
-fn unopened(reason: String) -> PeerError {
-    PeerError::Open(storage_fx::StorageError::Storage(reason))
-}
-
-/// Whether a profile was not opened as there is none: it holds no key yet, and
-/// was not to be given one.
-pub fn is_absent(error: &PeerError) -> bool {
-    matches!(
-        error,
-        PeerError::Open(storage_fx::StorageError::NotFound(_))
-    )
 }
 
 /// Open the key of the profile at `location` from `credentials`: load it,
@@ -145,6 +132,7 @@ where
     S: PeerSpace + Resource<Location, Error: Display>,
     CredentialStore<S>: Provider<storage_fx::Load> + Provider<storage_fx::Create>,
 {
+    let failed = |error: String| PeerError::Open(error);
     match OpenCredential::load(location.name.clone())
         .at(location.directory.clone())
         .perform(credentials)
@@ -152,28 +140,25 @@ where
     {
         Ok(credential) => return Ok(credential),
         Err(dialog_peer::IdentityError::NotFound) => {}
-        Err(error) => return Err(unopened(error.to_string())),
+        Err(error) => return Err(failed(error.to_string())),
     }
 
     match credentials.adopt_from(storage, location).await {
         Ok(Credential::Signer(signer)) => return Ok(signer),
         Ok(Credential::Verifier(_)) | Err(storage_fx::StorageError::NotFound(_)) => {}
         Err(error) => {
-            return Err(unopened(format!(
-                "failed to keep the profile's key: {error}"
-            )));
+            return Err(failed(format!("failed to keep the profile's key: {error}")));
         }
     }
 
     if !create {
-        let none = format!("no profile key named {}", location.name);
-        return Err(PeerError::Open(storage_fx::StorageError::NotFound(none)));
+        return Err(failed(format!("no profile key named {}", location.name)));
     }
     OpenCredential::open(location.name.clone())
         .at(location.directory.clone())
         .perform(credentials)
         .await
-        .map_err(|error| unopened(error.to_string()))
+        .map_err(|error| failed(error.to_string()))
 }
 
 /// Open the peer a profile is: its key opened from `credentials` under the
@@ -299,27 +284,38 @@ where
     let credential = open_credential(&location, credentials, &storage, create).await?;
     record_location(&credential.did(), &location);
     let home = home(&location, &base, &credential.did(), &storage).await?;
-    let builder = Peer::new(credential.clone())
-        .at(home)
-        .base(base)
-        .space(Repository::from(credential.did()).branch(branch))
-        .with(storage)
-        .grant(Allowance::storage(system));
-    let peer = match caches {
-        Some(caches) => builder.with(caches.clone()).build().await?,
-        None => builder.build().await?,
+    let build = async || {
+        let builder = Peer::new(credential.clone())
+            .at(home.clone())
+            .base(base.clone())
+            .space(Repository::from(credential.did()).branch(branch))
+            .with(storage.clone())
+            .grant(Allowance::storage(system));
+        match caches {
+            Some(caches) => builder.with(caches.clone()).build().await,
+            None => builder.build().await,
+        }
     };
-    // A move that fails leaves the records as they were, readable, so the
-    // profile opens without it: what the move needs may be out of reach
-    // now. The reactor tries it again at a save and after a pull, and says
-    // why nothing is saved until then. Only a profile that has to be
-    // written before it can act fails to open, and then for this reason.
-    let moved = migrate_state(&peer, upgrade).await;
-    match (onboard(&peer).await, moved) {
-        (Ok(_), _) => Ok(peer),
-        (Err(error), Ok(())) => Err(PeerError::State(ResolveError::Storage(error.to_string()))),
-        (Err(error), Err(cause)) => Err(PeerError::Upgrade(format!("{cause}; {error}"))),
+    let mut peer = build().await;
+    // Tonk 0.6 migrated the profile, which this release can't read, and kept
+    // what it was. The build has mounted its space by now, also a failed one.
+    if before::goes_back() {
+        let mut back = false;
+        for branch in [before::LIST, branch] {
+            back |= before::put_back(&credential.did(), branch, &storage)
+                .await
+                .map_err(|error| PeerError::Open(format!("going back: {error}")))?;
+        }
+        if back {
+            peer = build().await;
+        }
     }
+    let peer = peer?;
+    migrate_state(&peer, upgrade).await?;
+    onboard(&peer)
+        .await
+        .map_err(|error| PeerError::State(error.to_string()))?;
+    Ok(peer)
 }
 
 /// Move `peer`'s state branch with `upgrade`, which finds whatever an
@@ -354,30 +350,6 @@ async fn migrate_state<S: PeerSpace>(
         .map_err(|again| PeerError::Upgrade(format!("{first}; retrying failed: {again}")))
 }
 
-/// Where the space of the profile at `location` is, whose spaces resolve
-/// against `base`. It writes nothing, so a profile can be looked at before it is
-/// opened, and it does not say that there is one.
-pub async fn find_home<S>(
-    location: &Location,
-    base: &Directory,
-    storage: &Storage<S>,
-) -> Result<Location, PeerError>
-where
-    S: PeerSpace + Resource<Location, Error: Display>,
-    CredentialStore<S>: Provider<storage_fx::Load> + Provider<storage_fx::Create>,
-{
-    let key = OpenCredential::load(location.name.clone())
-        .at(location.directory.clone())
-        .perform(&CredentialStore::<S>::default())
-        .await;
-    match key {
-        Ok(key) => home(location, base, &key.did(), storage).await,
-        // One from before keys were kept apart has its key in its space.
-        Err(dialog_peer::IdentityError::NotFound) => Ok(location.clone()),
-        Err(error) => Err(unopened(error.to_string())),
-    }
-}
-
 /// Where the home space of the profile `profile` is: among the spaces it
 /// names, under its own DID, like any other space. The profile's name
 /// finds its key, and the key says where its space is.
@@ -406,7 +378,7 @@ where
         Ok(_) | Err(storage_fx::StorageError::NotFound(_)) => {
             Ok(Location::new(base.clone(), profile.to_string()))
         }
-        Err(error) => Err(unopened(format!(
+        Err(error) => Err(PeerError::Open(format!(
             "failed to look for the profile's space: {error}"
         ))),
     }
@@ -521,18 +493,22 @@ where
 {
     let location = kept_key(profile, name)?;
     let credentials = CredentialStore::<S>::new();
-    let key = if create {
-        // Of two opens racing to make it, the slower one loads what the
-        // other made.
-        OpenCredential::open(location.name)
-    } else {
-        OpenCredential::load(location.name)
-    };
-    match key.at(location.directory).perform(&credentials).await {
-        Ok(key) => Ok(Some(key)),
-        Err(dialog_peer::IdentityError::NotFound) => Ok(None),
-        Err(error) => Err(CredentialError::Storage(error.to_string())),
+    let loaded = OpenCredential::load(location.name.clone())
+        .at(location.directory.clone())
+        .perform(&credentials)
+        .await;
+    match loaded {
+        Ok(key) => return Ok(Some(key)),
+        Err(dialog_peer::IdentityError::NotFound) if !create => return Ok(None),
+        Err(dialog_peer::IdentityError::NotFound) => {}
+        Err(error) => return Err(CredentialError::Storage(error.to_string())),
     }
+    OpenCredential::create(location.name)
+        .at(location.directory)
+        .perform(&credentials)
+        .await
+        .map(Some)
+        .map_err(|error| CredentialError::Storage(error.to_string()))
 }
 
 /// Destroy the key `name` kept for the profile `profile`: a later
@@ -562,11 +538,8 @@ where
     S: PeerSpace,
     CredentialStore<S>: Provider<storage_fx::Load> + Provider<storage_fx::Create>,
 {
-    match peer.authority().await {
-        Ok(_) => return Ok(()),
-        Err(CredentialError::NotFound(_)) => {}
-        // Not known to have none: a failed read is not a new person.
-        Err(error) => return Err(error),
+    if peer.authority().await.is_ok() {
+        return Ok(());
     }
     let custodian = open_kept_key::<S>(&peer.did(), &custodian_name(peer.state().name()), true)
         .await?
@@ -1546,54 +1519,28 @@ mod tests {
         assert_eq!(peer.authority().await?, account.did());
         Ok(())
     }
-
-    /// Of several openers that find no key, one makes it and all hold it. The
-    /// slower ones never read a key half written: the store writes it to a
-    /// file of its own and links that into place whole.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn it_gives_racing_openers_one_kept_key() -> anyhow::Result<()> {
-        use dialog_storage::provider::storage::NativeSpace;
-
-        let temp = tempfile::tempdir()?;
-        let directory = Directory::At(temp.path().to_string_lossy().into_owned());
-        let (credentials, system) = open_system::<NativeSpace>(directory.clone()).await?;
-        let peer = open_peer(
-            Location::new(directory.clone(), "racing"),
-            directory,
-            Storage::<NativeSpace>::default().owned_by(system.did()),
-            &credentials,
-            &system,
-            true,
-            &MigrateBranch,
-        )
-        .await?;
-        for round in 0..50 {
-            let opens = (0..4).map(|_| {
-                let (profile, name) = (peer.did(), format!("raced-{round}"));
-                tokio::spawn(async move {
-                    let key = open_kept_key::<NativeSpace>(&profile, &name, true).await?;
-                    Ok::<_, CredentialError>(key.expect("a key").did())
-                })
-            });
-            let mut held = std::collections::BTreeSet::new();
-            for open in opens.collect::<Vec<_>>() {
-                held.insert(open.await??.to_string());
-            }
-            assert_eq!(held.len(), 1, "one key of round {round}");
-        }
-        Ok(())
-    }
 }
 
 /// Make `target` what `branch` pulls from and pushes to, in place of any
 /// branch at a peer it tracked before: an account whose link moved is
 /// followed at its new place, and the old one is no longer synced with.
+///
+/// A branch that follows what 0.6 kept of `target` before it migrated it
+/// ([`before::kept_there`]) stays with that one, where this goes back to it.
 pub async fn repoint_upstream<Env: ResolveEnv>(
     branch: &Branch,
     target: &ConnectedBranch,
     env: &Env,
 ) -> Result<(), RepointError> {
+    let kept = before::kept_there(target.name());
+    if before::goes_back()
+        && branch.pulls().iter().any(|upstream| {
+            matches!(upstream, Upstream::Remote { remote, branch, .. }
+                if remote.same(target.repository()) && *branch == kept)
+        })
+    {
+        return Ok(());
+    }
     for upstream in branch.upstreams().iter() {
         let Upstream::Remote {
             remote,
@@ -1611,6 +1558,28 @@ pub async fn repoint_upstream<Env: ResolveEnv>(
     }
     branch.set_upstream(target).perform(env).await?;
     Ok(())
+}
+
+/// Have `branch` follow what tonk 0.6 kept on the server of the branch that it
+/// follows there, since a device of 0.6 migrated that one. Whether there is such
+/// a one: where not, or where the server doesn't say, `branch` stays as it is.
+pub async fn follow_kept<Env>(branch: &Branch, env: &Env) -> bool
+where
+    Env: ResolveEnv + Provider<Fork<RemoteSite, Resolve>> + ConditionalSync,
+{
+    let upstreams = branch.pulls();
+    let Some((remote, followed)) = upstreams.iter().find_map(|upstream| match upstream {
+        Upstream::Remote { remote, branch, .. } => Some((remote, branch)),
+        _ => None,
+    }) else {
+        return false;
+    };
+    let kept = remote.branch(before::kept_there(followed)).open();
+    let Ok(kept) = kept.perform(env).await else {
+        return false;
+    };
+    matches!(kept.fetch().perform(env).await, Ok(Some(_)))
+        && repoint_upstream(branch, &kept, env).await.is_ok()
 }
 
 /// Why [`repoint_upstream`] could not repoint a branch.
@@ -1690,8 +1659,6 @@ fn is_missing(error: &CredentialError) -> bool {
         CredentialError::Storage(message) => {
             message.contains("No such file or directory") || message.contains("not found")
         }
-        CredentialError::AlreadyExists(_)
-        | CredentialError::Corrupted(_)
-        | CredentialError::Withheld(_) => false,
+        CredentialError::Corrupted(_) | CredentialError::Withheld(_) => false,
     }
 }

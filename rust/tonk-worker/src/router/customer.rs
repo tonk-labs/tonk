@@ -62,7 +62,7 @@ pub struct CustomerState {
 /// while registered resends the activation email.
 /// Enroll this profile's account as a customer, and record the answer.
 ///
-/// The work behind both the `:tonk/enroll` command and the route that
+/// The work behind both the `tonk:enroll` command and the route that
 /// predates it. Takes plain values rather than extractors so a command
 /// handler, which has no request to pull them from, can call it.
 ///
@@ -157,7 +157,7 @@ pub(crate) async fn enroll_customer(
     Ok(receipt)
 }
 
-/// Run the `:tonk/enroll` command.
+/// Run the `tonk:enroll` command.
 ///
 /// The outcome is the `AccountCustomer` fact the core already writes, so
 /// there is nothing to answer: a caller that used to await the receipt
@@ -175,7 +175,7 @@ impl dialog_capability::Provider<tonk_schema::command::EnrollCustomer>
         &self,
         command: tonk_schema::command::EnrollCustomer,
     ) -> tonk_schema::invocation::Outcome {
-        let email = (!command.email.trim().is_empty()).then(|| command.email.trim().to_owned());
+        let email = (!command.email.0.trim().is_empty()).then(|| command.email.0.trim().to_owned());
         // Enrollment must present custody material, and minting it
         // needs a passkey the worker cannot prompt for. So the page
         // is asked to mediate: it runs one assertion and posts the
@@ -690,8 +690,6 @@ pub(crate) async fn provision_consumer(
     let origin = home_service_origin(state).await?;
     match post_cbor(&ucan_endpoint(&origin)?, &body).await {
         Ok(_) => {
-            // What the service refused for want of this is sent again.
-            state.sync_queue.readmit(consumer.as_str());
             // Only a SPACE lands in the directory. A custody namespace
             // is provisioned through the same command, but it is not a
             // directory row, and stamping one would hang provider facts
@@ -787,7 +785,7 @@ pub(crate) async fn retract_space_provider(
     // The retraction below commits through the session's handle, not the
     // reactor's commit, so the once-per-process move of a branch an
     // earlier release wrote runs here.
-    if let Err(error) = super::query::move_once(state, reference).await {
+    if let Err(error) = reference.migrate_once(&state.operator).await {
         log!("space provider for {consumer} not retracted: {error}");
         return;
     }
@@ -1684,7 +1682,7 @@ mod tests {
         let env = crate::router::CommandEnv::new(state, crate::router::CommandOrigin::default());
         let command = tonk_schema::command::EnrollCustomer {
             this: "id:enroll".parse().unwrap(),
-            email: "".into(),
+            email: tonk_schema::domain::command::enroll::Email("".into()),
         };
         let outcome = dialog_capability::Provider::<tonk_schema::command::EnrollCustomer>::execute(
             &env, command,
@@ -1705,7 +1703,7 @@ mod tests {
         let env = crate::router::CommandEnv::new(state, crate::router::CommandOrigin::default());
         let command = tonk_schema::command::ResendActivation {
             this: "id:resend".parse().unwrap(),
-            at: 0,
+            at: tonk_schema::domain::command::resend::At(0),
         };
         let outcome =
             dialog_capability::Provider::<tonk_schema::command::ResendActivation>::execute(

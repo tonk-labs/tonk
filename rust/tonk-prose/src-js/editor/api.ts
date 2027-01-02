@@ -44,8 +44,6 @@ export type SwitcherHooks = {
       | null,
     active: number,
   ) => void;
-  /** Whether the heading still switches; it always does when omitted. */
-  enabled?: () => boolean;
 };
 
 /** Live editor handle returned by `createEditor`. */

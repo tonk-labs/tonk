@@ -9,10 +9,9 @@ Two ways to hold its data — pick per use.
 The element's **text content** is the workbook. Bare CSV is the easy
 seed; formulas ride as `=…` cell text:
 
-```clj
-(concept :workbook/name :the demo.workbook/name :as text)
-(concept :workbook/preview :the demo.workbook.name.view/ui :as {:html any})
-(view/html (app:workbook :workbook/preview [:tonk-table "Item,Qty,Total\nWidget,2,=B2*10"]))
+```html
+<tonk-table>Item,Qty,Total
+Widget,2,=B2*10</tonk-table>
 ```
 
 Edits fire a debounced `change` event carrying `{ value, content }` —
@@ -27,31 +26,31 @@ document or a `board` card.
 Add a `subject` and the workbook lives in the store as **one claim per
 sheet and per non-empty cell** (raw input only; values are recomputed on
 every replica). Cells are addressable and concurrent editors merge at
-cell grain. The library spreads sheet, cell, column and row-size views into hidden
-containers under the grid. Here is the sheet creation handler alone. Use
-the full table component for a live workbook.
+cell grain. Wire it like the board: hidden `<tonk-display>` rows feed
+the element, and each mutation event maps to a command.
 
-```clj
-(concept :table/name :the xyz.tonk.table/name :as text)
-(concept :table/create-sheet :the xyz.tonk.table/create-sheet
-  :as {:table entity :name text :order text :time natural})
-(concept :table/grid :the xyz.tonk.table.name.view/ui :as {:html any})
-(view/html (?table :table/grid
-            [:tonk-table {:subject ?table
-                          :oncreatesheet (:table/create-sheet! {:table ?table
-                                                               :name .detail.sheetName
-                                                               :order .detail.sheetOrder
-                                                               :time .detail.time})}])
-  (?table :table/name ?name))
+```html
+<tonk-table subject={this}
+  oncreatecell=table/create-cell
+  oneditcell=table/edit-cell
+  onclearcell=table/clear-cell
+  oncreatesheet=table/create-sheet
+  onrenamesheet=table/rename-sheet>
+  <div hidden>
+    <tonk-display model=tonk:table/sheet></tonk-display>
+    <tonk-display model=tonk:table/cell></tonk-display>
+    <tonk-display model=tonk:table/column></tonk-display>
+    <tonk-display model=tonk:table/row></tonk-display>
+  </div>
+</tonk-table>
 ```
 
-To inspect the raw input of each stored cell, read the content relation.
-A formula is stored as text. The grid computes the result.
-
-```clj
-(concept :cell/content :the xyz.tonk.table.cell/content :as text)
-(select (?cell :cell/content ?content))
-```
+The full concept/command/rule set is the `table` library module — seed
+it with `tonk eval` from `rust/tonk-core/assets/library/table.yaml`, then
+`tonk query table/cell --json` lists cells. Update one by copying its entity
+and running `tonk assert table/cell <ENTITY> --content '=A1*2'`; create one
+with `tonk assert table/cell --sheet <SHEET_ENTITY> --at B2 --content
+'=A1*2'`.
 
 ## Attributes
 

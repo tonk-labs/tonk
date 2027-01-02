@@ -214,7 +214,6 @@ async fn forget_pending(state: &TonkState) {
 /// Record a fresh request to `via` and answer the address to send the
 /// page to.
 async fn start(state: &TonkState, via: &str) -> Result<String, String> {
-    super::trial::admit(via)?;
     let here = super::customer::service_origin().map_err(|error| error.to_string())?;
     let request = hex::encode(rand::random::<[u8; 16]>());
     let approval = approval_url(via, &here, state.profile.did().as_ref(), &request)?;
@@ -347,7 +346,7 @@ async fn finish(
     Ok(())
 }
 
-/// Run `:tonk/sign-in-via`: record the request and send the page to the
+/// Run `tonk:sign-in-via`: record the request and send the page to the
 /// deployment holding the account. A refusal is reported, not sent.
 #[dialog_capability::provider]
 impl dialog_capability::Provider<SignInVia> for super::CommandEnv {
@@ -355,7 +354,7 @@ impl dialog_capability::Provider<SignInVia> for super::CommandEnv {
         use tonk_schema::invocation::{Done, Failure};
 
         let tonk = self.state().read().await;
-        match start(&tonk, &command.via).await {
+        match start(&tonk, &command.via.0).await {
             Ok(approval) => {
                 super::navigate::notify_navigate(self.client(), &approval);
                 // The approval comes back through `FinishSignInVia`, which
@@ -376,7 +375,7 @@ impl dialog_capability::Provider<SignInVia> for super::CommandEnv {
     }
 }
 
-/// Run `:tonk/finish-sign-in-via`: install what came back and go home.
+/// Run `tonk:finish-sign-in-via`: install what came back and go home.
 #[dialog_capability::provider]
 impl dialog_capability::Provider<FinishSignInVia> for super::CommandEnv {
     async fn execute(&self, command: FinishSignInVia) -> tonk_schema::invocation::Outcome {
@@ -385,7 +384,7 @@ impl dialog_capability::Provider<FinishSignInVia> for super::CommandEnv {
         let tonk = self.state().read().await;
         super::ceremony::report(&tonk, ceremony::SIGN_IN_VIA, ceremony_state::WORKING, "").await;
         drop(tonk);
-        let result = finish(self.state(), self.client(), &command.url).await;
+        let result = finish(self.state(), self.client(), &command.url.0).await;
         let tonk = self.state().read().await;
         match result {
             Ok(()) => {
@@ -437,7 +436,9 @@ mod tests {
         let env = crate::router::CommandEnv::new(state.clone(), Default::default());
         let command = SignInVia {
             this: "id:sign-in-via".parse().unwrap(),
-            via: "https://tonk.network".into(),
+            via: tonk_schema::domain::command::current::sign_in_via::Via(
+                "https://tonk.network".into(),
+            ),
         };
         let outcome = dialog_capability::Provider::<SignInVia>::execute(&env, command).await;
         assert!(
@@ -461,7 +462,9 @@ mod tests {
         let env = crate::router::CommandEnv::new(state.clone(), Default::default());
         let command = FinishSignInVia {
             this: "id:finish-sign-in-via".parse().unwrap(),
-            url: "not an address".into(),
+            url: tonk_schema::domain::command::current::finish_sign_in_via::Url(
+                "not an address".into(),
+            ),
         };
         let outcome = dialog_capability::Provider::<FinishSignInVia>::execute(&env, command).await;
         assert!(
@@ -851,7 +854,7 @@ mod store_tests {
             &env,
             tonk_schema::command::RemoveSpace {
                 this: "cmd:remove-space".parse().expect("entity"),
-                subject: space.this(),
+                subject: tonk_schema::domain::command::current::remove_space::Subject(space.this()),
             },
         )
         .await;

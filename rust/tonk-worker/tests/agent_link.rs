@@ -1,5 +1,3 @@
-// The futures of the pinned dialog nest deeper than the default limit.
-#![recursion_limit = "256"]
 #![cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 
 use dialog_credentials::{Ed25519Signer, Signer};
@@ -8,10 +6,6 @@ use dialog_varsig::Principal;
 use tonk_access_service::helpers::{AccessServiceSettings, access_service};
 use tonk_invite::connection::{AgentInvite, candidate_build_scopes};
 use tonk_worker::AgentLinkWorker;
-
-const ASK: &str = "(select (?this :spike/title ?title))";
-/// As `mcp/integration/agent-link-client.mjs` declares it, in the same space.
-const DEFINED: &str = "(concept :spike/title :the integration.spike/title :as text)";
 
 #[tokio::test]
 async fn malformed_evaluation_is_rejected_before_replica_or_journal_creation() -> anyhow::Result<()>
@@ -45,13 +39,13 @@ async fn malformed_evaluation_is_rejected_before_replica_or_journal_creation() -
         .await?
         .to_url("https://tonk.example/agent")?;
     let mut worker = AgentLinkWorker::new(root.clone(), remote);
-    // The failed live dossier left a text unclosed.
-    // Reject the entire document before opening storage, pulling, or journaling.
-    let malformed = "(assert\n  (relay:1 :relay/id \"RES-SRC-D01\")\n  (relay:1 :relay/sources \"RES-D01; scope boundary: same building))\n";
-    let valid = "(concept :valid/title :the example.valid/title :as text)\n(assert (valid:1 :valid/title \"Must not be committed from an invalid document\"))\n";
+    // The failed live dossier used an unquoted colon-space in this scalar.
+    // Reject the entire stream before opening storage, pulling, or journaling.
+    let malformed = "relay-artifact!:\n  id: RES-SRC-D01\n  sources: RES-D01; ACC-D01; OPS-D01; scope boundary: same building access window; Alder only\n";
+    let valid = "concept!: &valid-record\n  with:\n    title: { the: example.valid/title, as: text, description: Test title }\nvalid-record!:\n  title: Must not be committed from an invalid stream\n";
     for (document, line) in [
         (malformed.to_owned(), 3),
-        (format!("{valid}{malformed}"), 5),
+        (format!("{valid}---\n{malformed}"), 9),
     ] {
         let error = worker
             .call("tonk_evaluate", &link, &document)
@@ -59,7 +53,7 @@ async fn malformed_evaluation_is_rejected_before_replica_or_journal_creation() -
             .unwrap_err();
         assert_eq!(
             error,
-            format!("Invalid notation (line {line}, column 3); no evaluation was dispatched.")
+            format!("Invalid notation (line {line}, column 53); no evaluation was dispatched.")
         );
         assert!(
             !root.exists(),
@@ -104,15 +98,8 @@ async fn agent_link_syncs_and_reads_back_from_an_independent_replica() -> anyhow
     let root =
         std::env::temp_dir().join(format!("tonk-agent-sync-spike-{}", rand::random::<u64>()));
     let mut writer = AgentLinkWorker::new(root.join("writer"), remote.clone());
-    let written = writer
-        .call(
-            "tonk_evaluate",
-            &link,
-            &format!(
-                "{DEFINED}\n(assert (urn:spike:remote :spike/title \"Synced through agent link\"))"
-            ),
-        )
-        .await
+    let written = writer.call("tonk_evaluate", &link,
+        "concept!: &spike-record\n  with:\n    title: { the: example.spike/title, as: text, description: Test title }\nspike-record!:\n  this: urn:spike:remote\n  title: Synced through agent link\n").await
         .map_err(anyhow::Error::msg)?;
     assert_ne!(written["revision_before"], written["revision_after"]);
     let lock = std::fs::OpenOptions::new()
@@ -120,14 +107,17 @@ async fn agent_link_syncs_and_reads_back_from_an_independent_replica() -> anyhow
         .write(true)
         .open(root.join("writer/worker.lock"))?;
     lock.lock()?;
-    let busy = writer.call("tonk_query", &link, ASK).await.unwrap_err();
+    let busy = writer
+        .call("tonk_query", &link, "concept:\n")
+        .await
+        .unwrap_err();
     assert!(busy.contains("busy"));
     drop(lock);
 
     // Empty storage: this result must come from the remote, not the writer cache.
     let mut reader = AgentLinkWorker::new(root.join("reader"), remote.clone());
     let read = reader
-        .call("tonk_query", &link, ASK)
+        .call("tonk_query", &link, "spike-record:\n")
         .await
         .map_err(anyhow::Error::msg)?;
     assert!(read.to_string().contains("Synced through agent link"));
@@ -164,19 +154,19 @@ async fn agent_link_syncs_and_reads_back_from_an_independent_replica() -> anyhow
         String::from_utf8_lossy(&output.stderr)
     );
     let read = reader
-        .call("tonk_query", &link, ASK)
+        .call("tonk_query", &link, "spike-record:\n")
         .await
         .map_err(anyhow::Error::msg)?;
     assert!(read.to_string().contains("Written through stdio MCP"));
     assert!(read.to_string().contains("Written through HTTP MCP"));
 
     writer
-        .call("tonk_query", &link, ASK)
+        .call("tonk_query", &link, "spike-record:\n")
         .await
         .map_err(anyhow::Error::msg)?;
     // A malformed document is rejected before a pending marker is created.
     // Correcting the syntax must permit a normal pull/evaluate/push afterward.
-    let malformed = "(assert\n  (urn:spike:archive :spike/title \"archive; scope boundary))\n";
+    let malformed = "spike-record!:\n  title: archive; scope boundary: same building\n";
     let rejected = writer
         .call("tonk_evaluate", &link, malformed)
         .await
@@ -188,7 +178,7 @@ async fn agent_link_syncs_and_reads_back_from_an_independent_replica() -> anyhow
         .call(
             "tonk_evaluate",
             &link,
-            "(assert (urn:spike:syntax :spike/title \"Valid publication after syntax rejection\"))",
+            "spike-record!:\n  title: Valid publication after syntax rejection\n",
         )
         .await
         .map_err(anyhow::Error::msg)?;
@@ -197,7 +187,7 @@ async fn agent_link_syncs_and_reads_back_from_an_independent_replica() -> anyhow
         valid_write_started.elapsed().as_secs_f64() * 1000.0
     );
     let read = reader
-        .call("tonk_query", &link, ASK)
+        .call("tonk_query", &link, "spike-record:\n")
         .await
         .map_err(anyhow::Error::msg)?;
     assert!(
@@ -206,18 +196,14 @@ async fn agent_link_syncs_and_reads_back_from_an_independent_replica() -> anyhow
     );
     assert!(read.get("recovery").is_none());
 
-    // What reads as notation can still be rejected by analysis: a relation the
-    // space does not know. It must not poison a later valid write.
+    // Valid YAML can still be rejected by analysis. This exact query-like
+    // document from the live failure must not poison a later valid write.
     let before_rejection = writer
-        .call("tonk_query", &link, ASK)
+        .call("tonk_query", &link, "spike-record:\n")
         .await
         .map_err(anyhow::Error::msg)?;
     let rejected = writer
-        .call(
-            "tonk_evaluate",
-            &link,
-            "(assert (urn:spike:typo :no/such \"name\"))",
-        )
+        .call("tonk_evaluate", &link, "tonk/repository: {name}")
         .await
         .unwrap_err();
     let expected = "Write validation failed; no evaluation was dispatched. (HTTP 400)";
@@ -228,7 +214,7 @@ async fn agent_link_syncs_and_reads_back_from_an_independent_replica() -> anyhow
         anyhow::bail!("semantic rejection mismatch: expected {expected}; got {rejected}");
     }
     let after_rejection = writer
-        .call("tonk_query", &link, ASK)
+        .call("tonk_query", &link, "spike-record:\n")
         .await
         .map_err(anyhow::Error::msg)?;
     assert_eq!(
@@ -240,7 +226,7 @@ async fn agent_link_syncs_and_reads_back_from_an_independent_replica() -> anyhow
         .call(
             "tonk_evaluate",
             &link,
-            "(assert (urn:spike:semantic :spike/title \"Valid publication after semantic rejection\"))",
+            "spike-record!:\n  title: Valid publication after semantic rejection\n",
         )
         .await
         .map_err(anyhow::Error::msg)?;
@@ -256,7 +242,7 @@ async fn agent_link_syncs_and_reads_back_from_an_independent_replica() -> anyhow
         .call(
             "tonk_query",
             &link,
-            "(select (?this :spike/title \"Valid publication after semantic rejection\"))",
+            "spike-record:\n  title: Valid publication after semantic rejection\n",
         )
         .await
         .map_err(anyhow::Error::msg)?;
@@ -278,11 +264,16 @@ async fn agent_link_syncs_and_reads_back_from_an_independent_replica() -> anyhow
         .path();
     std::fs::write(replica.join("pending-evaluation"), b"")?;
     let retained = writer
-        .call("tonk_query", &link, ASK)
+        .call("tonk_query", &link, "spike-record:\n")
         .await
         .map_err(anyhow::Error::msg)?;
     assert_eq!(retained["recovery"]["required"], true);
-    assert!(writer.call("tonk_evaluate", &link, ASK).await.is_err());
+    assert!(
+        writer
+            .call("tonk_evaluate", &link, "concept:\n")
+            .await
+            .is_err()
+    );
     writer
         .call("publish_retained", &link, "")
         .await
@@ -311,7 +302,7 @@ async fn agent_link_syncs_and_reads_back_from_an_independent_replica() -> anyhow
         .to_url("https://tonk.example/agent")?;
     assert!(
         writer
-            .call("tonk_query", &expired, ASK)
+            .call("tonk_query", &expired, "concept:\n")
             .await
             .unwrap_err()
             .contains("expired")
@@ -331,22 +322,27 @@ async fn agent_link_syncs_and_reads_back_from_an_independent_replica() -> anyhow
         .call(
             "tonk_evaluate",
             &link,
-            "(assert (urn:spike:retained :spike/title \"Retained after refused push\"))",
+            "spike-record!:\n  this: urn:spike:retained\n  title: Retained after refused push\n",
         )
         .await
         .unwrap_err();
     assert!(failed.contains("push could not be confirmed"));
     let retained = writer
-        .call("tonk_query", &link, ASK)
+        .call("tonk_query", &link, "spike-record:\n")
         .await
         .map_err(anyhow::Error::msg)?;
     assert!(retained.to_string().contains("Retained after refused push"));
     assert_eq!(retained["recovery"]["required"], true);
-    assert!(writer.call("tonk_evaluate", &link, ASK).await.is_err());
+    assert!(
+        writer
+            .call("tonk_evaluate", &link, "concept:\n")
+            .await
+            .is_err()
+    );
     assert!(writer.call("publish_retained", &link, "").await.is_err());
     assert!(replica.join("pending-evaluation").exists());
     let remote_read = reader
-        .call("tonk_query", &link, ASK)
+        .call("tonk_query", &link, "spike-record:\n")
         .await
         .map_err(anyhow::Error::msg)?;
     assert!(
@@ -360,8 +356,18 @@ async fn agent_link_syncs_and_reads_back_from_an_independent_replica() -> anyhow
         .position(|scope| scope.command.to_string() == "/use/get/memory/cell")
         .unwrap();
     revoke(&service.address.ucan_endpoint(), owner_key, &chains[get]).await?;
-    assert!(writer.call("tonk_query", &link, ASK).await.is_err());
-    assert!(reader.call("tonk_query", &link, ASK).await.is_err());
+    assert!(
+        writer
+            .call("tonk_query", &link, "spike-record:\n")
+            .await
+            .is_err()
+    );
+    assert!(
+        reader
+            .call("tonk_query", &link, "spike-record:\n")
+            .await
+            .is_err()
+    );
     service.stop().await?;
     std::fs::remove_dir_all(root)?;
     Ok(())
@@ -440,7 +446,7 @@ async fn storage_admission_reports_safe_distinct_reasons_before_dispatch() -> an
     let unavailable = unavailable_parent.join("child");
     let mut unavailable_worker = AgentLinkWorker::new(unavailable.clone(), remote.clone());
     let unavailable_error = unavailable_worker
-        .call("tonk_query", &link, ASK)
+        .call("tonk_query", &link, "concept:\n")
         .await
         .unwrap_err();
     let mut mismatches = Vec::new();
@@ -473,7 +479,10 @@ async fn storage_admission_reports_safe_distinct_reasons_before_dispatch() -> an
         ),
     ] {
         let mut worker = AgentLinkWorker::new(directory.clone(), remote.clone());
-        let actual = worker.call("tonk_query", &link, ASK).await.unwrap_err();
+        let actual = worker
+            .call("tonk_query", &link, "concept:\n")
+            .await
+            .unwrap_err();
         if actual != expected {
             mismatches.push(format!("expected {expected:?}, got {actual:?}"));
         }

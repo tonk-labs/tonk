@@ -128,8 +128,6 @@ pub use inspect::{BranchStatusResponse, RemoteBranchStatusResponse, RemoteStatus
 
 pub(crate) mod repository;
 pub(crate) use repository::ProfileLibraryCache;
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-pub(crate) use repository::tell_later_libraries;
 pub use repository::{
     BranchConfiguration, MemberInfo, RemoteConfiguration, RepositoryConfiguration, RepositoryInfo,
     UpstreamConfiguration, bootstrap_profile,
@@ -171,9 +169,9 @@ pub(crate) mod profiles;
 mod profile_name;
 
 mod evaluate;
-pub(crate) mod library;
+mod library;
 mod seed;
-pub use evaluate::{EvaluatePath, EvaluateResponse};
+pub use evaluate::{CommitSummary, EvaluatePath, EvaluateResponse, QueryMatchBlock, QueryResult};
 
 mod query;
 pub use query::QueryPath;
@@ -193,10 +191,6 @@ pub use transact::{ProfileTransactPath, TransactPath, TransactResponse};
 #[cfg_attr(not(feature = "volatile-storage"), allow(dead_code))]
 mod view_tree;
 
-/// A view kept for a page that draws it.
-mod drawn_view;
-mod unsaved;
-
 mod transfer;
 pub use transfer::ImportResponse;
 
@@ -204,7 +198,6 @@ pub mod bridge;
 pub use bridge::BridgeRegistry;
 
 mod host;
-pub(crate) use host::OwnPage;
 pub use host::{ClientId, ViewBinding, ViewBindings};
 
 mod blob;
@@ -220,16 +213,6 @@ mod suggest;
 
 mod diagnostics;
 
-mod trial;
-
-#[cfg(test)]
-mod released;
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod still_sent;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod untouched;
-
 mod command;
 pub use command::{
     CommandEnv, CommandOrigin, CommandProviders, Scope, Surface, agent_command_providers,
@@ -238,8 +221,6 @@ pub use command::{
 
 #[cfg(all(test, not(all(target_arch = "wasm32", target_os = "unknown"))))]
 mod intent;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod notebook;
 #[cfg(test)]
 mod route_table;
 #[cfg(test)]
@@ -414,7 +395,7 @@ pub fn api_router_from_state(state: AppState) -> (Router, Arc<LspHub>) {
         )
         // Register the requesting client's site (per-tab navigation state).
         // The page calls this on load and on each client-side navigation; the
-        // SW asserts the tab's `:tonk/site` and returns the site id. Reads never
+        // SW asserts the tab's `tonk:site` and returns the site id. Reads never
         // stamp — see `router/session.rs`.
         .route("/api/site", post(session::register_site))
         // Per-branch site registration: the branch comes from the URL (like
@@ -518,7 +499,7 @@ pub fn api_router_from_state(state: AppState) -> (Router, Arc<LspHub>) {
             "/api/repository/{repo}/branch/{branch}/claim/select",
             get(claim::select_claims),
         )
-        // Evaluate route — accepts a notation document
+        // Evaluate route — accepts an asserted-notation document
         // (any mix of queries and mutations), runs the unified
         // analyze → query → plan → commit pipeline, and returns
         // matches plus a commit summary in one response.
@@ -558,22 +539,6 @@ pub fn api_router_from_state(state: AppState) -> (Router, Arc<LspHub>) {
             "/api/repository/{repo}/branch/{branch}/query",
             post(query::query),
         )
-        .route(
-            "/api/repository/{repo}/branch/{branch}/move/{choice}",
-            post(query::choose_move),
-        )
-        .route(
-            "/api/repository/{repo}/branch/{branch}/view",
-            post(drawn_view::view),
-        )
-        .route(
-            "/api/repository/{repo}/branch/{branch}/view/fired",
-            post(drawn_view::fired),
-        )
-        .route(
-            "/api/repository/{repo}/branch/{branch}/view/rows",
-            post(drawn_view::rows),
-        )
         // Host/guest iframe bridge. The shell embeds an iframe
         // pointed at this URL; the handler records the iframe's
         // client id against `{repo, branch}` so its later
@@ -588,7 +553,7 @@ pub fn api_router_from_state(state: AppState) -> (Router, Arc<LspHub>) {
         // Content-addressed blob bytes: GET serves an entity's bytes; POST
         // ingests a new blob into the branch store and returns its ref.
         // `<tonk-display>` points `<img src>` at the GET form for
-        // `:tonk/blob` models; `Content-Type` there comes from the asset's
+        // `tonk:blob` models; `Content-Type` there comes from the asset's
         // `tonk.dialog.asset/media-type` fact, which POST asserts, or the
         // legacy `xyz.tonk.blob/content-type` one older blobs carry.
         // The upload body is buffered whole in the service worker (no
@@ -1444,9 +1409,9 @@ pub mod tests {
         );
     }
 
-    /// A freshly created repo plus the invite the `:tonk/invite` command
+    /// A freshly created repo plus the invite the `tonk:invite` command
     /// minted for it: the stored `access` chain, the `&remote=` suffix, and
-    /// the seed — all read back from the `:tonk/invitation` join (durable
+    /// the seed — all read back from the `tonk:invitation` join (durable
     /// authorization + overlay credential), keyed by the repo's subject
     /// DID. The worker mints the keypair, so the test reads the seed back
     /// rather than generating it.
@@ -1456,7 +1421,7 @@ pub mod tests {
         /// The stored `&remote=<url>` suffix.
         remote: String,
         /// The base58 membership seed the worker minted, read back from the
-        /// session overlay via the `:tonk/invitation` join.
+        /// session overlay via the `tonk:invitation` join.
         seed: [u8; 32],
         /// The finished invite URL the handler assembled — what the share
         /// view renders and the user copies. Read back from the overlay, so
@@ -1580,7 +1545,7 @@ pub mod tests {
         (invite.to_url("https://tonk.network/join").unwrap(), key)
     }
 
-    /// Drive the `:tonk/invite` command end to end on a fresh, synced repo
+    /// Drive the `tonk:invite` command end to end on a fresh, synced repo
     /// and return the minted invite. Attaches a remote before minting —
     /// a local-only repo now refuses to mint at all.
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
@@ -1590,19 +1555,41 @@ pub mod tests {
         mint_invite_for(app, &repo, &subject).await
     }
 
-    /// Drive the `:tonk/invite` command against an existing `repo` and read
-    /// back the resulting `:tonk/invitation` keyed by `subject`. Panics if
+    /// Drive the `tonk:invite` command against an existing `repo` and read
+    /// back the resulting `tonk:invitation` keyed by `subject`. Panics if
     /// the handler never produces the join (durable authorization +
     /// overlay credential).
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     async fn mint_invite_for(app: &Router, repo: &str, subject: &str) -> MintedInvite {
-        let invite =
-            "(concept :tonk/invite :the xyz.tonk/invite :as {:space (option entity) :time float})";
-        let (status, answer) = evaluate(app, repo, "", invite).await;
-        assert_eq!(status, StatusCode::OK, "{answer}");
-        // As a page sends it: the worker makes the keypair and the delegation.
-        let record = serde_json::json!({ "space": subject, "time": 1.0 });
-        let body = tonk_schema::command::request(":tonk/invite", record);
+        // Assert the `tonk:invite` transient via /transact — the path that
+        // dispatches commands post-commit. The command carries only a
+        // timestamp; the worker mints the keypair and delegation.
+        let body = serde_json::json!({
+            "claims": [{
+                "op": "assert",
+                "application": {
+                    // Deliberately the DEPRECATED shape — the DOM read paths,
+                    // the marker that used to keep `tonk:invite` apart from
+                    // pause-sync, and `prevent-default` as a field. A branch
+                    // seeded before the migration still posts exactly this, so
+                    // this request is the backwards-compatibility test: it must
+                    // keep reaching the handler through
+                    // `tonk_schema::command::legacy::Invite`.
+                    "parameters": { "time": 1, "marker": "tonk:invite" },
+                    "predicate": { "kind": "transient", "concept": {
+                        "description": "Mint a repo invite — generates a membership keypair and delegation.",
+                        "with": {
+                            "time": { "as": "float:64", "cardinality": "one", "description": "",
+                                "the": "dom.event/time-stamp" },
+                            "marker": { "as": "Entity", "cardinality": "one", "description": "",
+                                "the": "dom.event.current-target.dataset/invite" },
+                            "prevent-default": { "cardinality": "one", "description": "",
+                                "the": "dom.event.do/prevent-default" }
+                        }
+                    } }
+                }
+            }]
+        });
         let response = app
             .clone()
             .oneshot(
@@ -1621,7 +1608,7 @@ pub mod tests {
             "transact of tonk:invite should commit",
         );
 
-        // Dispatch runs post-commit; poll the `:tonk/invitation` join keyed
+        // Dispatch runs post-commit; poll the `tonk:invitation` join keyed
         // by the repo subject — `access`/`remote` from the durable
         // authorization, `code` (the seed) and `link` (the assembled URL)
         // from the session overlay. Bounded by time, not by a count of
@@ -1716,21 +1703,34 @@ pub mod tests {
             "local-only space starts without a credential link",
         );
 
-        let declared = "(concept :tonk/enable-sync :the xyz.tonk/enable-sync \
-            :as {:space entity :time float :remote (option text) \
-                 :share (option boolean)})";
-        let (status, answer) = evaluate(&app, "profile:tonk", "", declared).await;
-        assert_eq!(status, StatusCode::OK, "{answer}");
-
-        let command = tonk_schema::command::request(
-            ":tonk/enable-sync",
-            serde_json::json!({
-                "space": subject,
-                "remote": "https://sync.example.test/ucan/",
-                "share": true,
-                "time": 1.0,
-            }),
-        );
+        let command = serde_json::json!({
+            "claims": [{
+                "op": "assert",
+                "application": {
+                    "parameters": {
+                        "space": subject,
+                        "remote": "https://sync.example.test/ucan/",
+                        "revocation": "https://relay.example.test/revocations",
+                        "share": "tonk:share",
+                        "time": 1,
+                        "marker": "tonk:enable-sync"
+                    },
+                    // Also the DEPRECATED shape, for the same reason as the
+                    // invite request above.
+                    "predicate": { "kind": "transient", "concept": {
+                        "description": "Attach a remote and mint an invite.",
+                        "with": {
+                            "time": { "the": "dom.event/time-stamp", "as": "float:64" },
+                            "marker": { "the": "dom.event.current-target.dataset/enable-sync", "as": "Entity" },
+                            "space": { "the": "xyz.tonk.enable-sync/space", "as": "Entity" },
+                            "remote": { "the": "xyz.tonk.enable-sync/remote", "as": "Text" },
+                            "revocation": { "the": "xyz.tonk.enable-sync/revocation-url", "as": "Text" },
+                            "share": { "the": "xyz.tonk.enable-sync/share", "as": "Entity" }
+                        }
+                    } }
+                }
+            }]
+        });
         let response = app
             .clone()
             .oneshot(
@@ -1748,11 +1748,11 @@ pub mod tests {
         // `/transact` detaches command dispatch after committing the transient.
         // Wait until its durable invitation lands, then inspect the already-open
         // stream. Absence after minting completed is the regression.
-        for _ in 0..100 {
+        for _ in 0..50 {
             if !content_invitations(&state, &repo).await.is_empty() {
                 break;
             }
-            crate::sleep(web_time::Duration::from_millis(50)).await;
+            wasm_yield().await;
         }
         assert_eq!(
             content_invitations(&state, &repo).await.len(),
@@ -1760,12 +1760,12 @@ pub mod tests {
             "enable-sync should finish minting the invitation",
         );
         let mut delta = None;
-        for _ in 0..100 {
+        for _ in 0..10 {
             if let Some(ready) = read_sse_frame(&mut body).now_or_never() {
                 delta = Some(ready);
                 break;
             }
-            crate::sleep(web_time::Duration::from_millis(50)).await;
+            wasm_yield().await;
         }
         let delta = delta.expect("enable-sync mint should broadcast its link");
         // An ordinary mint on a quiet handle broadcasts an incremental
@@ -1782,8 +1782,8 @@ pub mod tests {
         assert!(!link.is_empty(), "broadcast carries the minted invite link");
     }
 
-    /// The `:tonk/invite` command handler asserts a queryable
-    /// `:tonk/invitation` join. (`mint_invite_via_command` panics if it
+    /// The `tonk:invite` command handler asserts a queryable
+    /// `tonk:invitation` join. (`mint_invite_via_command` panics if it
     /// doesn't.)
     #[dialog_common::test]
     async fn it_dispatches_the_invite_command() {
@@ -1872,7 +1872,7 @@ pub mod tests {
         );
     }
 
-    /// End-to-end share → join: an invite minted by the `:tonk/invite`
+    /// End-to-end share → join: an invite minted by the `tonk:invite`
     /// command (worker-held keypair; the seed lives in the session overlay
     /// and the URL fragment) must be redeemable through
     /// `POST /api/profile/join`. This is the load-bearing proof that the
@@ -2655,8 +2655,7 @@ pub mod tests {
         let shown: Vec<tonk_schema::ReplicaSyncStatus> = {
             use dialog_query::{Output as _, Query, Term};
             session
-                .state
-                .stack()
+                .handle()
                 .query()
                 .select(Query::<tonk_schema::ReplicaSyncStatus> {
                     this: Term::from(
@@ -2736,124 +2735,1061 @@ pub mod tests {
         assert_eq!(response.status(), StatusCode::OK);
     }
 
-    /// The relations of a person, each a concept of its own.
-    const PERSON: &str = "(concept :person/name :the io.gozala.person/name :as text)
-(concept :person/age :the io.gozala.person/age :as integer)
-(concept :person/nick :the io.gozala.person/nick :as text)";
+    /// Reproduces the editor's reported failure on an
+    /// attribute+attribute+concept document submitted as a
+    /// single YAML body. The new analyzer should accept all
+    /// three expressions, build the concept's descriptor from
+    /// the in-document attribute definitions, and commit
+    /// everything in one transaction.
+    #[dialog_common::test]
+    async fn it_transacts_attributes_and_concept_in_one_doc() {
+        let state = test_state().await;
+        let (app, _lsp) = api_router(state);
+        let repo = "test-transact-multi";
 
-    /// Post `body` to `/evaluate`, asking for what `query` says.
-    async fn evaluate(
-        app: &Router,
-        repo: &str,
-        query: &str,
-        body: &str,
-    ) -> (StatusCode, serde_json::Value) {
+        let key = put_repo(&app, repo).await;
+        let repo = key.as_str();
+
+        let body = r#"attribute!: &person-name
+  the:         io.gozala.person/name
+  as:          text
+  cardinality: :one
+  description: The person's name
+
+
+attribute!: &person-age
+  the:         io.gozala.person/age
+  as:          unsigned-integer
+  cardinality: :one
+  description: The person's age
+
+concept!: &person
+  description: A person
+  with:
+    name: person-name
+    age:  person-age
+"#;
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/repository/{}/branch/main/evaluate", repo))
+                    .method("POST")
+                    .header("content-type", "application/yaml")
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "expected 200 OK; got {status}: {}",
+            String::from_utf8_lossy(&body_bytes)
+        );
+        let resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        assert!(resp.commits.claims > 0);
+        // Three declared bookmarks → three entities surfaced.
+        let person = resp.commits.entities.get("person").expect("person entity");
+        assert!(person.starts_with("concept:"));
+    }
+
+    /// A single `attribute!` assertion commits cleanly via the
+    /// new YAML notation.
+    #[dialog_common::test]
+    async fn it_transacts_a_single_attribute() {
+        let state = test_state().await;
+        let (app, _lsp) = api_router(state);
+        let repo = "test-transact-single";
+
+        let key = put_repo(&app, repo).await;
+        let repo = key.as_str();
+
+        let body = r#"attribute!: &person-name
+  the:         io.gozala.person/name
+  as:          text
+  cardinality: :one
+  description: The person's name
+"#;
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/repository/{}/branch/main/evaluate", repo))
+                    .method("POST")
+                    .header("content-type", "application/yaml")
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "expected 200 OK; got {status}: {}",
+            String::from_utf8_lossy(&body_bytes)
+        );
+        let resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        // The bookmark `person-name` becomes a content-derived
+        // attribute entity surfaced under the bookmark's name.
+        let entity = resp
+            .commits
+            .entities
+            .get("person-name")
+            .expect("person-name entity");
+        assert!(entity.starts_with("the:"));
+    }
+
+    /// Sending a parser-rejected document returns 400 with a
+    /// human-readable error.
+    #[dialog_common::test]
+    async fn it_returns_400_on_malformed_transaction() {
+        let state = test_state().await;
+        let (app, _lsp) = api_router(state);
+        let repo = "test-transact-malformed";
+
+        let key = put_repo(&app, repo).await;
+        let repo = key.as_str();
+
+        // YAML with an indentation error — saphyr rejects it.
+        let body = "person!:\n  name: Alice\n bad-indent: 1\n";
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/repository/{}/branch/main/evaluate", repo))
+                    .method("POST")
+                    .header("content-type", "application/yaml")
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    /// A concept's `with` block can address an attribute defined
+    /// in a *prior* transaction by bookmark name. The
+    /// branch-backed resolver looks up the previously-asserted
+    /// attribute by `db.meta/name`, reconstructs its
+    /// descriptor, and lets the concept hash correctly.
+    #[dialog_common::test]
+    async fn it_resolves_bookmarks_across_transactions() {
+        let state = test_state().await;
+        let (app, _lsp) = api_router(state);
+        let repo = "test-transact-cross";
+
+        let key = put_repo(&app, repo).await;
+        let repo = key.as_str();
+
+        // First transaction: define `person-name` only.
+        let first = r#"attribute!: &person-name
+  the:         io.gozala.person/name
+  as:          text
+  cardinality: :one
+  description: The person's name
+"#;
         let response = app
             .clone()
             .oneshot(
                 Request::builder()
-                    .uri(format!(
-                        "/api/repository/{repo}/branch/main/evaluate{query}"
-                    ))
+                    .uri(format!("/api/repository/{}/branch/main/evaluate", repo))
                     .method("POST")
+                    .header("content-type", "application/yaml")
+                    .body(Body::from(first))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+
+        // Second transaction: define `person-age` and a concept
+        // `person` whose `with.name` references the *previously*
+        // declared `person-name`.
+        let second = r#"attribute!: &person-age
+  the:         io.gozala.person/age
+  as:          unsigned-integer
+  cardinality: :one
+  description: The person's age
+
+concept!: &person
+  description: A person
+  with:
+    name: person-name
+    age:  person-age
+"#;
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/repository/{}/branch/main/evaluate", repo))
+                    .method("POST")
+                    .header("content-type", "application/yaml")
+                    .body(Body::from(second))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "expected 200 OK; got {status}: {}",
+            String::from_utf8_lossy(&body_bytes)
+        );
+        let resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        let entity = resp.commits.entities.get("person").unwrap();
+        assert!(entity.starts_with("concept:"));
+    }
+
+    /// End-to-end concept retraction: define schema, assert
+    /// an instance, then retract the concept-projection — the
+    /// worker should query for the instance's current values
+    /// and dissociate them.
+    #[dialog_common::test]
+    async fn it_retracts_a_concept_instance() {
+        let state = test_state().await;
+        let (app, _lsp) = api_router(state);
+        let repo = "test-retract-concept";
+
+        let key = put_repo(&app, repo).await;
+        let repo = key.as_str();
+
+        // Define schema + assert an Alice with a bookmark
+        // binding so we know her entity.
+        let setup = r#"attribute!: &person-name
+  the:         io.gozala.person/name
+  as:          text
+  cardinality: :one
+  description: The person's name
+
+concept!: &person
+  with:
+    name: person-name
+
+person!: &alice
+  name: "Alice"
+"#;
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/repository/{}/branch/main/evaluate", repo))
+                    .method("POST")
+                    .header("content-type", "application/yaml")
+                    .body(Body::from(setup))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "setup failed: {}",
+            String::from_utf8_lossy(&body_bytes)
+        );
+
+        // Pull Alice's entity URI from the setup response —
+        // bookmark heads put `name → entity` in `commits.entities`.
+        let setup_resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        let alice_uri = setup_resp
+            .commits
+            .entities
+            .get("alice")
+            .expect("setup should bind `alice` to an entity")
+            .clone();
+        // Retract the person concept-projection from Alice by
+        // that URI. The worker should query the branch for
+        // `(io.gozala.person/name, alice, *)` and dissociate
+        // the matching value.
+        let retract = format!("person!:\n  this: {alice_uri}\n  ..: _\n");
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/repository/{}/branch/main/evaluate", repo))
+                    .method("POST")
+                    .header("content-type", "application/yaml")
+                    .body(Body::from(retract))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "retraction failed: {}",
+            String::from_utf8_lossy(&body_bytes)
+        );
+        let resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        // One claim retracted (Alice's name).
+        assert!(
+            resp.commits.claims >= 1,
+            "expected at least 1 retracted claim, got {}",
+            resp.commits.claims
+        );
+    }
+
+    /// Anonymous-head query (`person:`) must not crash dialog
+    /// with `UnboundVariable { variable_name: "this" }`. The
+    /// analyzer mints a named variable for `this` so the engine
+    /// can bind matches; the `/evaluate` route exercises that
+    /// path end-to-end.
+    #[dialog_common::test]
+    async fn it_runs_anonymous_query() {
+        let state = test_state().await;
+        let (app, _lsp) = api_router(state);
+        let repo = "test-anon-query";
+
+        let key = put_repo(&app, repo).await;
+        let repo = key.as_str();
+
+        // Define a `person` concept and assert one Alice so the
+        // query has something to match.
+        let setup = r#"attribute!: &person-name
+  the:         io.gozala.person/name
+  as:          text
+  cardinality: :one
+  description: The person's name
+
+concept!: &person
+  with:
+    name: person-name
+
+person!: &alice
+  name: "Alice"
+"#;
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/repository/{}/branch/main/evaluate", repo))
+                    .method("POST")
+                    .header("content-type", "application/yaml")
+                    .body(Body::from(setup))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let _ = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+
+        // The actual regression: `person:` (no `?var`, no `!`).
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/repository/{}/branch/main/evaluate", repo))
+                    .method("POST")
+                    .header("content-type", "application/yaml")
+                    .body(Body::from("person:\n  name: \"Alice\"\n"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "anonymous query failed: {}",
+            String::from_utf8_lossy(&body_bytes)
+        );
+        let resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        assert_eq!(resp.matches_after.len(), 1, "expected 1 match block");
+        assert_eq!(
+            resp.matches_after[0].results.len(),
+            1,
+            "expected 1 result for Alice"
+        );
+        // Empty-body anonymous query (`person:`) reads as
+        // `person:\n  name: ?name\n  …` — every field of the
+        // concept is surfaced in the result, not just `this`.
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/repository/{}/branch/main/evaluate", repo))
+                    .method("POST")
+                    .header("content-type", "application/yaml")
+                    .body(Body::from("person:\n"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        assert_eq!(resp.matches_after[0].results.len(), 1);
+        let alice = &resp.matches_after[0].results[0];
+        assert_eq!(
+            alice.fields.get("name"),
+            Some(&serde_json::json!("Alice")),
+            "empty-body query should surface the `name` field; got {:?}",
+            alice.fields
+        );
+    }
+
+    /// Cardinality-one assert against an existing entity must
+    /// *replace* the prior value, not accumulate alongside it.
+    /// Dialog's storage layer is additive, so the worker has to
+    /// query-then-dissociate the prior value before the new
+    /// associate. Three update paths are exercised:
+    /// query-bound `?var`, explicit URI, and re-asserted
+    /// bookmark on the same body (no-op).
+    #[dialog_common::test]
+    async fn it_supersedes_cardinality_one_field_on_update() {
+        let state = test_state().await;
+        let (app, _lsp) = api_router(state);
+        let repo = "test-supersede";
+
+        let key = put_repo(&app, repo).await;
+        let repo = key.as_str();
+
+        // Setup: schema + Alice with age 28.
+        let setup = r#"attribute!: &person-name
+  the:         io.gozala.person/name
+  as:          text
+  cardinality: :one
+  description: The person's name
+
+attribute!: &person-age
+  the:         io.gozala.person/age
+  as:          unsigned-integer
+  cardinality: :one
+  description: The person's age
+
+concept!: &person
+  with:
+    name: person-name
+    age:  person-age
+
+person!: &alice
+  name: "Alice"
+  age:  28
+"#;
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/repository/{}/branch/main/evaluate", repo))
+                    .method("POST")
+                    .header("content-type", "application/yaml")
+                    .body(Body::from(setup))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let setup_resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        let alice_uri = setup_resp.commits.entities.get("alice").cloned().unwrap();
+
+        // --- Path 1: query-bound `?alice` then assert.
+        let update_via_query = r#"person:
+  this: ?alice
+  name: "Alice"
+person!:
+  this: ?alice
+  age:  29
+"#;
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/repository/{}/branch/main/evaluate", repo))
+                    .method("POST")
+                    .header("content-type", "application/yaml")
+                    .body(Body::from(update_via_query))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let _ = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+
+        // Anonymous query must now see exactly one Alice with
+        // age = 29 — not two ages, not the old 28.
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/repository/{}/branch/main/evaluate", repo))
+                    .method("POST")
+                    .header("content-type", "application/yaml")
+                    .body(Body::from("person:\n"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        assert_eq!(
+            resp.matches_after[0].results.len(),
+            1,
+            "expected exactly 1 person after update; got {:?}",
+            resp.matches_after[0].results
+        );
+        assert_eq!(
+            resp.matches_after[0].results[0].fields.get("age"),
+            Some(&serde_json::json!(29)),
+            "age should be 29 after `?alice` update; got {:?}",
+            resp.matches_after[0].results[0].fields
+        );
+
+        // --- Path 2: explicit URI assert.
+        let update_via_uri = format!("person!:\n  this: {alice_uri}\n  age: 30\n");
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/repository/{}/branch/main/evaluate", repo))
+                    .method("POST")
+                    .header("content-type", "application/yaml")
+                    .body(Body::from(update_via_uri))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let _ = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/repository/{}/branch/main/evaluate", repo))
+                    .method("POST")
+                    .header("content-type", "application/yaml")
+                    .body(Body::from("person:\n"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        assert_eq!(resp.matches_after[0].results.len(), 1);
+        assert_eq!(
+            resp.matches_after[0].results[0].fields.get("age"),
+            Some(&serde_json::json!(30)),
+            "age should be 30 after URI update; got {:?}",
+            resp.matches_after[0].results[0].fields
+        );
+
+        // --- Path 3: re-assert the same value should be a
+        // no-op (no new claim, no churn).
+        let reassert = format!("person!:\n  this: {alice_uri}\n  age: 30\n");
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/repository/{}/branch/main/evaluate", repo))
+                    .method("POST")
+                    .header("content-type", "application/yaml")
+                    .body(Body::from(reassert))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    /// Anchor git-tag rebind: `person!: &alice` with a different
+    /// body derives a *new* entity from the new body and rebinds
+    /// the `id:alice → entity` claim from the old entity to the
+    /// new one (cardinality-one supersession on
+    /// `db.meta/name`). After the rebind, the old entity
+    /// still
+    /// holds its facts but is no longer addressable by `.alice`.
+    #[dialog_common::test]
+    async fn it_rebinds_bookmark_on_body_change() {
+        let state = test_state().await;
+        let (app, _lsp) = api_router(state);
+        let repo = "test-rebind-bookmark";
+
+        let key = put_repo(&app, repo).await;
+        let repo = key.as_str();
+
+        let setup = r#"attribute!: &person-name
+  the:         io.gozala.person/name
+  as:          text
+  cardinality: :one
+  description: The person's name
+
+attribute!: &person-age
+  the:         io.gozala.person/age
+  as:          unsigned-integer
+  cardinality: :one
+  description: The person's age
+
+concept!: &person
+  with:
+    name: person-name
+    age:  person-age
+
+person!: &alice
+  name: "Alice"
+  age:  28
+"#;
+        let body_bytes = post_yaml(&app, repo, setup).await;
+        let setup_resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        let alice_v1 = setup_resp.commits.entities.get("alice").cloned().unwrap();
+
+        // Same anchor name, different body → new entity.
+        let rebind = r#"person!: &alice
+  name: "Alice"
+  age:  29
+"#;
+        let body_bytes = post_yaml(&app, repo, rebind).await;
+        let rebind_resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        let alice_v2 = rebind_resp.commits.entities.get("alice").cloned().unwrap();
+        assert_ne!(
+            alice_v1, alice_v2,
+            "different body must produce a different bookmark target"
+        );
+
+        // .person-name reference in field position resolves
+        // through the same in-doc declarations / branch-side
+        // attribute lookup. Test cross-doc bookmark resolution
+        // by referencing `.person-name` from a follow-up doc.
+        let follow_up = r#"person:
+  this: ?p
+  name: ?n
+"#;
+        let body_bytes = post_yaml(&app, repo, follow_up).await;
+        let resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        // Both entities should still match the `person` concept
+        // (we never retracted v1's facts) — but only v2 should
+        // be addressable via `.alice`.
+        assert!(
+            resp.matches_after[0].results.len() >= 1,
+            "expected at least one match"
+        );
+    }
+
+    /// Anonymous head (`person!:`) mints a body-derived entity,
+    /// no name claim. Re-running the same body is a no-op (same
+    /// hash → same entity → cardinality-one supersession).
+    #[dialog_common::test]
+    async fn it_mints_anonymous_head_from_body() {
+        let state = test_state().await;
+        let (app, _lsp) = api_router(state);
+        let repo = "test-anon-head";
+
+        let key = put_repo(&app, repo).await;
+        let repo = key.as_str();
+
+        let setup = r#"attribute!: &person-name
+  the:         io.gozala.person/name
+  as:          text
+  cardinality: :one
+  description: The person's name
+
+concept!: &person
+  with:
+    name: person-name
+"#;
+        let _ = post_yaml(&app, repo, setup).await;
+
+        // First commit: anonymous head, body-derived entity.
+        let body = "person!:\n  name: \"Bob\"\n";
+        let body_bytes = post_yaml(&app, repo, body).await;
+        let resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        assert!(resp.commits.claims >= 1);
+
+        // Query — exactly one Bob.
+        let body_bytes = post_yaml(&app, repo, "person:\n").await;
+        let resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        let bobs: Vec<_> = resp.matches_after[0]
+            .results
+            .iter()
+            .filter(|r| r.fields.get("name") == Some(&serde_json::json!("Bob")))
+            .collect();
+        assert_eq!(bobs.len(), 1, "expected exactly 1 Bob; got {bobs:?}");
+
+        // Re-commit same body — still exactly one Bob.
+        let _ = post_yaml(&app, repo, body).await;
+        let body_bytes = post_yaml(&app, repo, "person:\n").await;
+        let resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        let bobs: Vec<_> = resp.matches_after[0]
+            .results
+            .iter()
+            .filter(|r| r.fields.get("name") == Some(&serde_json::json!("Bob")))
+            .collect();
+        assert_eq!(
+            bobs.len(),
+            1,
+            "anonymous head re-asserted same body should be no-op; got {bobs:?}"
+        );
+    }
+
+    /// Variable-binding head with no preceding query mints an
+    /// entity and registers `?var` for subsequent expressions in
+    /// the same document.
+    #[dialog_common::test]
+    async fn it_introduces_variable_head_in_document_scope() {
+        let state = test_state().await;
+        let (app, _lsp) = api_router(state);
+        let repo = "test-var-intro";
+
+        let key = put_repo(&app, repo).await;
+        let repo = key.as_str();
+
+        let setup = r#"attribute!: &person-name
+  the:         io.gozala.person/name
+  as:          text
+  cardinality: :one
+  description: The person's name
+
+attribute!: &person-age
+  the:         io.gozala.person/age
+  as:          unsigned-integer
+  cardinality: :one
+  description: The person's age
+
+concept!: &person
+  with:
+    name: person-name
+    age:  person-age
+"#;
+        let _ = post_yaml(&app, repo, setup).await;
+
+        // Single head introduces `?carol` and writes both fields.
+        // (Two heads with the same `person!:` body containing
+        // `this: ?carol` would collapse to one expression at the
+        // YAML mapping-key level — that's a parser-side detail,
+        // not a semantic limit of variable scope.)
+        let doc = r#"person!:
+  this: ?carol
+  name: "Carol"
+  age:  31
+"#;
+        let body_bytes = post_yaml(&app, repo, doc).await;
+        let resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        let carol_uri = resp
+            .commits
+            .entities
+            .get("?carol")
+            .cloned()
+            .expect("?carol should be surfaced in commits.entities");
+
+        // Verify both facts landed on the same entity.
+        let body_bytes = post_yaml(&app, repo, "person:\n  name: \"Carol\"\n").await;
+        let resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        let carols: Vec<_> = resp.matches_after[0]
+            .results
+            .iter()
+            .filter(|r| r.this == carol_uri)
+            .collect();
+        assert_eq!(carols.len(), 1, "expected one Carol at {carol_uri}");
+        assert_eq!(carols[0].fields.get("age"), Some(&serde_json::json!(31)));
+    }
+
+    /// Cardinality-many fields stay additive — re-asserting
+    /// adds another value rather than superseding.
+    #[dialog_common::test]
+    async fn it_accumulates_cardinality_many_field() {
+        let state = test_state().await;
+        let (app, _lsp) = api_router(state);
+        let repo = "test-many";
+
+        let key = put_repo(&app, repo).await;
+        let repo = key.as_str();
+
+        let setup = r#"attribute!: &tagged-name
+  the:         io.gozala.tagged/name
+  as:          text
+  cardinality: :one
+  description: Name of the tagged item
+
+attribute!: &tagged-tag
+  the:         io.gozala.tagged/tag
+  as:          text
+  cardinality: :many
+  description: Tags applied to the item
+
+concept!: &tagged
+  with:
+    name: tagged-name
+    tag:  tagged-tag
+
+tagged!: &dave
+  name: "Dave"
+  tag:  "engineer"
+"#;
+        let body_bytes = post_yaml(&app, repo, setup).await;
+        let setup_resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        let dave_uri = setup_resp.commits.entities.get("dave").cloned().unwrap();
+
+        // Add a second tag using URI binding (avoids body
+        // hashing producing a new entity).
+        let add_tag = format!("tagged!:\n  this: {dave_uri}\n  tag: \"author\"\n");
+        let _ = post_yaml(&app, repo, &add_tag).await;
+
+        // Both tags should be on Dave. The query renders one
+        // tag value at a time (cardinality-many surfaces as
+        // multiple result rows in dialog), so look at the raw
+        // claim count via a tag-only query.
+        let body_bytes = post_yaml(&app, repo, "tagged:\n  tag: ?tag\n").await;
+        let resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        let dave_tags: Vec<_> = resp.matches_after[0]
+            .results
+            .iter()
+            .filter(|r| r.this == dave_uri)
+            .filter_map(|r| r.fields.get("tag"))
+            .collect();
+        assert_eq!(
+            dave_tags.len(),
+            2,
+            "cardinality-many should accumulate; got {dave_tags:?}"
+        );
+    }
+
+    /// Concept-level retraction by URI removes every fact in
+    /// the concept's `with` map for the entity.
+    #[dialog_common::test]
+    async fn it_retracts_concept_projection_by_uri() {
+        let state = test_state().await;
+        let (app, _lsp) = api_router(state);
+        let repo = "test-retract-uri";
+
+        let key = put_repo(&app, repo).await;
+        let repo = key.as_str();
+
+        let setup = r#"attribute!: &person-name
+  the:         io.gozala.person/name
+  as:          text
+  cardinality: :one
+  description: The person's name
+
+attribute!: &person-age
+  the:         io.gozala.person/age
+  as:          unsigned-integer
+  cardinality: :one
+  description: The person's age
+
+concept!: &person
+  with:
+    name: person-name
+    age:  person-age
+
+person!: &erin
+  name: "Erin"
+  age:  41
+"#;
+        let body_bytes = post_yaml(&app, repo, setup).await;
+        let setup_resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        let erin_uri = setup_resp.commits.entities.get("erin").cloned().unwrap();
+
+        // Retract the projection.
+        let retract = format!("person!:\n  this: {erin_uri}\n  ..: _\n");
+        let body_bytes = post_yaml(&app, repo, &retract).await;
+        let resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        assert!(
+            resp.commits.claims >= 2,
+            "expected at least 2 retracted claims (name + age); got {}",
+            resp.commits.claims
+        );
+
+        // Querying for Erin should now return no matches.
+        let body_bytes = post_yaml(&app, repo, "person:\n  name: \"Erin\"\n").await;
+        let resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        let erins: Vec<_> = resp.matches_after[0]
+            .results
+            .iter()
+            .filter(|r| r.fields.get("name") == Some(&serde_json::json!("Erin")))
+            .collect();
+        assert!(
+            erins.is_empty(),
+            "Erin should be gone after retraction; got {erins:?}"
+        );
+    }
+
+    /// Concept-level retraction via query-bound `?var` removes
+    /// the projection for every match.
+    #[dialog_common::test]
+    async fn it_retracts_concept_projection_via_query() {
+        let state = test_state().await;
+        let (app, _lsp) = api_router(state);
+        let repo = "test-retract-var";
+
+        let key = put_repo(&app, repo).await;
+        let repo = key.as_str();
+
+        let setup = r#"attribute!: &person-name
+  the:         io.gozala.person/name
+  as:          text
+  cardinality: :one
+  description: The person's name
+
+concept!: &person
+  with:
+    name: person-name
+
+person!: &frank
+  name: "Frank"
+"#;
+        let _ = post_yaml(&app, repo, setup).await;
+
+        let retract = r#"person:
+  this: ?frank
+  name: "Frank"
+person!:
+  this: ?frank
+  ..: _
+"#;
+        let body_bytes = post_yaml(&app, repo, retract).await;
+        let resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        assert!(
+            resp.commits.claims >= 1,
+            "expected ≥1 retracted claim; got {}",
+            resp.commits.claims
+        );
+
+        // Frank gone.
+        let body_bytes = post_yaml(&app, repo, "person:\n  name: \"Frank\"\n").await;
+        let resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        let franks: Vec<_> = resp.matches_after[0]
+            .results
+            .iter()
+            .filter(|r| r.fields.get("name") == Some(&serde_json::json!("Frank")))
+            .collect();
+        assert!(franks.is_empty(), "Frank should be gone; got {franks:?}");
+    }
+
+    /// Multi-expression query joins on shared variables. Two
+    /// query expressions sharing `?p` filter to entities that
+    /// match both.
+    #[dialog_common::test]
+    async fn it_joins_queries_on_shared_variable() {
+        let state = test_state().await;
+        let (app, _lsp) = api_router(state);
+        let repo = "test-join";
+
+        let key = put_repo(&app, repo).await;
+        let repo = key.as_str();
+
+        // Two concepts that overlap on a `name` field via
+        // different attribute namespaces. We'll query for
+        // entities present in both.
+        let setup = r#"attribute!: &person-name
+  the:         io.gozala.person/name
+  as:          text
+  cardinality: :one
+  description: The person's name
+
+attribute!: &employee-id
+  the:         io.gozala.employee/id
+  as:          text
+  cardinality: :one
+  description: Employee identifier
+
+concept!: &person
+  with:
+    name: person-name
+
+concept!: &employee
+  with:
+    eid: employee-id
+
+person!: &gina
+  name: "Gina"
+"#;
+        let body_bytes = post_yaml(&app, repo, setup).await;
+        let setup_resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        let gina_uri = setup_resp.commits.entities.get("gina").cloned().unwrap();
+
+        // Add an employee fact on Gina's entity.
+        let add_emp = format!("employee!:\n  this: {gina_uri}\n  eid: \"E-007\"\n");
+        let _ = post_yaml(&app, repo, &add_emp).await;
+
+        // Joined query.
+        let join = r#"person:
+  this: ?p
+  name: ?n
+employee:
+  this: ?p
+  eid: ?e
+"#;
+        let body_bytes = post_yaml(&app, repo, join).await;
+        let resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        assert_eq!(resp.matches_after.len(), 2, "expected 2 query blocks");
+        // Both blocks should surface Gina's entity (the join
+        // filters to the shared row).
+        for block in &resp.matches_after {
+            let on_gina: Vec<_> = block
+                .results
+                .iter()
+                .filter(|r| r.this == gina_uri)
+                .collect();
+            assert_eq!(
+                on_gina.len(),
+                1,
+                "block {} should match Gina; got {:?}",
+                block.label,
+                block.results
+            );
+        }
+    }
+
+    /// Helper: POST a YAML body to /evaluate and return raw
+    /// response bytes (asserting a 200). Cuts the per-call
+    /// boilerplate that was making the matrix tests above
+    /// dense to read.
+    async fn post_yaml(app: &Router, repo: &str, body: &str) -> Vec<u8> {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/repository/{}/branch/main/evaluate", repo))
+                    .method("POST")
+                    .header("content-type", "application/yaml")
                     .body(Body::from(body.to_owned()))
                     .unwrap(),
             )
             .await
             .unwrap();
         let status = response.status();
-        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();
-        (status, serde_json::from_slice(&body).unwrap())
-    }
-
-    /// The answer to `body`, which is written.
-    async fn run(app: &Router, repo: &str, body: &str) -> super::EvaluateResponse {
-        let (status, answer) = evaluate(app, repo, "", body).await;
-        assert_eq!(status, StatusCode::OK, "{body}: {answer}");
-        serde_json::from_value(answer).unwrap()
-    }
-
-    /// The rows of each question of `body`, as notation.
-    async fn rows(app: &Router, repo: &str, body: &str) -> Vec<Vec<String>> {
-        let answer = run(app, repo, body).await;
-        let blocks = answer.matches_after.into_iter();
-        blocks
-            .map(|block| block.results.into_iter().map(|row| row.text).collect())
-            .collect()
-    }
-
-    /// Definitions and a fact by them in one document, then a document that
-    /// uses them: the branch holds them.
-    #[dialog_common::test]
-    async fn it_defines_asserts_and_asks_over_http() {
-        let (app, _lsp) = api_router(test_state().await);
-        let repo = put_repo(&app, "evaluate-define").await;
-
-        let alice = r#"(assert (id:alice :person/name "Alice" :person/age 28))"#;
-        let made = run(&app, &repo, &format!("{PERSON}\n{alice}")).await;
-        assert!(made.commits.claims > 0);
-        assert!(made.commits.entities.contains("id:alice"), "{made:?}");
-        assert_ne!(made.revision_before, made.revision_after);
-
-        let asked = "(select (?p :person/name ?name :person/age ?age))";
-        let answer = run(&app, &repo, asked).await;
-        assert_eq!(answer.matches_after[0].label, "person/name");
-        assert_eq!(answer.commits.claims, 0);
         assert_eq!(
-            rows(&app, &repo, asked).await,
-            [[r#"(id:alice :person/name "Alice" :person/age 28)"#]]
+            status,
+            StatusCode::OK,
+            "evaluate failed: {}",
+            String::from_utf8_lossy(&body_bytes)
         );
-    }
-
-    /// A relation that holds one value has the new one alone; one with a
-    /// star keeps each.
-    #[dialog_common::test]
-    async fn it_replaces_one_value_and_adds_to_many() {
-        let (app, _lsp) = api_router(test_state().await);
-        let repo = put_repo(&app, "evaluate-supersede").await;
-        run(&app, &repo, PERSON).await;
-        for (age, nick) in [(28, "Al"), (29, "Ally")] {
-            let fact = format!(
-                r#"(assert (id:alice :person/age {age}))
-(assert (id:alice :person/nick* "{nick}"))"#
-            );
-            run(&app, &repo, &fact).await;
-        }
-        let mut held = rows(
-            &app,
-            &repo,
-            "(select (?p :person/age ?age))\n(select (?p :person/nick* ?nick))",
-        )
-        .await;
-        held[1].sort();
-        assert_eq!(held[0], ["(id:alice :person/age 29)"]);
-        assert_eq!(
-            held[1],
-            [
-                r#"(id:alice :person/nick* "Al")"#,
-                r#"(id:alice :person/nick* "Ally")"#
-            ]
-        );
-    }
-
-    #[dialog_common::test]
-    async fn it_retracts_a_fact_and_leaves_the_rest() {
-        let (app, _lsp) = api_router(test_state().await);
-        let repo = put_repo(&app, "evaluate-retract").await;
-        let facts = r#"(assert (id:erin :person/name "Erin" :person/age 40))
-(assert (id:gina :person/name "Gina"))"#;
-        run(&app, &repo, &format!("{PERSON}\n{facts}")).await;
-        run(&app, &repo, "(retract (id:erin :person/name _))").await;
-        let held = rows(
-            &app,
-            &repo,
-            "(select (?p :person/name ?name))\n(select (?p :person/age ?age))",
-        )
-        .await;
-        assert_eq!(held[0], [r#"(id:gina :person/name "Gina")"#]);
-        assert_eq!(held[1], ["(id:erin :person/age 40)"]);
+        body_bytes.to_vec()
     }
 
     // ---------------------------------------------------------- //
@@ -2862,20 +3798,24 @@ pub mod tests {
 
     use crate::helpers::named_concept_wire_query;
 
-    /// Seed one name on `main` so the reactor tests have something to
-    /// query.
+    /// Seed one named entity on `main` so the reactor tests have
+    /// something to query.
     async fn seed_named_entity(app: &Router, repo: &str) {
-        name_entity(app, repo, "person-name", "id:one").await;
+        seed_named_attribute(app, repo, "person-name", "xyz.tonk.person/name").await;
     }
 
-    /// Give `entity` the name `name`, which any other loses: tests grow the
-    /// result set across commits by it, and move a row.
-    async fn name_entity(app: &Router, repo: &str, name: &str, entity: &str) {
-        let fact = format!(
-            "(concept :name/entity :the db.name/referent :as entity)
-(assert (id:{name} :name/entity {entity}))"
+    /// Seed an attribute definition with a chosen name and `the:`
+    /// IRI so tests can grow the result set across commits.
+    async fn seed_named_attribute(app: &Router, repo: &str, name: &str, the: &str) {
+        let body = format!(
+            r#"attribute!: &{name}
+  the:         {the}
+  as:          text
+  cardinality: :one
+  description: A test attribute
+"#
         );
-        run(app, repo, &fact).await;
+        let _ = post_yaml(app, repo, &body).await;
     }
 
     /// Run a one-shot `/query` request and return the parsed
@@ -3018,20 +3958,6 @@ pub mod tests {
                 let bytes = frame.expect("frame ok").into_data().expect("data frame");
                 self.buffered.extend_from_slice(&bytes);
             }
-        }
-    }
-
-    /// Read the frames of a move on: the steps it says, and the first frame
-    /// that is none of its notices.
-    async fn read_moved(body: &mut SseReader) -> (Vec<String>, serde_json::Value) {
-        let mut steps = Vec::new();
-        loop {
-            let frame = read_sse_frame(body).await;
-            if frame["control"].is_null() {
-                return (steps, frame);
-            }
-            assert_eq!(frame["control"], "upgrading", "{frame}");
-            steps.extend(frame["step"].as_str().map(str::to_owned));
         }
     }
 
@@ -3250,7 +4176,7 @@ pub mod tests {
         let repo = "test-reactor-broadcast";
         let key = put_repo(&app, repo).await;
         let repo = key.as_str();
-        name_entity(&app, repo, "person-name", "id:name").await;
+        seed_named_attribute(&app, repo, "person-name", "xyz.tonk.person/name").await;
 
         let mut body = open_subscription(&app, repo, "main").await;
 
@@ -3268,7 +4194,7 @@ pub mod tests {
             .unwrap_or(0);
 
         // Commit a second named attribute — the result set grows by one row.
-        name_entity(&app, repo, "person-age", "id:age").await;
+        seed_named_attribute(&app, repo, "person-age", "xyz.tonk.person/age").await;
 
         // The commit broadcasts an incremental delta: the new row is asserted,
         // nothing retracted, so the result set is strictly larger than before.
@@ -3333,8 +4259,8 @@ pub mod tests {
         let key = put_repo(&app, repo).await;
         let repo = key.as_str();
 
-        // Publish `id:counter -> id:a`.
-        name_entity(&app, repo, "counter", "id:a").await;
+        // Publish `id:counter -> <attribute entity for xyz.tonk/a>`.
+        seed_named_attribute(&app, repo, "counter", "xyz.tonk/a").await;
 
         let mut body = open_subscription(&app, repo, "main").await;
 
@@ -3349,10 +4275,11 @@ pub mod tests {
         );
         let target_before = counter_entity_in(&snapshot_before, "conclusions");
 
-        // Point the SAME name at another entity. This supersedes `id:counter`'s
+        // Re-declare the SAME anchor pointing at a fresh attribute
+        // entity (`the: xyz.tonk/b`). This supersedes `id:counter`'s
         // cardinality-one referent — the row's identity is unchanged,
         // only its `entity` field moves. The result set does NOT grow.
-        name_entity(&app, repo, "counter", "id:b").await;
+        seed_named_attribute(&app, repo, "counter", "xyz.tonk/b").await;
 
         // (1) Propagation: a frame must ARRIVE after the superseding
         // commit. If neither the inline `session.poll()` nor the
@@ -3418,14 +4345,14 @@ pub mod tests {
         let key = put_repo(&app, repo).await;
         let repo = key.as_str();
 
-        name_entity(&app, repo, "counter", "id:a").await;
+        seed_named_attribute(&app, repo, "counter", "xyz.tonk/a").await;
 
         let mut body = open_subscription(&app, repo, "main").await;
         let snapshot = read_sse_frame(&mut body).await;
         let target_a = counter_entity_in(&snapshot, "conclusions");
 
         // First supersession: a -> b.
-        name_entity(&app, repo, "counter", "id:b").await;
+        seed_named_attribute(&app, repo, "counter", "xyz.tonk/b").await;
         let delta1 = read_sse_frame(&mut body).await;
         let asserted_b = counter_entity_in(&delta1, "asserted");
         let retracted_1 = counter_entity_in(&delta1, "retracted");
@@ -3436,7 +4363,7 @@ pub mod tests {
 
         // Second supersession: b -> c. The reactor's base for THIS delta
         // must be `b` (what delta1 asserted), so delta2 retracts `b`.
-        name_entity(&app, repo, "counter", "id:c").await;
+        seed_named_attribute(&app, repo, "counter", "xyz.tonk/c").await;
         let delta2 = read_sse_frame(&mut body).await;
         let asserted_c = counter_entity_in(&delta2, "asserted");
         let retracted_2 = counter_entity_in(&delta2, "retracted");
@@ -3463,7 +4390,7 @@ pub mod tests {
         let repo = "test-reactor-noop-repoll";
         let key = put_repo(&app, repo).await;
         let repo = key.as_str();
-        name_entity(&app, repo, "person-name", "id:name").await;
+        seed_named_attribute(&app, repo, "person-name", "xyz.tonk.person/name").await;
 
         let mut body = open_subscription(&app, repo, "main").await;
         let _snapshot = read_sse_frame(&mut body).await;
@@ -3510,7 +4437,7 @@ pub mod tests {
         let repo = "test-reactor-prune";
         let key = put_repo(&app, repo).await;
         let repo = key.as_str();
-        name_entity(&app, repo, "person-name", "id:name").await;
+        seed_named_attribute(&app, repo, "person-name", "xyz.tonk.person/name").await;
 
         let session = {
             let guard = app_state.read().await;
@@ -3690,9 +4617,9 @@ pub mod tests {
 
     /// A subscription to a branch laid out the way an earlier release wrote
     /// opens with the `upgrading` control frame, before anything else, so
-    /// the page can say an upgrade is taking place; the rows follow on the
-    /// same stream once the branch is moved to this release's format, and a
-    /// later request finds nothing left to move.
+    /// the page can say an upgrade is taking place; the rows follow once
+    /// the branch is moved to this release's format, and a later request
+    /// finds nothing left to move.
     #[dialog_common::test]
     async fn a_subscription_to_a_branch_an_earlier_release_wrote_opens_with_the_upgrading_frame() {
         use std::sync::Arc;
@@ -3715,9 +4642,6 @@ pub mod tests {
                 .expect("acquire")
                 .handle()
                 .clone();
-            tonk_migration::helpers::disown(&handle, &guard.operator)
-                .await
-                .expect("nothing says that it is of this release");
             handle
                 .rekey_storage(0)
                 .perform(&guard.operator)
@@ -3740,19 +4664,7 @@ pub mod tests {
             serde_json::json!({ "control": "upgrading" }),
             "the stream opens with the upgrading notice"
         );
-        // A trial moves such a space only once its person asks for it.
-        assert_eq!(
-            read_sse_frame(&mut body).await["control"],
-            "earlier-release"
-        );
-        let mut asked = Request::post(format!("/api/repository/{repo}/branch/main/move/convert"))
-            .body(Body::empty())
-            .unwrap();
-        asked.extensions_mut().insert(super::OwnPage);
-        let answer = app.clone().oneshot(asked).await.unwrap();
-        assert_eq!(answer.status(), StatusCode::NO_CONTENT);
-
-        let snapshot = read_moved(&mut body).await.1;
+        let snapshot = read_sse_frame(&mut body).await;
         let rows = snapshot["conclusions"]
             .as_array()
             .expect("a snapshot follows the notice");
@@ -3795,101 +4707,6 @@ pub mod tests {
         );
     }
 
-    /// A release too moves a space only once its person asks. They may have it
-    /// shown as it is first, to read it, and while it is moved the page is told
-    /// each step.
-    #[dialog_common::test]
-    async fn a_release_asks_before_it_moves_the_space_a_page_subscribes_to() {
-        use dialog_reactor::trial::{Build, helpers::as_of};
-        use std::sync::Arc;
-
-        let _release = as_of(Build::Release);
-        let tonk = test_state().await;
-        let app_state: crate::router::AppState = Arc::new(crate::StateLock::new(tonk));
-        let (app, _lsp) = crate::api_router_from_state(app_state.clone());
-        let repo = "test-released";
-        let key = put_repo(&app, repo).await;
-        let repo = key.as_str();
-        seed_named_entity(&app, repo).await;
-
-        // Lay the branch out the way the earlier release wrote it.
-        {
-            let guard = app_state.read().await;
-            let branch = guard.reactor.repository(repo).branch("main");
-            let handle = branch
-                .acquire(&guard.operator)
-                .await
-                .expect("acquire")
-                .handle()
-                .clone();
-            tonk_migration::helpers::disown(&handle, &guard.operator)
-                .await
-                .expect("nothing says that it is of this release");
-            handle
-                .rekey_storage(0)
-                .perform(&guard.operator)
-                .await
-                .expect("the branch is laid out the earlier way");
-            assert!(
-                branch
-                    .migration_pending(&guard.operator)
-                    .await
-                    .expect("the layout is read"),
-                "the branch needs migrating"
-            );
-        }
-
-        let mut body =
-            open_subscription_with_query(&app, repo, "main", named_concept_wire_query()).await;
-        let first = body.next_event().await.expect("a first frame");
-        assert_eq!(
-            first,
-            serde_json::json!({ "control": "upgrading" }),
-            "the stream opens with the upgrading notice"
-        );
-        let asks = read_sse_frame(&mut body).await;
-        assert_eq!(asks, serde_json::json!({ "control": "earlier-release" }));
-        let choose = async |choice: &str| {
-            let asked = format!("/api/repository/{repo}/branch/main/move/{choice}");
-            let mut asked = Request::post(asked).body(Body::empty()).unwrap();
-            asked.extensions_mut().insert(super::OwnPage);
-            app.clone().oneshot(asked).await.unwrap().status()
-        };
-        assert_eq!(choose("read").await, StatusCode::NO_CONTENT);
-        let reads = read_sse_frame(&mut body).await;
-        assert_eq!(reads["control"], "earlier-release", "{reads}");
-        let aside = reads["reads"].as_str().expect("a branch to read from");
-        let shown = post_query(&app, repo, aside).await;
-        assert!(shown.is_array(), "{shown}");
-        {
-            let guard = app_state.read().await;
-            let branch = guard.reactor.repository(repo).branch("main");
-            let pending = branch.migration_pending(&guard.operator).await;
-            assert!(pending.unwrap(), "the space is left as it is");
-        }
-
-        assert_eq!(choose("convert").await, StatusCode::NO_CONTENT);
-        let (steps, snapshot) = read_moved(&mut body).await;
-        // It has no server, so nothing is fetched and nothing sent.
-        assert!(steps.iter().all(|step| step == "converting"), "{steps:?}");
-        let rows = snapshot["conclusions"]
-            .as_array()
-            .expect("a snapshot follows the notice");
-        assert_eq!(rows.len(), 1, "the rows follow the move: {snapshot}");
-
-        let guard = app_state.read().await;
-        assert!(
-            !guard
-                .reactor
-                .repository(repo)
-                .branch("main")
-                .migration_pending(&guard.operator)
-                .await
-                .expect("the layout is read"),
-            "the branch is migrated"
-        );
-    }
-
     /// One-shot `/query` projects every term named in the
     /// query's `terms` map into [`Conclusion::fields`]. The
     /// `Name` view binds `this` (the `id:<n>` name entity) and
@@ -3902,7 +4719,7 @@ pub mod tests {
         let repo = "test-reactor-projection";
         let key = put_repo(&app, repo).await;
         let repo = key.as_str();
-        name_entity(&app, repo, "person-name", "id:name").await;
+        seed_named_attribute(&app, repo, "person-name", "xyz.tonk.person/name").await;
 
         let body = post_query(&app, repo, "main").await;
         let arr = body.as_array().expect("array");
@@ -3945,7 +4762,7 @@ pub mod tests {
         let repo = "test-reactor-pull";
         let key = put_repo(&app, repo).await;
         let repo = key.as_str();
-        name_entity(&app, repo, "person-name", "id:name").await;
+        seed_named_attribute(&app, repo, "person-name", "xyz.tonk.person/name").await;
 
         let mut body = open_subscription(&app, repo, "main").await;
         let snapshot_before = read_sse_frame(&mut body).await;
@@ -3968,7 +4785,7 @@ pub mod tests {
 
         // Subscription must still be alive — proven by a commit
         // delivering a fresh frame on the same SSE body.
-        name_entity(&app, repo, "person-age", "id:age").await;
+        seed_named_attribute(&app, repo, "person-age", "xyz.tonk.person/age").await;
         let snapshot_after = read_sse_frame(&mut body).await;
         assert_ne!(
             snapshot_before, snapshot_after,
@@ -4027,7 +4844,7 @@ pub mod tests {
         let repo = "test-reactor-shutdown-releases";
         let key = put_repo(&app, repo).await;
         let repo = key.as_str();
-        name_entity(&app, repo, "person-name", "id:name").await;
+        seed_named_attribute(&app, repo, "person-name", "xyz.tonk.person/name").await;
 
         let mut body = open_subscription(&app, repo, "main").await;
         let _snapshot = read_sse_frame(&mut body).await;
@@ -4098,35 +4915,293 @@ pub mod tests {
     // already and don't intend to break again.
     // ---------------------------------------------------------- //
 
-    /// `transact=false` writes nothing: an editor asks so while a person
-    /// types.
+    /// `transact=false` must not commit. Earlier the query
+    /// parameter was parsed but ignored, so auto-evaluate from
+    /// the editor was secretly applying every keystroke.
+    /// Verify by counting commits before vs after a
+    /// `transact=false` request.
     #[dialog_common::test]
     async fn it_does_not_commit_when_transact_false() {
-        let (app, _lsp) = api_router(test_state().await);
-        let repo = put_repo(&app, "evaluate-dry").await;
-        let (status, answer) = evaluate(&app, &repo, "?transact=false", PERSON).await;
-        assert_eq!(status, StatusCode::OK, "{answer}");
-        assert_eq!(answer["commits"]["claims"], 0);
-        assert_eq!(answer["revision_before"], answer["revision_after"]);
-        let asked = "(select (?p :person/name ?name))";
-        let (status, _) = evaluate(&app, &repo, "", asked).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "it was not declared");
+        let state = test_state().await;
+        let (app, _lsp) = api_router(state);
+        let repo = "test-no-commit-transact-false";
+        let key = put_repo(&app, repo).await;
+        let repo = key.as_str();
+
+        let body = r#"attribute!: &person-name
+  the:         io.gozala.person/name
+  as:          text
+  cardinality: :one
+  description: "name"
+"#;
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/api/repository/{}/branch/main/evaluate?transact=false",
+                        repo
+                    ))
+                    .method("POST")
+                    .header("content-type", "application/yaml")
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "expected 200; got {status}: {}",
+            String::from_utf8_lossy(&body_bytes),
+        );
+        let resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        assert_eq!(
+            resp.commits.claims,
+            0,
+            "transact=false must not commit any claims; got {} (response: {})",
+            resp.commits.claims,
+            String::from_utf8_lossy(&body_bytes),
+        );
+        assert_eq!(
+            resp.revision_before, resp.revision_after,
+            "transact=false must leave the branch revision unchanged",
+        );
     }
 
-    /// A fault comes back with a code and a place, by which an editor marks
-    /// it.
+    /// Worker rejections from the parser/analyzer must surface
+    /// as a structured `kind: "analyze"` body with a `code` and
+    /// `range` so the editor can position a squiggle. Previously
+    /// they flattened to `kind: "router"` with neither, leaving
+    /// the editor to silently drop the diagnostic.
     #[dialog_common::test]
-    async fn it_answers_a_fault_with_its_place() {
-        let (app, _lsp) = api_router(test_state().await);
-        let repo = put_repo(&app, "evaluate-fault").await;
-        for body in ["\n(select (?p :person/none ?x))", "\n(assert (id:a"] {
-            let (status, answer) = evaluate(&app, &repo, "", body).await;
-            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-            let error = &answer["error"];
-            assert_eq!(error["kind"], "analyze", "{answer}");
-            assert!(error["code"].is_string(), "{answer}");
-            assert_eq!(error["range"]["start"]["line"], 1, "{answer}");
-        }
+    async fn it_returns_structured_analyze_error_for_malformed_body() {
+        let state = test_state().await;
+        let (app, _lsp) = api_router(state);
+        let repo = "test-analyze-error-shape";
+        let key = put_repo(&app, repo).await;
+        let repo = key.as_str();
+
+        // `name: x` is a head with a non-mapping body — the
+        // parser rejects it.
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/api/repository/{}/branch/main/evaluate?transact=false",
+                        repo
+                    ))
+                    .method("POST")
+                    .header("content-type", "application/yaml")
+                    .body(Body::from("name: x"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
+        assert_eq!(
+            body["error"]["kind"], "analyze",
+            "expected kind=analyze for editor squiggle routing; got {body}",
+        );
+        assert!(
+            body["error"]["code"].is_string(),
+            "expected a string `code` field for stable diagnostic routing; got {body}",
+        );
+        assert!(
+            body["error"]["range"].is_object(),
+            "expected a `range` object so the editor can position the squiggle; got {body}",
+        );
+    }
+
+    /// `person!:` (an assertion with no explicit query) should
+    /// produce a result block labelled `person`, not `?`. The
+    /// implicit-query synthesizer mints a snapshot query for
+    /// the touched entity; previously the renderer fell back to
+    /// `?` because it only collected labels from explicit query
+    /// expressions. The label now flows through
+    /// `QueryAnalysis::labels`, populated by the analyzer for
+    /// both explicit and implicit queries.
+    #[dialog_common::test]
+    async fn it_labels_implicit_query_block_with_assertion_head_name() {
+        let state = test_state().await;
+        let (app, _lsp) = api_router(state);
+        let repo = "test-implicit-query-label";
+        let key = put_repo(&app, repo).await;
+        let repo = key.as_str();
+
+        // First seed `person-name` and `person-age` attributes
+        // so `person:` resolves; then assert `person!: …` on
+        // its own (no explicit query expression) and check the
+        // matches block label.
+        let seed = r#"attribute!: &person-name
+  the:         xyz.tonk.person/name
+  as:          text
+  cardinality: :one
+  description: "name"
+
+attribute!: &person-age
+  the:         xyz.tonk.person/age
+  as:          unsigned-integer
+  cardinality: :one
+  description: "age"
+
+concept!: &person
+  description: "a person"
+  with:
+    name: person-name
+    age:  person-age
+"#;
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/repository/{}/branch/main/evaluate", repo))
+                    .method("POST")
+                    .header("content-type", "application/yaml")
+                    .body(Body::from(seed))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let assertion = r#"person!:
+  name: "Bob"
+  age: 2
+"#;
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/repository/{}/branch/main/evaluate", repo))
+                    .method("POST")
+                    .header("content-type", "application/yaml")
+                    .body(Body::from(assertion))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        let labels: Vec<&str> = resp
+            .matches_after
+            .iter()
+            .map(|b| b.label.as_str())
+            .collect();
+        assert!(
+            labels.iter().any(|l| *l == "person"),
+            "expected a result block labelled `person` for the implicit query; got {labels:?}",
+        );
+        assert!(
+            !labels.iter().any(|l| *l == "?"),
+            "result block must not fall back to `?` for an assertion with a known head; got {labels:?}",
+        );
+    }
+
+    /// `field: _` in a query body means "match any value, don't
+    /// bind it as a join key" — but the renderer should still
+    /// project the matched value so the user sees it. The
+    /// analyzer mints an auto-named variable for `_`; the
+    /// renderer projects that under the user-facing field name.
+    #[dialog_common::test]
+    async fn it_renders_blank_query_field_with_matched_value() {
+        let state = test_state().await;
+        let (app, _lsp) = api_router(state);
+        let repo = "test-blank-field-render";
+        let key = put_repo(&app, repo).await;
+        let repo = key.as_str();
+
+        // Seed person concept + an instance.
+        let seed = r#"attribute!: &person-name
+  the:         xyz.tonk.person/name
+  as:          text
+  cardinality: :one
+  description: "name"
+
+attribute!: &person-age
+  the:         xyz.tonk.person/age
+  as:          unsigned-integer
+  cardinality: :one
+  description: "age"
+
+concept!: &person
+  description: "a person"
+  with:
+    name: person-name
+    age:  person-age
+
+person!:
+  name: "Alice"
+  age:  29
+"#;
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/repository/{}/branch/main/evaluate", repo))
+                    .method("POST")
+                    .header("content-type", "application/yaml")
+                    .body(Body::from(seed))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+
+        // Query with `name: _` — blank — and `age: _`. Expect
+        // both fields to appear in the result with their
+        // matched values.
+        let query = r#"person:
+  name: _
+  age:  _
+"#;
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/repository/{}/branch/main/evaluate", repo))
+                    .method("POST")
+                    .header("content-type", "application/yaml")
+                    .body(Body::from(query))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let resp: super::EvaluateResponse = serde_json::from_slice(&body_bytes).unwrap();
+        let block = resp
+            .matches_after
+            .iter()
+            .find(|b| b.label == "person")
+            .expect("person result block");
+        assert!(
+            !block.results.is_empty(),
+            "expected at least one match for the seeded person",
+        );
+        let row = &block.results[0];
+        assert!(
+            row.fields.contains_key("name"),
+            "blank `name: _` field must still surface the matched value; got {:?}",
+            row.fields,
+        );
+        assert!(
+            row.fields.contains_key("age"),
+            "blank `age: _` field must still surface the matched value; got {:?}",
+            row.fields,
+        );
     }
 
     /// An empty `TransactRequest` short-circuits without
@@ -4857,7 +5932,7 @@ mod approval_stall_diagnosis {
         )
         .await;
         assert!(
-            matches!(removed, Ok(Ok(false))),
+            matches!(removed, Ok(Ok(()))),
             "removing another space waited on this one's sync: {removed:?}"
         );
 
@@ -4883,7 +5958,7 @@ mod approval_stall_diagnosis {
         drop(sockets);
         let removed = tokio::time::timeout(Duration::from_secs(10), &mut removing).await;
         assert!(
-            matches!(removed, Ok(Ok(false))),
+            matches!(removed, Ok(Ok(()))),
             "the removal did not finish once the sync was gone: {removed:?}"
         );
     }
@@ -4930,8 +6005,7 @@ mod approval_stall_diagnosis {
             );
             tokio::task::yield_now().await;
             let before: Vec<CeremonyStatus> = session
-                .state
-                .stack()
+                .handle()
                 .query()
                 .select(Query::<CeremonyStatus>::default())
                 .perform(&operator)
@@ -4946,8 +6020,7 @@ mod approval_stall_diagnosis {
             let row = tokio::time::timeout(Duration::from_secs(2), async {
                 loop {
                     let rows: Vec<CeremonyStatus> = session
-                        .state
-                        .stack()
+                        .handle()
                         .query()
                         .select(Query::<CeremonyStatus>::default())
                         .perform(&operator)

@@ -25,10 +25,6 @@ use crate::site::{self, TonkSite};
 /// Name of the meta branch every tonk repo carries alongside
 /// `main`. Matches the worker's `META_BRANCH` so tonk-ui sees
 /// tonk's writes without configuration.
-///
-/// It is dialog's registry of the repo's branches
-/// ([`dialog_repository::REGISTRY`]): it stays on this device and
-/// has no upstream. Members and their roles are on `main`.
 pub const META_BRANCH: &str = "meta";
 
 /// Default remote name tonk auto-registers when joining an
@@ -313,10 +309,23 @@ pub async fn set_upstream(
         .await
         .map_err(|e| RemoteError::Io(format!("failed to set upstream: {e}")))?;
 
+    // Membership, roles, invitations, and replica metadata live on `meta`.
+    // Track that branch beside `main` so a verified pull cannot observe
+    // content without the signed relationship that authorizes this profile.
+    let remote_meta = remote_handle
+        .branch(META_BRANCH)
+        .open()
+        .perform(&site.operator)
+        .await
+        .map_err(|e| RemoteError::Io(format!("failed to open remote meta branch: {e}")))?;
     let _turn = site
         .turn(META_BRANCH)
         .await
         .map_err(|e| RemoteError::Io(format!("failed to wait for the meta branch: {e}")))?;
+    let local_meta = open_meta(site).await?;
+    tonk_account::peer::repoint_upstream(&local_meta, &remote_meta, &site.operator)
+        .await
+        .map_err(|e| RemoteError::Io(format!("failed to set meta upstream: {e}")))?;
 
     // Meta side: rebuild the Remote concept (deterministic from
     // replica + name + subject + address) so we can hang a
@@ -362,14 +371,7 @@ pub async fn set_upstream(
 pub async fn list(site: &TonkSite) -> Result<Vec<RemoteRecord>, RemoteError> {
     use dialog_query::{Output as _, Query, Term};
 
-    // To read, so a meta branch an earlier release wrote stays as it is.
-    let meta = site
-        .repository
-        .branch(META_BRANCH)
-        .open()
-        .perform(&site.operator)
-        .await
-        .map_err(|e| RemoteError::Io(format!("failed to open meta branch: {e}")))?;
+    let meta = open_meta(site).await?;
     let replica_entity = local_replica(site).this().clone();
 
     let rows: Vec<RemoteConcept> = meta
@@ -492,7 +494,7 @@ async fn open_meta(site: &TonkSite) -> Result<Branch, RemoteError> {
         .map_err(|e| RemoteError::Io(format!("failed to open meta branch: {e}")))?;
     // Its callers write into it directly: a meta branch an earlier release
     // wrote is moved to this release's format first.
-    dialog_reactor::migrate(&meta, &crate::trial::Shipped, &site.operator)
+    dialog_reactor::migrate(&meta, &site.operator)
         .await
         .map_err(|e| RemoteError::Io(format!("failed to migrate meta branch: {e}")))?;
     Ok(meta)

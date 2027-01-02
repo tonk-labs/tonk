@@ -1,5 +1,5 @@
 //! `tonk` — local-only CLI for reading and writing tonk facts
-//! via Dialog notation.
+//! via asserted-notation.
 //!
 //! The mutating verb is `eval`: it consumes a notation document
 //! and runs the analyze → query → plan → commit pipeline against
@@ -25,7 +25,7 @@ use tonk_cli::listing::{self, Listing};
 use tonk_cli::migrate::{self, Mode as MigrateMode};
 use tonk_cli::output::Format;
 use tonk_cli::remote::{self, AddOutcome, RemoteRecord, UpstreamOutcome};
-use tonk_cli::render;
+use tonk_cli::render::{self, RenderRoute};
 use tonk_cli::sync::{self, SyncOutcome};
 use tonk_cli::transfer;
 use tonk_cli::views;
@@ -56,7 +56,6 @@ examine state
    query      Read the instances of a concept
    log        List revisions, or the changes recorded for a concept
    render     Render a view to HTML
-   outline    Show the displays of a page as JSON
 
 write facts
    assert     Create an instance of a concept, or update fields on one
@@ -358,10 +357,11 @@ enum Command {
     },
 
     // -- power --------------------------------------------------------
-    /// Evaluate a Dialog notation document
+    /// Evaluate an asserted-notation document (the full DSL)
     ///
     /// The escape hatch for anything the verbs don't cover: rules,
-    /// multi-form documents, joins and retractions. `tonk help notation` documents the grammar.
+    /// multi-statement documents, joins, retractions inside
+    /// assertions. `tonk help notation` documents the grammar.
     ///
     /// Given several files, evaluates them in order as one commit, so a
     /// set of documents kept in git can be re-run on every change: facts
@@ -370,27 +370,20 @@ enum Command {
 
     /// Render a view to HTML, headlessly
     ///
-    /// Give a path like `/notebook` or a view shorthand.
     /// Route grammar: `{model}` (directory), `{entity}@{model}`
     /// (one entity), `{entity}@{model}!{view}` (explicit `show`
     /// facet, e.g. `label`). Writes HTML to stdout unless
     /// `--out <file>` is given.
     #[command(
-        after_help = "Examples:\n  tonk render tonk/space\n  tonk render person\n  tonk render person:alice@person\n  tonk render person:alice@person!label --out alice.html"
+        after_help = "Examples:\n  tonk render person\n  tonk render alice@person\n  tonk render alice@person!label --out alice.html"
     )]
     Render {
-        /// A path or a view (e.g. `person:alice@person!card`).
+        /// The render route (e.g. `alice@person!card`).
         #[arg(value_name = "ROUTE")]
         route: String,
         /// Write the HTML to this file instead of stdout.
         #[arg(long, value_name = "PATH", value_parser = client_path)]
         out: Option<PathBuf>,
-    },
-
-    /// Show the displays of a page as JSON
-    Outline {
-        /// A path or a view, as for `tonk render`.
-        route: String,
     },
 
     // -- collab -------------------------------------------------------
@@ -497,7 +490,7 @@ enum Command {
 
     /// Show (or reset) the local profile DID
     ///
-    /// With `--reset`, sets the on-disk profile aside and creates a
+    /// With `--reset`, deletes the on-disk profile and creates a
     /// fresh identity. Hidden from the command list: needed once,
     /// ever, mostly when debugging delegation.
     #[command(
@@ -505,7 +498,7 @@ enum Command {
         after_help = "Examples:\n  tonk identity\n  tonk identity --reset"
     )]
     Identity {
-        /// Set the on-disk profile aside and create a new one, which has no
+        /// Wipe the on-disk profile and create a new one. This removes
         /// access to existing repos without re-delegation.
         #[arg(long)]
         reset: bool,
@@ -546,7 +539,7 @@ enum Command {
     /// and the bulk path in.
     #[command(hide = true, after_help = "Examples:\n  tonk import data.csv")]
     Import {
-        /// The CSV file to read (`the,of,as,is` columns).
+        /// The CSV file to read (`the,of,as,is,cause` columns).
         #[arg(value_name = "PATH", value_parser = client_path)]
         file: PathBuf,
         /// Branch to import onto (defaults to the active branch).
@@ -805,23 +798,13 @@ enum SpaceCommand {
 
 /// The one-time conversions.
 ///
-/// The move of a space or an account from tonk 0.5, which its person asks
-/// for, and that of a pre-tonk directory.
+/// Two operations that share the name `migrate` and nothing else: a
+/// pre-tonk directory move and a delegation-store drain. A third, the
+/// pre-dialog-format space upgrade, lived here until the format change
+/// was old enough that carrying a downloader for the last build that
+/// could read it cost more than it returned.
 #[derive(Subcommand, Debug)]
 enum MigrateCommand {
-    /// Migrate the selected space from an earlier tonk, for everyone in it
-    ///
-    /// A space that tonk 0.5 wrote can only be read before that. This is for
-    /// good, and for everyone who shares the space: who still uses the earlier
-    /// tonk has to update it to go on. Nothing is changed before the last step
-    /// is done.
-    #[command(after_help = "Examples:\n  tonk migrate space\n  tonk --space garden migrate space")]
-    Space,
-
-    /// Migrate the account signed in to here, for all devices of it
-    #[command(after_help = "Examples:\n  tonk migrate account")]
-    Account,
-
     /// Move a pre-tonk .carry/ directory to .tonk/
     ///
     /// Walks up from `$PWD` to find the source unless `--from` is
@@ -881,15 +864,15 @@ enum BlobCommand {
 enum ConceptCommand {
     /// Assert a new concept with typed attributes
     ///
-    /// A field `one` is part of the concept's record: an instance has every
-    /// one of them. A field `many` is in no record, holds any number of
-    /// values, and each assert adds one. `tonk assert <name> --help` shows
-    /// the typed flags right after this succeeds.
+    /// Attributes are anchored (`&{concept}-{field}`), so the
+    /// concept and its fields resolve by name immediately —
+    /// `tonk assert <name> --help` shows the typed flags right
+    /// after this succeeds.
     #[command(
         after_help = "Types: text, entity, natural, integer... run with a bad type to see the list.\n\nExamples:\n  tonk concept add habit --field name:text:one --field target:text:one --description \"a tracked habit\"\n  tonk concept add note --field body:text:one --field tag:text:many"
     )]
     Add {
-        /// Name for the concept, `habit` or `health/habit`.
+        /// Name for the concept (also the anchor).
         #[arg(value_name = "NAME")]
         name: String,
         /// One field as `<field>:<type>:<cardinality>`; repeatable.
@@ -913,18 +896,16 @@ enum ViewCommand {
     /// A first detail or directory view is auto-surfaced when the home is
     /// blank. --home explicitly replaces an existing home.
     #[command(
-        after_help = "Examples:\n  tonk view add habit --template '[:b ?name]'\n  tonk view add habit --kind directory --home --template '[:ul ... (distinct [:li ?name])]'"
+        after_help = "Examples:\n  tonk view add habit --template '<b>{name}</b>'\n  tonk view add habit --kind directory --template-file habit.html --home"
     )]
     Add {
         /// The concept this view renders.
         #[arg(value_name = "CONCEPT")]
         model: String,
-        /// The markup, one form of notation: `[:li ?title]`, where `?title`
-        /// is the field of that name. A directory draws every one of them, a
-        /// row each: `[:ul ... (distinct [:li ?title])]`.
+        /// Inline HTML template ({field} interpolation).
         #[arg(
             long,
-            value_name = "MARKUP",
+            value_name = "HTML",
             conflicts_with = "template_file",
             required_unless_present = "template_file"
         )]
@@ -969,9 +950,12 @@ impl From<ViewKindArg> for tonk_cli::authoring::ViewKind {
 enum ElementCommand {
     /// Define a custom element's methods
     ///
-    /// Each method, attribute, getter and setter is a fact of its own, so
-    /// re-running this against a tag that already exists changes the ones
-    /// named here and leaves the others.
+    /// The tag names the definition and can be repointed; the
+    /// definition itself is a value derived from its description and
+    /// its methods. Re-running this against a tag that already exists
+    /// reads its current methods, lays the ones named here over them,
+    /// and points the tag at the result — so naming one method edits
+    /// it without dropping the others.
     #[command(
         after_help = "Lifecycle keys: connected, disconnected, adopted, attribute-changed.\nAny other key becomes a method on the element, camelCased.\n\nExamples:\n  tonk element add tally-widget --description 'A running tally' --method-file connected=tally.js\n  tonk element add tally-widget --description 'A running tally' --method 'connected=(self) => { self.textContent = \"hi\"; }'\n  tonk element add tally-widget --description 'A running tally' --getter 'value=(self) => self.textContent'\n  tonk element add tally-widget --description 'A running tally' --method 'bump=(self) => 1' --notation"
     )]
@@ -1090,7 +1074,7 @@ impl WriteArgs {
 
 #[derive(Args, Debug)]
 #[command(
-    after_help = "Examples:\n  tonk eval -c '(select (:memory claim-one {:the :xyz.tonk.repo/name :of ?repo :is ?name}))'\n  tonk eval ./doc.clj\n  tonk eval schema.clj posts/*.clj\n  cat doc.clj | tonk eval -\n  tonk eval -c '(select (:memory claim-one {:the :xyz.tonk.repo/name :of ?repo :is ?name}))' --json\n  tonk eval ./doc.clj --home todo\n  tonk eval ./doc.clj --no-sync\n  tonk eval ./doc.clj --dry-run"
+    after_help = "Examples:\n  tonk eval -c 'person:'\n  tonk eval ./doc.notation\n  tonk eval schema.yaml posts/*.yaml\n  cat doc.notation | tonk eval -\n  tonk eval -c 'person:' --json\n  tonk eval ./doc.notation --home todo\n  tonk eval ./doc.notation --no-sync\n  tonk eval ./doc.notation --dry-run"
 )]
 struct EvalArgs {
     /// Inline document. Mutually exclusive with the positional
@@ -1127,7 +1111,7 @@ struct EvalArgs {
 
     /// Run the document without committing: analyze, query, and
     /// plan, then drop the transaction. Query matches are returned
-    /// and the summary says what would be written; the branch is left
+    /// and the commit summary shows zero claims; the branch is left
     /// untouched. Implies `--no-sync` (a preview never touches the
     /// remote). Mirrors the worker's `transact=false` preview the
     /// notebook editor uses to render results as you type.
@@ -1174,13 +1158,10 @@ fn descriptor(command: &Command) -> (&'static str, Option<&'static str>) {
         Command::Migrate { command } => (
             "migrate",
             Some(match command {
-                MigrateCommand::Space => "space",
-                MigrateCommand::Account => "account",
                 MigrateCommand::Carry { .. } => "carry",
             }),
         ),
         Command::Export { .. } => ("export", None),
-        Command::Outline { .. } => ("outline", None),
         Command::Render { .. } => ("render", None),
         Command::Import { .. } => ("import", None),
         Command::Push => ("push", None),
@@ -1246,7 +1227,6 @@ fn uses_active_space(command: &Command) -> bool {
             | Command::Retract { .. }
             | Command::Export { .. }
             | Command::Render { .. }
-            | Command::Outline { .. }
             | Command::Import { .. }
             | Command::Push
             | Command::Pull
@@ -1351,7 +1331,6 @@ fn is_daemon_run(argv: &[std::ffi::OsString]) -> bool {
 /// thread of its own, driven by it.
 fn run_daemon() -> i32 {
     let runtime = match tokio::runtime::Builder::new_multi_thread()
-        .thread_stack_size(tonk_cli::daemon::STACK)
         .enable_all()
         .build()
     {
@@ -1520,16 +1499,11 @@ async fn run(argv: Vec<std::ffi::OsString>) -> i32 {
             write,
         } => retract_op(concept, entity, field, notation, write, space.as_deref()).await,
         Command::Migrate { command } => match command {
-            MigrateCommand::Space => {
-                tonk_cli::trial::converting(migrate_space(space.as_deref())).await
-            }
-            MigrateCommand::Account => tonk_cli::trial::converting(migrate_account()).await,
             MigrateCommand::Carry { from, do_move } => migrate(from, do_move).await,
         },
         Command::Export { out, branch } => {
             export_op(out, branch.as_deref(), space.as_deref()).await
         }
-        Command::Outline { route } => outline_op(route, space.as_deref()).await,
         Command::Render { route, out } => render_op(route, out, space.as_deref()).await,
         Command::Import {
             file,
@@ -1663,12 +1637,7 @@ async fn run(argv: Vec<std::ffi::OsString>) -> i32 {
 /// handoff with an account behind it.
 async fn identity(reset: bool) -> ExitCode {
     let result = if reset {
-        identity::reset().await.map(|(profile, kept)| {
-            for path in kept {
-                println!("kept: {}", path.display());
-            }
-            profile
-        })
+        identity::reset().await
     } else {
         identity::open().await
     };
@@ -2363,24 +2332,17 @@ async fn export_op(out: Option<PathBuf>, branch: Option<&str>, space: Option<&st
     }
 }
 
-async fn outline_op(route: String, space: Option<&str>) -> ExitCode {
-    let (_, site) = match open_selected(space).await {
-        Ok(opened) => opened,
-        Err(code) => return code,
-    };
-    match render::outline_target(&site, &route).await {
-        Ok(tree) => print_json(&tree),
-        Err(err) => print_failure(err),
-    }
-}
-
 async fn render_op(route: String, out: Option<PathBuf>, space: Option<&str>) -> ExitCode {
+    let parsed = match RenderRoute::parse(&route) {
+        Ok(r) => r,
+        Err(err) => return print_failure(err),
+    };
     let (_, site) = match open_selected(space).await {
         Ok(opened) => opened,
         Err(code) => return code,
     };
 
-    match render::render_target(&site, &route).await {
+    match render::render(&site, &parsed).await {
         Ok(html) => match &out {
             Some(path) => match std::fs::write(path, &html) {
                 Ok(()) => {
@@ -2415,7 +2377,7 @@ async fn import_op(
     let branch = branch.unwrap_or(&active);
 
     if write.dry_run {
-        return match transfer::plan_import(&site, branch, &file).await {
+        return match transfer::plan_import(&file).await {
             Ok(plan) => {
                 println!("dry run — nothing committed");
                 if !write.quiet {
@@ -2435,24 +2397,15 @@ async fn import_op(
     let sync = branch == active && auto_sync::enabled(write.no_sync);
     match auto_sync::around_commit(&site, sync, transfer::import_branch(&site, branch, &file)).await
     {
-        Ok(imported) => {
-            for line in transfer::left_out(&imported) {
-                eprintln!("{line}");
-            }
-            let from = file.display();
-            match &imported.facts.revision {
-                None => {
-                    println!("nothing imported from {from}");
-                    // An empty file is no failure. One that nothing of could
-                    // be taken from is.
-                    if !imported.facts.left_out.is_empty() {
-                        return ExitCode::CommitError;
-                    }
-                }
-                Some(_) if write.quiet => println!("imported"),
-                Some(revision) => {
-                    println!("imported {from} -> revision {}", revision.edition.value());
-                }
+        Ok(revision) => {
+            if write.quiet {
+                println!("imported");
+            } else {
+                println!(
+                    "imported {} -> revision {}",
+                    file.display(),
+                    revision.edition.value(),
+                );
             }
             ExitCode::Success
         }
@@ -3561,58 +3514,7 @@ async fn finish_scoped_connection(
     ExitCode::Success
 }
 
-/// `tonk migrate space`: have the selected space moved from an earlier tonk,
-/// and say how far that has come. Run where that is asked for
-/// ([`tonk_cli::trial::converting`]).
-async fn migrate_space(space: Option<&str>) -> ExitCode {
-    let (resolved, site) = match open_selected(space).await {
-        Ok(opened) => opened,
-        Err(code) => return code,
-    };
-    match tonk_cli::migrate::space(&site, |step| eprintln!("{step}")).await {
-        Ok(true) => println!("migrated space '{}'", resolved.name),
-        Ok(false) => println!("space '{}' has nothing to migrate", resolved.name),
-        Err(error) => return print_failure(error),
-    }
-    ExitCode::Success
-}
-
-/// `tonk migrate account`: the same of the account signed in to here.
-async fn migrate_account() -> ExitCode {
-    const NO_ACCOUNT: &str = "no account is signed in to here";
-    let moved = async {
-        let config = site::default_config()?;
-        let directory = config.profile_directory.clone();
-        let profile = site::open_profile(&config.profile_name, directory, false).await?;
-        tonk_cli::account_state::enable_progress();
-        tonk_cli::account_state::ensure(&profile).await
-    };
-    match moved.await {
-        Ok(outcome) => match (outcome.status, outcome.warning) {
-            (tonk_account::AccountStateStatus::Ready, None) => {
-                println!("the account is of this release");
-                ExitCode::Success
-            }
-            (tonk_account::AccountStateStatus::Unconfigured, _) => {
-                print_error(NO_ACCOUNT.to_owned())
-            }
-            (_, warning) => print_error(format!(
-                "the account was not migrated everywhere yet: {}. Run this again",
-                warning.unwrap_or_else(|| "its server did not answer".to_owned())
-            )),
-        },
-        Err(error)
-            if error
-                .downcast_ref()
-                .is_some_and(tonk_account::peer::is_absent) =>
-        {
-            print_error(NO_ACCOUNT.to_owned())
-        }
-        Err(error) => print_failure(error),
-    }
-}
-
-/// `tonk migrate carry`: copy a `.carry/` directory into `.tonk/`.
+/// `tonk migrate account` — drain the legacy certificate store.
 async fn migrate(from: Option<PathBuf>, do_move: bool) -> ExitCode {
     let cwd = match tonk_cli::invocation::current_dir() {
         Ok(p) => p,
@@ -3749,8 +3651,10 @@ struct ShowEntityReport {
 #[serde(rename_all = "camelCase")]
 struct ShowViewReport {
     schema_version: &'static str,
-    #[serde(flatten)]
-    view: views::ViewSummary,
+    anchor: String,
+    entity: String,
+    model: Option<String>,
+    template: String,
 }
 
 async fn show_op(
@@ -3799,23 +3703,26 @@ async fn show_op(
         let view_names = match views::list(&site).await {
             Ok(rows) => rows
                 .into_iter()
-                .filter(|view| concept.shape.drawn(&view.facet) == view.relation)
-                .map(|view| view.name)
+                .filter(|view| view.model.as_deref() == Some(name.as_str()))
+                .map(|view| view.name.unwrap_or_else(|| view.entity.to_string()))
                 .collect(),
             Err(error) => return print_failure(error),
         };
         let fields = concept
-            .field_specs()
-            .into_iter()
-            .map(|field| ShowField {
-                name: field.name,
-                r#type: field.value_type,
-                cardinality: field.cardinality,
-                optional: !field.required,
-                description: field.description,
+            .descriptor
+            .with()
+            .iter()
+            .map(|(name, field)| ShowField {
+                name: name.to_string(),
+                r#type: field
+                    .content_type()
+                    .map(|value| format!("{value:?}"))
+                    .unwrap_or_else(|| "Value".to_owned()),
+                cardinality: format!("{:?}", field.cardinality()).to_lowercase(),
+                optional: field.is_optional(),
+                description: field.description().to_owned(),
             })
             .collect();
-        let name = concept.shape.name.clone();
         let report = ShowConceptReport {
             schema_version: "tonk.show-concept.v1",
             name: name.clone(),
@@ -3823,15 +3730,11 @@ async fn show_op(
             description: concept.description,
             fields,
             views: view_names,
-            recipes: match concept.shape.command {
-                // It is sent, and none is kept to ask for.
-                true => vec![format!("tonk assert {name} --<field> <value>")],
-                false => vec![
-                    format!("tonk query {name}"),
-                    format!("tonk assert {name} --<field> <value>"),
-                    format!("tonk assert {name} <entity> --<field> <value>"),
-                ],
-            },
+            recipes: vec![
+                format!("tonk query {name}"),
+                format!("tonk assert {name} --<field> <value>"),
+                format!("tonk assert {name} <entity> --<field> <value>"),
+            ],
         };
         if json {
             return print_json(&report);
@@ -3868,20 +3771,21 @@ async fn show_op(
     };
     if let Some(view) = view {
         let report = ShowViewReport {
-            schema_version: "tonk.show-view.v2",
-            view,
+            schema_version: "tonk.show-view.v1",
+            anchor: view.anchor,
+            entity: view.entity.to_string(),
+            model: view.model,
+            template: view.template,
         };
         if json {
             return print_json(&report);
         }
-        let view = report.view;
-        println!("view: {}", view.name);
-        println!("model: {}", view.model);
-        println!("facet: {}", view.facet);
-        println!("relation: {}", view.relation);
-        for rule in &view.rules {
-            println!("rule: {rule}");
+        println!("view: {}", report.anchor);
+        println!("entity: {}", report.entity);
+        if let Some(model) = &report.model {
+            println!("model: {model}");
         }
+        println!("template:\n{}", report.template);
         return ExitCode::Success;
     }
     let facts = match views::facts_for_entity(&site, &name).await {
@@ -3890,7 +3794,7 @@ async fn show_op(
         Err(error) => return print_failure(error),
     };
     let report = ShowEntityReport {
-        schema_version: "tonk.show-entity.v2",
+        schema_version: "tonk.show-entity.v1",
         entity: facts.0.to_string(),
         facts: facts.1,
     };
@@ -4117,8 +4021,10 @@ async fn view_op(command: Option<ViewCommand>, json: bool, space: Option<&str>) 
 }
 
 /// Author a custom element definition, as rendered by
-/// [`data_ops::element_add`]. `--method-file` is read here (the thin
-/// binary owns I/O).
+/// [`data_ops::element_add`]. `--module-file` is read here (the thin
+/// binary owns I/O); an empty module surfaces as
+/// [`tonk_cli::authoring::AuthoringError::EmptyModule`] from the
+/// builder itself.
 async fn element_op(command: Option<ElementCommand>, json: bool, space: Option<&str>) -> ExitCode {
     let (_, site) = match open_selected(space).await {
         Ok(opened) => opened,
@@ -4182,7 +4088,7 @@ async fn element_op(command: Option<ElementCommand>, json: bool, space: Option<&
                 &site,
                 &tag,
                 &description,
-                tonk_cli::shape::Texts {
+                &tonk_cli::authoring::ElementParts {
                     methods: &methods,
                     attributes: &attributes,
                     getters,
@@ -4213,21 +4119,27 @@ async fn list_elements_op(site: &site::TonkSite, json: bool) -> ExitCode {
         Err(err) => return print_failure(err),
     };
     if json {
-        return print_json(&Rows::new("tonk.element-ls.v2", listed));
+        return print_json(&Rows::new("tonk.element-ls.v1", listed));
     }
     let mut listing = Listing::new(
-        &["TAG", "ENTITY", "METHODS"],
+        &["TAG", "ENTITY", "METHODS", "CONCEPT"],
         "no custom elements on this branch; define one with `tonk element add <tag> --method-file connected=<path>`",
     );
     for row in &listed {
         listing.push([
-            row.tag.clone(),
+            listing::cell(row.tag.as_deref()),
             row.entity.to_string(),
             if row.methods.is_empty() {
                 "-".to_string()
             } else {
                 row.methods.join(" ")
             },
+            if row.deprecated {
+                "component"
+            } else {
+                "element"
+            }
+            .to_string(),
         ]);
     }
     println!("{}", listing.render());
@@ -4259,26 +4171,27 @@ async fn home_op(
     }
 }
 
-/// List the views (`tonk view`), one aligned
-/// `name  model  facet  rules` row per view.
+/// List renderable entities (`tonk view`), one aligned
+/// `name  entity  model  bytes` row per template-claim
+/// carrier.
 async fn list_views_op(site: &site::TonkSite, json: bool) -> ExitCode {
     let listed = match views::list(site).await {
         Ok(v) => v,
         Err(err) => return print_failure(err),
     };
     if json {
-        return print_json(&Rows::new("tonk.view-ls.v2", listed));
+        return print_json(&Rows::new("tonk.view-ls.v1", listed));
     }
     let mut listing = Listing::new(
-        &["NAME", "MODEL", "FACET", "RULES"],
-        "no views on this branch; author one with `tonk view add <concept> --template '[:p ?field]'`",
+        &["NAME", "ENTITY", "MODEL", "BYTES"],
+        "no renderable entities on this branch; author one with `tonk view add <concept> --template <html>`",
     );
     for row in &listed {
         listing.push([
-            row.name.clone(),
-            row.model.clone(),
-            row.facet.clone(),
-            row.rules.len().to_string(),
+            listing::cell(row.name.as_deref()),
+            row.entity.to_string(),
+            listing::cell(row.model.as_deref()),
+            row.body_bytes.to_string(),
         ]);
     }
     println!("{}", listing.render());
@@ -4353,10 +4266,6 @@ fn print_error(message: impl Into<String>) -> ExitCode {
 fn failure_text(error: &anyhow::Error) -> String {
     if let Some(newer @ sync::SyncError::NewerFormat) = error.downcast_ref() {
         return newer.to_string();
-    }
-    // Opened to be moved from an earlier release, it was met by a later one.
-    if let Some(dialog_reactor::ReactorError::NewerFormat { .. }) = error.downcast_ref() {
-        return sync::SPACE_MOVED.to_owned();
     }
     // A space's pulls and pushes answer the error above, so one of dialog's
     // own is the account's. Any other step met it in what this device
@@ -4557,13 +4466,12 @@ mod account_spaces_parser_tests {
             vec!["tonk", "account", "delete"],
             vec!["tonk", "account", "devices"],
             vec!["tonk", "account", "space"],
+            vec!["tonk", "migrate", "account"],
             vec!["tonk", "link"],
         ] {
             assert!(Cli::try_parse_from(&args).is_err(), "{args:?}");
         }
-        for what in ["carry", "space", "account"] {
-            assert!(Cli::try_parse_from(["tonk", "migrate", what]).is_ok());
-        }
+        assert!(Cli::try_parse_from(["tonk", "migrate", "carry"]).is_ok());
         for args in [
             vec!["tonk", "space", "link", "garden"],
             vec!["tonk", "space", "link", "garden", "--no-open"],
@@ -4717,7 +4625,14 @@ mod account_spaces_parser_tests {
                 "--field",
                 "title:text:one",
             ],
-            vec!["tonk", "view", "add", "note", "--template", "[:p ?title]"],
+            vec![
+                "tonk",
+                "view",
+                "add",
+                "note",
+                "--template",
+                "<p>{title}</p>",
+            ],
             vec!["tonk", "space", "home", "note"],
             vec!["tonk", "retract", "note", "id:note"],
             vec!["tonk", "blob", "add", "note.txt"],
@@ -4750,7 +4665,7 @@ mod account_spaces_parser_tests {
                 "add",
                 "note",
                 "--template",
-                "[:p ?title]",
+                "<p>{title}</p>",
                 "--notation",
             ],
             &["tonk", "space", "home", "note", "--notation"],
@@ -4922,7 +4837,14 @@ mod account_spaces_parser_tests {
             &["tonk", "assert", "note", "--title", "hello"],
             &["tonk", "query", "note", "--json"],
             &["tonk", "retract", "note", "id:note"],
-            &["tonk", "view", "add", "note", "--template", "[:p ?title]"],
+            &[
+                "tonk",
+                "view",
+                "add",
+                "note",
+                "--template",
+                "<p>{title}</p>",
+            ],
             &["tonk", "space", "home", "note"],
             &["tonk", "space", "new", "scratch", "--site", "./scratch"],
             &["tonk", "space", "use", "scratch"],
@@ -5001,7 +4923,7 @@ mod account_spaces_parser_tests {
                 "--kind",
                 value,
                 "--template",
-                "[:p ?title]",
+                "<p>{title}</p>",
                 "--home",
             ])
             .expect("view kind parses");
@@ -5016,8 +4938,15 @@ mod account_spaces_parser_tests {
             assert!(home);
         }
 
-        let cli = Cli::try_parse_from(["tonk", "view", "add", "note", "--template", "[:p ?title]"])
-            .expect("default view kind parses");
+        let cli = Cli::try_parse_from([
+            "tonk",
+            "view",
+            "add",
+            "note",
+            "--template",
+            "<p>{title}</p>",
+        ])
+        .expect("default view kind parses");
         assert!(matches!(
             cli.command,
             Some(Command::View {
@@ -5038,7 +4967,7 @@ mod account_spaces_parser_tests {
                 "--kind",
                 "gallery",
                 "--template",
-                "[:p ?title]",
+                "<p>{title}</p>",
             ])
             .is_err()
         );
@@ -5055,7 +4984,7 @@ mod account_spaces_parser_tests {
                 "--anchor",
                 "note-card",
                 "--template",
-                "[:p ?title]",
+                "<p>{title}</p>",
             ])
             .is_err(),
             "a view has no entity of its own to anchor"
@@ -5070,7 +4999,7 @@ mod account_spaces_parser_tests {
                 "--name",
                 "note-card",
                 "--template",
-                "[:p ?title]",
+                "<p>{title}</p>",
             ])
             .is_err(),
             "the removed view-specific --name spelling must be rejected"

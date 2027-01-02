@@ -17,7 +17,6 @@
 //!   query(body?)      -> Promise<Conclusion[]>,
 //!   subscribe(body?)  -> ReadableStream<Conclusion[]>,
 //!   transact(request) -> Promise<receipt>,
-//!   invoke(command, record, options?) -> Promise<entity>,
 //!   navigate(href)    -> void,
 //!   reload()           -> void,
 //!   setTitle(text)    -> void,
@@ -78,9 +77,6 @@ pub(crate) struct PortalState {
     /// drained) on teardown so no response keeps streaming into a
     /// destroyed guest realm.
     relays: Vec<AbortController>,
-    /// What the keys start with under which this guest leaves requests to be
-    /// made should it go ([`tonk_host::will`]).
-    will: String,
     /// The one trusted-page task leased to this guest, if any.
     active_task: Option<crate::task::Request>,
     /// The port bound by the latest `hello` handshake, used to relay
@@ -124,12 +120,7 @@ struct BridgeSub {
 
 impl PortalState {
     pub(crate) fn new() -> Self {
-        thread_local! {
-            static PORTALS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-        }
-        let portal = PORTALS.replace(PORTALS.get() + 1);
         Self {
-            will: format!("{portal}/"),
             iframe: None,
             disposed: false,
             next_tag: 0,
@@ -175,10 +166,7 @@ impl PortalState {
     /// torn-down guest must not leave live pipes into its destroyed
     /// realm: orphaned transferred streams are the prime suspect for the
     /// renderer crash on space→hub navigation.
-    ///
-    /// What the guest left to be sent is sent.
     pub(crate) fn clear_subs(&mut self) {
-        tonk_host::will::send_left_by(&self.will);
         self.subs.clear();
         for relay in self.relays.drain(..) {
             relay.abort();
@@ -314,36 +302,6 @@ pub(crate) fn bootstrap_srcdoc_with_runtime(content: &str, base: &str, head: &st
     )
 }
 
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-thread_local! {
-    /// The runtime [`prepare_runtime`] asked for, until the first guest
-    /// takes it.
-    static PREPARED: std::cell::RefCell<Option<js_sys::Promise>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// Ask for the element runtime before there is a guest to give it to.
-///
-/// A new person's first page waits while the worker installs the library, and
-/// the guest that draws it asks for its runtime only after. The two do not
-/// need each other, so the page asks for it at the start of that wait. Call it
-/// once the service worker is in control: it is what keeps the files for a
-/// visit without a network. The first guest takes what comes, and builds its
-/// own where nothing did.
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-pub fn prepare_runtime() {
-    let prepared = wasm_bindgen_futures::future_to_promise(async {
-        Ok(match build_inject_payload().await {
-            Ok(runtime) => runtime.into(),
-            Err(e) => {
-                tonk_common::log!("portal runtime: nothing prepared: {e}");
-                JsValue::UNDEFINED
-            }
-        })
-    });
-    PREPARED.with(|slot| *slot.borrow_mut() = Some(prepared));
-}
-
 /// Fetch the element runtime + app CSS (the parent is trusted + networked)
 /// and post an `inject` envelope to the sealed `iframe`'s window. Called
 /// when the guest signals `runtime-ready`. The guest fetches nothing; every
@@ -353,37 +311,14 @@ pub(crate) fn inject_runtime(iframe: &HtmlIFrameElement) {
     let Some(content_window) = iframe.content_window() else {
         return;
     };
-    let early = PREPARED.with(|prepared| prepared.borrow_mut().take());
     spawn_local(async move {
-        let early = match early {
-            Some(early) => wasm_bindgen_futures::JsFuture::from(early).await.ok(),
-            None => None,
-        };
-        let runtime = match early.filter(|early| !early.is_undefined()) {
-            Some(early) => Ok(early.unchecked_into::<js_sys::Array>()),
-            None => build_inject_payload().await,
-        };
-        let runtime = match runtime {
-            Ok(runtime) => runtime,
+        let (payload, transfer) = match build_inject_payload().await {
+            Ok(p) => p,
             Err(e) => {
                 tonk_common::log!("portal runtime: failed to assemble payload: {e}");
                 return;
             }
         };
-        let (payload, transfer) = (runtime.get(0), runtime.get(1));
-        // Mirror the outer document's root classes (the WA theme/palette/dark
-        // classes) so the guest themes identically — recomputing from
-        // matchMedia inside the guest can disagree with the parent.
-        let root_class = window()
-            .and_then(|w| w.document())
-            .and_then(|d| d.document_element())
-            .map(|e| e.class_name())
-            .unwrap_or_default();
-        let _ = Reflect::set(
-            &payload,
-            &"rootClass".into(),
-            &JsValue::from_str(&root_class),
-        );
         // Post to the iframe window (not the data port): runtime setup is a
         // one-time window-channel handoff, distinct from the tonk data port.
         // The large binary payloads (wasm + WA bundle) are TRANSFERRED by
@@ -408,16 +343,13 @@ struct GuestManifest {
 }
 
 /// Build the runtime-inject envelope by fetching the served guest bundle +
-/// app stylesheet. Returns `[payload, transfer]` for
+/// app stylesheet. Returns `(payload, transfer)` for
 /// `post_message_with_transfer`: the payload carries the glue/css/snippets as
 /// strings plus the wasm + WA bundle as ArrayBuffers, and `transfer` lists
 /// those buffers so they hand off by ownership instead of being copied.
-///
-/// The manifest and the glue name some of the rest. Everything else is asked
-/// for at once: it is some thirty files, each a round trip.
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-async fn build_inject_payload() -> Result<js_sys::Array, String> {
-    use futures_util::future::{join, join_all, join5, try_join};
+async fn build_inject_payload() -> Result<(JsValue, JsValue), String> {
+    use wasm_bindgen::JsValue;
 
     // The manifest names the current build's hashed assets. It rides the
     // SW's stale-while-revalidate cache like everything else, so a sealed
@@ -432,66 +364,56 @@ async fn build_inject_payload() -> Result<js_sys::Array, String> {
         serde_json::from_str(&text).map_err(|e| format!("guest manifest: {e}"))?
     };
 
-    // The glue, and each snippet file it imports, found in every
-    // `import … from '…/snippets/…'` statement, so the guest can rewrite
-    // them to blob URLs.
-    let glue = async {
-        let glue = fetch_text(&format!("/guest/{}", manifest.js)).await?;
-        let imports = find_snippet_imports(&glue);
-        let sources = join_all(imports.into_iter().map(|(stmt, spec)| async move {
-            let path = format!("/guest/{}", spec.trim_start_matches("./"));
-            let src = fetch_text(&path).await?;
-            let entry = Object::new();
-            let _ = Reflect::set(&entry, &"stmt".into(), &JsValue::from_str(&stmt));
-            let _ = Reflect::set(&entry, &"src".into(), &JsValue::from_str(&src));
-            Ok::<_, String>(entry)
-        }));
-        let snippets = js_sys::Array::new();
-        for entry in sources.await {
-            snippets.push(&entry?.into());
-        }
-        Ok::<_, String>((glue, snippets))
-    };
-    let wasm = format!("/guest/{}", manifest.wasm);
-    let program = try_join(glue, fetch_array_buffer(&wasm));
-
+    let glue = fetch_text(&format!("/guest/{}", manifest.js)).await?;
+    let wasm = fetch_array_buffer(&format!("/guest/{}", manifest.wasm)).await?;
     // App stylesheet — its hashed filename is discovered from the parent
     // document's own `<link rel=stylesheet href=/styles-*.css>`. The Web
     // Awesome CSS + the self-contained WA component bundle ride along so
     // `<wa-*>` elements style + upgrade inside the sealed guest with no
     // network of its own.
-    let css = async {
-        let wa_css = format!("/guest/{}", manifest.wa_css);
-        let (css, app_css) = join(fetch_text(&wa_css), app_stylesheet_css()).await;
-        let mut css = css.unwrap_or_default();
-        if let Some(app_css) = app_css {
-            css.push('\n');
-            css.push_str(&app_css);
-        }
-        // Inline `@font-face url("/fonts/*")` as `data:` URLs: a null-origin
-        // guest can't fetch the fonts (CORS-blocked), so the host
-        // (same-origin) fetches each face and base64-embeds it. Handles
-        // woff2/woff/otf/ttf — the launcher ships Gestalte as `.otf`, so
-        // limiting this to woff2 left it unstyled.
-        inline_fonts(&css).await
-    };
-
+    let mut css = fetch_text(&format!("/guest/{}", manifest.wa_css))
+        .await
+        .unwrap_or_default();
+    if let Some(app_css) = app_stylesheet_css().await {
+        css.push('\n');
+        css.push_str(&app_css);
+    }
+    // Inline `@font-face url("/fonts/*")` as `data:` URLs: a null-origin guest
+    // can't fetch the fonts (CORS-blocked), so the host (same-origin) fetches
+    // each face and base64-embeds it. Handles woff2/woff/otf/ttf — the launcher
+    // ships Gestalte as `.otf`, so limiting this to woff2 left it unstyled.
+    css = inline_fonts(&css).await;
     // The bundled Web Awesome components (esbuild, no dynamic/relative
     // imports), imported by the guest before its content upgrades. Fetched as
     // an ArrayBuffer (not text): the guest never manipulates it as a string,
     // it just blobs + imports it, so we transfer the bytes (ownership moved,
     // no structured-clone copy) and the guest wraps them in a Blob zero-copy.
-    let wa = format!("/guest/{}", manifest.wa_js);
+    let wa = fetch_array_buffer(&format!("/guest/{}", manifest.wa_js))
+        .await
+        .unwrap_or(JsValue::UNDEFINED);
     // `<tonk-message>` (gooey's fabb.js), which Tonk's own pages in a
     // browser draw their errors, statuses and successes with. A classic
     // script with no imports; a guest without it still renders, its
     // messages as plain text.
-    let fabb = "/library/gooey/in-browser/fabb.js";
-    let scripts = join(fetch_array_buffer(&wa), fetch_text(fabb));
+    let fabb = fetch_text("/library/gooey/in-browser/fabb.js")
+        .await
+        .unwrap_or_default();
+
+    // Find every `import … from '…/snippets/…'` statement in the glue and
+    // fetch each snippet file, so the guest can rewrite them to blob URLs.
+    let snippets = js_sys::Array::new();
+    for (stmt, spec) in find_snippet_imports(&glue) {
+        let path = format!("/guest/{}", spec.trim_start_matches("./"));
+        let src = fetch_text(&path).await?;
+        let entry = Object::new();
+        let _ = Reflect::set(&entry, &"stmt".into(), &JsValue::from_str(&stmt));
+        let _ = Reflect::set(&entry, &"src".into(), &JsValue::from_str(&src));
+        snippets.push(&entry);
+    }
 
     // The `<tonk-code>` editor bundle is NOT in the boot payload — not even a
     // shell, because `tonk-code.js` is itself the element definition and there
-    // is nothing smaller to register. Its ~659 kB graph (main + dialog
+    // is nothing smaller to register. Its ~659 kB graph (main + dialog-yaml
     // pack + shared chunks) crosses the boundary over `need-code`, the first
     // time a `<tonk-code>`/`<tonk-diagnostics-provider>` appears in the
     // guest's DOM (see the observer in `BOOTSTRAP_JS` and `inject_code_core`).
@@ -505,20 +427,13 @@ async fn build_inject_payload() -> Result<js_sys::Array, String> {
     // `install_message_listener`), so guests that never render an editor
     // never pay for one. Its code blocks embed the `<tonk-code>` element
     // injected above.
-    let prose = fetch_tonk_prose_shell();
+    let prose = bundle_graph_entries(fetch_tonk_prose_shell().await);
 
     // The `<tonk-table>` spreadsheet SHELL only: same lazy contract as
     // tonk-prose above — the grid core and the multi-megabyte IronCalc
     // engine bytes stay out of the boot payload; the guest requests them
     // over `need-table` the first time an element actually connects.
-    let table = fetch_tonk_table_shell();
-
-    let (program, css, (wa, fabb), prose, table) = join5(program, css, scripts, prose, table).await;
-    let ((glue, snippets), wasm) = program?;
-    let wa = wa.unwrap_or(JsValue::UNDEFINED);
-    let fabb = fabb.unwrap_or_default();
-    let prose = bundle_graph_entries(prose);
-    let table = bundle_graph_entries(table);
+    let table = bundle_graph_entries(fetch_tonk_table_shell().await);
 
     let payload = Object::new();
     let _ = Reflect::set(&payload, &"__tonkRuntime".into(), &"inject".into());
@@ -539,6 +454,20 @@ async fn build_inject_payload() -> Result<js_sys::Array, String> {
     );
     let _ = Reflect::set(&payload, &"wa".into(), &wa);
     let _ = Reflect::set(&payload, &"fabb".into(), &JsValue::from_str(&fabb));
+    // Mirror the outer document's root classes (the WA theme/palette/dark
+    // classes) so the guest themes identically — recomputing from
+    // matchMedia inside the guest can disagree with the parent.
+    let root_class = window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.document_element())
+        .map(|e| e.class_name())
+        .unwrap_or_default();
+    let _ = Reflect::set(
+        &payload,
+        &"rootClass".into(),
+        &JsValue::from_str(&root_class),
+    );
+
     // Transfer the two large binary payloads (the guest wasm + the WA bundle)
     // by OWNERSHIP rather than letting `postMessage` structured-clone-copy
     // them across the window boundary. `glue`/`css`/snippets stay as strings:
@@ -550,7 +479,7 @@ async fn build_inject_payload() -> Result<js_sys::Array, String> {
     if !wa.is_undefined() {
         transfer.push(&wa);
     }
-    Ok(js_sys::Array::of2(&payload, &transfer))
+    Ok((payload.into(), transfer.into()))
 }
 
 /// Map a `/fonts/*` file extension to its `data:` MIME type. Any file under
@@ -612,16 +541,14 @@ async fn inline_fonts(css: &str) -> String {
     // replacement landing inside it.
     paths.sort_by_key(|p| std::cmp::Reverse(p.len()));
 
-    let faces = futures_util::future::join_all(paths.iter().map(|path| fetch_array_buffer(path)));
-    let faces = faces.await;
     let mut out = css.to_owned();
-    for (path, face) in paths.iter().zip(faces) {
-        if let Ok(buffer) = face
+    for path in paths {
+        if let Ok(buffer) = fetch_array_buffer(&path).await
             && let Some(b64) = array_buffer_to_base64(&buffer)
         {
-            let data_url = format!("data:{};base64,{b64}", font_mime(path));
+            let data_url = format!("data:{};base64,{b64}", font_mime(&path));
             // Replace the path wherever it appears as a url argument.
-            out = out.replace(path.as_str(), &data_url);
+            out = out.replace(&path, &data_url);
         }
     }
     out
@@ -703,12 +630,16 @@ fn find_relative_imports(src: &str) -> Vec<String> {
 }
 
 /// Fetch the `<tonk-code>` editor bundle graph from `/tonk-code/` for guest
-/// injection: the main element bundle, the `dialog` language pack, and every
+/// injection: the main element bundle, the dialog-yaml language pack, and every
 /// `chunk-*.js` either transitively imports.
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 async fn fetch_tonk_code_bundles() -> Vec<(String, String)> {
     // Entry points with stable (unhashed) names served at `/tonk-code/`.
-    fetch_bundle_graph("/tonk-code", &["tonk-code.js", "tonk-code-lang-dialog.js"]).await
+    fetch_bundle_graph(
+        "/tonk-code",
+        &["tonk-code.js", "tonk-code-lang-dialog-yaml.js"],
+    )
+    .await
 }
 
 /// Fetch ONLY the `<tonk-prose>` registration shell for the guest boot
@@ -945,19 +876,10 @@ async fn app_stylesheet_css() -> Option<String> {
     let document = window()?.document()?;
 
     // Top document: Tonk's own page sheets (gooey's in-browser system,
-    // marked `data-tonk-guest-css`), then `<link rel=stylesheet
-    // href=/styles-*.css>`, then the library views' (`data-tonk-view-css`),
-    // each kind in document order.
-    let kinds = [
-        "link[rel=stylesheet][data-tonk-guest-css]",
-        "link[rel=stylesheet][href*='/styles-'], link[rel=stylesheet][href$='styles.css']",
-        "link[rel=stylesheet][data-tonk-view-css]",
-    ];
-    let mut hrefs = Vec::new();
-    for kind in kinds {
-        let Ok(links) = document.query_selector_all(kind) else {
-            continue;
-        };
+    // marked `data-tonk-guest-css`) in document order, then `<link
+    // rel=stylesheet href=/styles-*.css>`.
+    let mut guest_css = String::new();
+    if let Ok(links) = document.query_selector_all("link[rel=stylesheet][data-tonk-guest-css]") {
         for i in 0..links.length() {
             let Some(href) = links
                 .item(i)
@@ -966,17 +888,28 @@ async fn app_stylesheet_css() -> Option<String> {
             else {
                 continue;
             };
-            hrefs.push(href);
+            if let Ok(text) = fetch_text(&href).await {
+                guest_css.push_str(&text);
+                guest_css.push('\n');
+            }
         }
     }
-    let sheets = futures_util::future::join_all(hrefs.iter().map(|href| fetch_text(href)));
-    let mut css = String::new();
-    for text in sheets.await.into_iter().flatten() {
-        css.push_str(&text);
-        css.push('\n');
+    if let Ok(links) = document.query_selector_all("link[rel=stylesheet]") {
+        for i in 0..links.length() {
+            let Some(node) = links.item(i) else { continue };
+            let Ok(el) = node.dyn_into::<Element>() else {
+                continue;
+            };
+            if let Some(href) = el.get_attribute("href")
+                && (href.contains("/styles-") || href.ends_with("styles.css"))
+            {
+                let app = fetch_text(&href).await.ok()?;
+                return Some(guest_css + &app);
+            }
+        }
     }
-    if !css.is_empty() {
-        return Some(css);
+    if !guest_css.is_empty() {
+        return Some(guest_css);
     }
 
     // A guest bringing up a nested guest: its injected app CSS is inline.
@@ -1196,8 +1129,6 @@ pub(crate) fn unregister_portal(iframe: &HtmlIFrameElement) {
 /// Called from the `hello` listener (and directly from tests, which
 /// supply a `MessageChannel` port in place of a real iframe handshake).
 pub(crate) fn bind_port(host: &Element, state: &Rc<RefCell<PortalState>>, port: MessagePort) {
-    // A guest that loaded again says hello anew: the one before it is gone.
-    tonk_host::will::send_left_by(&state.borrow().will);
     let dispatcher = make_dispatcher(host.clone(), state.clone(), port.clone());
     // Setting onmessage auto-starts the port; no port.start() needed.
     port.set_onmessage(Some(dispatcher.as_ref().unchecked_ref()));
@@ -1275,7 +1206,6 @@ fn make_dispatcher(
             "register" => handle_register(&state, &port, &data),
             "task" => handle_task(&state, &port, &data),
             "fetch" => handle_host_fetch(&state, &port, &data),
-            "will" => handle_will(&state, &data),
             "delegate" => handle_delegate(&port, &data),
             "key" => handle_key(&host, &data),
             _ => {}
@@ -1415,10 +1345,7 @@ fn handle_transact(
         .await
         {
             Ok(receipt) => post_result(&port, "transact-result", &id, "receipt", &receipt),
-            Err(e) => {
-                crate::site::refused(&host);
-                post_error(&port, "transact-error", &id, &e.message);
-            }
+            Err(e) => post_error(&port, "transact-error", &id, &e.message),
         }
     });
 }
@@ -1438,17 +1365,12 @@ fn handle_evaluate(host: &Element, port: &MessagePort, data: &JsValue) {
         .ok()
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    let (site, host) = (host.clone(), crate::site::claimant(host));
+    let host = host.clone();
     let port = port.clone();
     spawn_local(async move {
         match host_consumer::evaluate(&host, &document, transact).await {
             Ok(result) => post_result(&port, "evaluate-result", &id, "result", &result),
-            Err(e) => {
-                if transact {
-                    crate::site::refused(&site);
-                }
-                post_error(&port, "evaluate-error", &id, &e.message);
-            }
+            Err(e) => post_error(&port, "evaluate-error", &id, &e.message),
         }
     });
 }
@@ -1523,7 +1445,7 @@ fn handle_unsubscribe(state: &Rc<RefCell<PortalState>>, data: &JsValue) {
 /// parent's location, so a link click inside it posts the href here and the
 /// trusted parent performs the navigation — as a client-side route change
 /// (`pushState` + `popstate`), never a reload: the top `<tonk-site>` re-routes
-/// its path in place and the running guest re-renders via its `:tonk/site`
+/// its path in place and the running guest re-renders via its `tonk:site`
 /// subscription.
 fn handle_navigate(state: &Rc<RefCell<PortalState>>, data: &JsValue) {
     let Some(href) = get_str(data, "href").filter(|h| !h.is_empty()) else {
@@ -1576,7 +1498,7 @@ fn real_href(state: &Rc<RefCell<PortalState>>, href: &str) -> String {
 /// tries to boot the whole app inside the sealed frame, where the origin is
 /// opaque: no service worker, every asset CORS-blocked, and the renderer dies.
 ///
-/// These names are the profile's own route table (`profile.clj`), which no
+/// These names are the profile's own route table (`profile.yaml`), which no
 /// space route shadows, so passing them through is unambiguous.
 fn is_top_level_route(rest: &str) -> bool {
     let head = rest.split(['/', '?', '#']).next().unwrap_or(rest);
@@ -2231,17 +2153,21 @@ fn handle_host_fetch(state: &Rc<RefCell<PortalState>>, port: &MessagePort, data:
     let Some(path) = get_str(data, "path") else {
         return post_error(port, "fetch-error", &id, "missing path");
     };
-    let Some(path) = relayed_path(&path) else {
+    if !path.starts_with('/') || path.starts_with("//") {
         return post_error(port, "fetch-error", &id, "path must be host-relative");
     };
-    if chooses_a_move(&path) && !shows_the_profile(state) {
-        let refused = "only tonk's own page may convert a space";
-        tonk_common::log!("portal fetch {path}: {refused}");
-        return post_error(port, "fetch-error", &id, refused);
-    }
-    if let Err(denied) = reaches(&path, state) {
-        tonk_common::log!("portal fetch {}", denied.message());
-        return post_error(port, "fetch-error", &id, &denied.message());
+    if let Some(requested) = data_plane_location(&path, state) {
+        let s = state.borrow();
+        let permitted = s
+            .with
+            .as_ref()
+            .is_some_and(|own| own.same_reach(&requested))
+            || s.allow.permits(&requested);
+        if !permitted {
+            let denied = Refused::Denied { requested };
+            tonk_common::log!("portal fetch {}", denied.message());
+            return post_error(port, "fetch-error", &id, &denied.message());
+        }
     }
     // The guest forwards the full request so POST query/subscribe/transact work,
     // not just GET. Build the `RequestInit` (method, headers, body) and fetch the
@@ -2263,8 +2189,6 @@ fn handle_host_fetch(state: &Rc<RefCell<PortalState>>, port: &MessagePort, data:
         state.borrow_mut().track_relay(controller);
     }
     let port = port.clone();
-    let frame = state.borrow().iframe.clone();
-    let site = frame.and_then(|frame| frame.parent_element());
     spawn_local(async move {
         // While an installed worker waits to take over, a request that lands
         // as the outgoing one stops restarts it. The page holds its own
@@ -2274,88 +2198,10 @@ fn handle_host_fetch(state: &Rc<RefCell<PortalState>>, port: &MessagePort, data:
             tonk_host::ready::wait().await;
         }
         match fetch_path(&path, &init).await {
-            Ok(resp) => {
-                // What a branch that is only read answers to a change.
-                if resp.status() == 409
-                    && let Some(site) = site
-                {
-                    crate::site::refused(&site);
-                }
-                post_fetch_response(&port, &id, &resp).await;
-            }
+            Ok(resp) => post_fetch_response(&port, &id, &resp).await,
             Err(e) => post_error(&port, "fetch-error", &id, &e),
         }
     });
-}
-
-/// `path` as the browser will ask for it, its dot segments resolved, or
-/// `None` where it leads to another origin. What is judged has to be what is
-/// fetched.
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-fn relayed_path(path: &str) -> Option<String> {
-    if !path.starts_with('/') {
-        return None;
-    }
-    let host = "http://host.invalid";
-    let url = web_sys::Url::new_with_base(path, host).ok()?;
-    let path = url.pathname();
-    (url.origin() == host && !path.starts_with("//")).then(|| path + &url.search())
-}
-
-/// Whether `path`, one [`relayed_path`] gave, has the worker move a space to
-/// this release. That is a person's choice, on tonk's own page.
-fn chooses_a_move(path: &str) -> bool {
-    let path = path.split_once('?').map_or(path, |(path, _)| path);
-    let mut segments = path.split('/').skip(1);
-    segments.next() == Some("api")
-        && segments.next() == Some("repository")
-        && segments.nth(1) == Some("branch")
-        && segments.nth(1) == Some("move")
-}
-
-/// Whether the page in this portal is of the profile, whose views are tonk's:
-/// what a space's page holds may be anybody's.
-fn shows_the_profile(state: &Rc<RefCell<PortalState>>) -> bool {
-    use tonk_host::location::Repo;
-    let state = state.borrow();
-    let with = state.with.as_ref();
-    with.is_some_and(|own| matches!(own.repo, Repo::Profile(_)))
-}
-
-/// Whether the portal lets its guest at `path`: every path that is of no
-/// branch, and those of the branches its `with` and `allow` name.
-fn reaches(path: &str, state: &Rc<RefCell<PortalState>>) -> Result<(), Refused> {
-    let Some(requested) = data_plane_location(path, state) else {
-        return Ok(());
-    };
-    let s = state.borrow();
-    let own = s.with.as_ref();
-    if own.is_some_and(|own| own.same_reach(&requested)) || s.allow.permits(&requested) {
-        return Ok(());
-    }
-    Err(Refused::Denied { requested })
-}
-
-/// Keep what the guest leaves to be posted should it go: events of the views
-/// it draws, as far as it could post them itself.
-fn handle_will(state: &Rc<RefCell<PortalState>>, data: &JsValue) {
-    let Some(key) = get_str(data, "key") else {
-        return;
-    };
-    let requests = Reflect::get(data, &"requests".into()).unwrap_or(JsValue::UNDEFINED);
-    let requests = js_sys::Array::from(&requests)
-        .into_iter()
-        .filter_map(|request| {
-            let mut request = tonk_host::will::Request::read(&request)?;
-            request.path = relayed_path(&request.path)?;
-            let fires = request.path.starts_with("/api/repository/")
-                && request.path.ends_with("/view/fired")
-                && reaches(&request.path, state).is_ok();
-            fires.then_some(request)
-        });
-    let requests = requests.collect();
-    let key = format!("{}{key}", state.borrow().will);
-    tonk_host::will::leave(&key, requests);
 }
 
 /// The repository reach a relayed path targets, if any:
@@ -2847,7 +2693,7 @@ fn build_context(host: &Element, state: &Rc<RefCell<PortalState>>) -> Object {
         .unwrap_or_default();
     // The host's per-tab `site` entity (`site:<uuid>`). The guest's data queries
     // are ultimately issued by the installed host over HTTP, which stamps
-    // THIS site on `X-Tonk-Site` — so the SW keys this tab's `:tonk/site` facts by
+    // THIS site on `X-Tonk-Site` — so the SW keys this tab's `tonk:site` facts by
     // it, not by the guest's own `guest:…` id. Guest content that renders the
     // routing indirection binds `entity` to this so it resolves the facts the SW
     // actually stamped.
@@ -2856,13 +2702,10 @@ fn build_context(host: &Element, state: &Rc<RefCell<PortalState>>) -> Object {
     // (`data-site`, the entity its route is stamped on, on the branch it
     // shows). That is the guest's site: what its page reports (its
     // selection) and what the palette interprets against.
-    let hosting = host.closest("[data-site]").ok().flatten();
-    // The path that site routes, which for a nested one is not the page's.
-    let route = hosting
-        .as_ref()
-        .map(|site| crate::site_content::routed_path(site.get_attribute("path")))
-        .unwrap_or_default();
-    let site = hosting
+    let site = host
+        .closest("[data-site]")
+        .ok()
+        .flatten()
         .and_then(|site| site.get_attribute("data-site"))
         .filter(|site| !site.is_empty())
         .unwrap_or_else(tonk_host::bridge::site_id);
@@ -2902,7 +2745,6 @@ fn build_context(host: &Element, state: &Rc<RefCell<PortalState>>) -> Object {
     // fallback route for consumers with no `with` of their own.
     let _ = Reflect::set(&context, &"with".into(), &JsValue::from_str(&with));
     let _ = Reflect::set(&context, &"site".into(), &JsValue::from_str(&site));
-    let _ = Reflect::set(&context, &"route".into(), &JsValue::from_str(&route));
     context
 }
 
@@ -3206,51 +3048,6 @@ mod tests {
             data_plane_location("/api/repository/profile:tonk", &profile),
             Some("main@profile:tonk".parse().unwrap()),
         );
-    }
-
-    /// A path that is judged by one name and fetched by another would reach
-    /// what the portal does not allow.
-    #[dialog_common::test]
-    fn it_judges_the_path_that_is_fetched() {
-        let own = routed_state(Some("main@did:key:zSpace"), "main@did:key:zSpace");
-        let other = Some("main@did:key:zOther".parse().unwrap());
-        for path in [
-            "/api/repository/did:key:zSpace/branch/main/../../../did:key:zOther/branch/main/query",
-            "/api/repository/did:key:zSpace/branch/main/%2e%2e/..\\../did:key:zOther/branch/main/query",
-            "/api/x/../reposi\ttory/did:key:zOther",
-        ] {
-            let path = relayed_path(path).expect("a path of the host");
-            assert_eq!(data_plane_location(&path, &own), other, "{path}");
-        }
-        for path in ["//else.where/", "/..//else.where/", "/\\else.where/", "api"] {
-            assert_eq!(relayed_path(path), None, "{path}");
-        }
-        let path = "/api/repository/did:key:zSpace/branch/main/query?level=1";
-        assert_eq!(relayed_path(path).as_deref(), Some(path));
-    }
-
-    /// Converting a space is its person's choice, so a page of the space may
-    /// not ask for it, however it writes the path.
-    #[dialog_common::test]
-    fn it_lets_no_page_of_a_space_have_it_converted() {
-        for path in [
-            "/api/repository/did:key:zSpace/branch/main/move/convert",
-            "/api/repository/did:key:zSpace/branch/main/query/../move/send?x",
-            "/api/repository/did:key:zSpace/branch/main\\move\\convert",
-        ] {
-            assert!(chooses_a_move(&relayed_path(path).unwrap()), "{path}");
-        }
-        let query = "/api/repository/did:key:zSpace/branch/move/query";
-        assert!(!chooses_a_move(query));
-        assert!(!shows_the_profile(&routed_state(
-            Some("main@did:key:zSpace"),
-            "*"
-        )));
-        assert!(!shows_the_profile(&routed_state(None, "*")));
-        assert!(shows_the_profile(&routed_state(
-            Some("main@profile:tonk"),
-            "*"
-        )));
     }
 
     #[dialog_common::test]
@@ -4614,67 +4411,6 @@ mod tests {
             url.ends_with("/.well-known/tonk"),
             "the rebuilt response must report the fetched URL, got {url:?}",
         );
-    }
-
-    /// What a guest left to be sent is sent once it goes, as far as it could
-    /// send it itself.
-    #[dialog_common::test]
-    async fn it_sends_what_a_guest_left_as_it_goes() {
-        let window = window().expect("window");
-        let before = Reflect::get(&window, &"fetch".into()).expect("fetch");
-        let asked = js_sys::Array::new();
-        let fetch = {
-            let asked = asked.clone();
-            Closure::<dyn FnMut(JsValue, JsValue) -> js_sys::Promise>::new(
-                move |path: JsValue, _init: JsValue| {
-                    asked.push(&path);
-                    js_sys::Promise::reject(&"nothing answers here".into())
-                },
-            )
-        };
-        let own: Location = "main@did:key:z6MkOwn".parse().expect("a location");
-        let state = Rc::new(RefCell::new(PortalState::new()));
-        state.borrow_mut().set_route(Some(own), Allow::none());
-        let fired = |space: &str| format!("/api/repository/{space}/branch/main/view/fired");
-        let theirs = [
-            fired("did:key:z6MkOwn"),
-            fired("did:key:z6MkOther"),
-            "/api/repository/did:key:z6MkOwn/branch/main/transact".to_owned(),
-            "/api/sync".to_owned(),
-        ];
-        let will = |paths: &[String]| {
-            let requests = paths.iter().map(|path| {
-                let request = Object::new();
-                let set = |name: &str, value: &JsValue| {
-                    Reflect::set(&request, &name.into(), value).expect("set")
-                };
-                set("path", &path.as_str().into());
-                set("headers", &js_sys::Array::new());
-                set("body", &"{}".into());
-                request
-            });
-            let data = Object::new();
-            let requests: js_sys::Array = requests.collect();
-            Reflect::set(&data, &"key".into(), &"0".into()).expect("set");
-            Reflect::set(&data, &"requests".into(), &requests).expect("set");
-            handle_will(&state, &data);
-        };
-
-        Reflect::set(&window, &"fetch".into(), fetch.as_ref()).expect("set");
-        will(&theirs);
-        let waiting = asked.length();
-        state.borrow_mut().clear_subs();
-        state.borrow_mut().clear_subs();
-        let sent: Vec<_> = asked.iter().filter_map(|path| path.as_string()).collect();
-        will(&theirs);
-        will(&[]);
-        state.borrow_mut().clear_subs();
-        let taken_back = asked.length();
-        Reflect::set(&window, &"fetch".into(), &before).expect("set");
-
-        assert_eq!(waiting, 0, "the guest is still there");
-        assert_eq!(sent, theirs[..1]);
-        assert_eq!(taken_back, 1, "it sent the others itself");
     }
 
     /// While an installed service worker waits to take over, the page's

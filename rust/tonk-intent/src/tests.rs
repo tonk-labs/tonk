@@ -1,7 +1,5 @@
 use serde_json::json;
 
-use std::collections::BTreeSet;
-
 use super::*;
 use tonk_lingo::Selection;
 
@@ -12,56 +10,96 @@ fn row(this: &str, fields: serde_json::Value) -> Row {
     }
 }
 
-/// What rules derive for a command's entity member: each with its label.
-fn derived(command: &str, member: &str, values: &[(&str, &str)]) -> Vec<Derived> {
-    let values = values.iter();
-    let derived = values.map(|(value, label)| Derived {
-        command: command.into(),
-        member: member.into(),
-        value: (*value).into(),
-        label: Some((*label).into()).filter(|label: &String| !label.is_empty()),
-    });
-    derived.collect()
+/// What rules derive for a command's entity field: one value each.
+fn derived(command: &str, field: &str, values: &[&str]) -> Vec<Row> {
+    values
+        .iter()
+        .map(|value| {
+            row(
+                "",
+                json!({ "command": command, "field": field, "value": value }),
+            )
+        })
+        .collect()
 }
 
-/// `name`, said by `words`, with `members` as `(name, role, entity)`.
-fn command(name: &str, words: &[&str], members: &[(&str, &str, bool)]) -> Command {
-    let members = members.iter().map(|(name, role, entity)| Member {
-        name: (*name).into(),
-        role: Some((*role).into()),
-        entity: *entity,
-        optional: false,
-    });
-    Command {
-        this: format!("command:{name}"),
-        name: format!(":tonk/{name}"),
-        words: words.iter().map(|word| (*word).into()).collect(),
-        members: members.collect(),
-    }
-}
-
-/// What a space branch seeded with the library would deliver, with what its
-/// rules derive: every member for expel's member, and the space itself for
-/// what a rename names.
+/// The rows a space branch seeded with the library would deliver, with
+/// what its rules derive: every member for expel's member, and the space
+/// itself for rename's subject.
 fn space() -> Source {
-    let members = [("did:key:alice", "Alice"), ("did:key:bob", "Bob")];
     Source {
         branch: "main@did:key:space".into(),
-        commands: vec![
-            command(
-                "expel",
-                &["expel", "remove member"],
-                &[("member", "object", true)],
+        verbs: vec![
+            row("concept:expel", json!({ "name": "expel" })),
+            row("concept:expel", json!({ "name": "remove member" })),
+            row("concept:rename", json!({ "name": "rename" })),
+        ],
+        arguments: vec![
+            row(
+                "argument:expel-member",
+                json!({
+                    "command": "concept:expel",
+                    "field": "the:expel-member",
+                    "role": "object",
+                }),
             ),
-            command(
-                "rename",
-                &["rename"],
-                &[("space", "object", true), ("name", "goal", false)],
+            row(
+                "argument:rename-subject",
+                json!({
+                    "command": "concept:rename",
+                    "field": "the:rename-subject",
+                    "role": "object",
+                }),
+            ),
+            row(
+                "argument:rename-name",
+                json!({
+                    "command": "concept:rename",
+                    "field": "the:rename-name",
+                    "role": "goal",
+                }),
             ),
         ],
-        derived: [
-            derived("command:expel", "member", &members),
-            derived("command:rename", "space", &[("did:key:space", "Budget")]),
+        attributes: vec![
+            row(
+                "the:expel-member",
+                json!({ "id": "xyz.tonk.command.expel-member/member", "type": "Entity" }),
+            ),
+            row(
+                "the:rename-subject",
+                json!({ "id": "xyz.tonk.rename-repository/subject", "type": "Entity" }),
+            ),
+            row(
+                "the:rename-name",
+                json!({ "id": "xyz.tonk.rename-repository/name", "type": "Text" }),
+            ),
+        ],
+        concepts: BTreeMap::from([
+            (
+                "concept:account".into(),
+                ConceptRows {
+                    label: Some("<span class=\"who\">{name}</span>\n".into()),
+                    rows: vec![
+                        row("did:key:alice", json!({ "name": "Alice" })),
+                        row("did:key:bob", json!({ "name": "Bob" })),
+                    ],
+                },
+            ),
+            (
+                "concept:repository".into(),
+                ConceptRows {
+                    label: Some("{name}".into()),
+                    rows: vec![row("did:key:space", json!({ "name": "Budget" }))],
+                },
+            ),
+        ]),
+        fragments: [
+            derived(
+                "concept:expel",
+                "the:expel-member",
+                &["did:key:alice", "did:key:bob"],
+            ),
+            derived("concept:rename", "the:rename-subject", &["did:key:space"]),
         ]
         .concat(),
     }
@@ -94,7 +132,7 @@ fn it_fills_no_field_unasked_with_a_value_the_page_does_not_show() {
     // space, not her: "expel" lists her, to be taken, rather than
     // expelling the only one there is.
     let mut source = space();
-    source.derived = derived("command:expel", "member", &[("did:key:alice", "Alice")]);
+    source.fragments = derived("concept:expel", "the:expel-member", &["did:key:alice"]);
     let mut asked = request("expel");
     asked.sources = vec![source];
     let top = &propose(&asked)[0];
@@ -102,7 +140,7 @@ fn it_fills_no_field_unasked_with_a_value_the_page_does_not_show() {
     assert!(top.listed);
     assert_eq!(top.claim, None);
 
-    // Named, she fills it.
+    // Named, she fills it, by her concept row's label.
     asked.input = "expel alice".into();
     let top = &propose(&asked)[0];
     assert_eq!(top.parse.display_text(), "expel [Alice]");
@@ -119,20 +157,38 @@ fn it_fills_no_field_unasked_with_a_value_the_page_does_not_show() {
 
 #[test]
 fn it_shows_a_derived_value_by_the_label_derived_with_it() {
+    // A value no labelled concept has as a row is shown by the label it
+    // was derived with.
     let mut source = space();
-    source.commands = vec![command(
-        "retitle",
-        &["retitle"],
-        &[("subject", "object", true), ("title", "goal", false)],
+    source
+        .verbs
+        .push(row("concept:retitle", json!({ "name": "retitle" })));
+    source.arguments.push(row(
+        "",
+        json!({ "command": "concept:retitle", "field": "the:retitle-subject", "role": "object" }),
+    ));
+    source.arguments.push(row(
+        "",
+        json!({ "command": "concept:retitle", "field": "the:retitle-title", "role": "goal" }),
+    ));
+    source.attributes.push(row(
+        "the:retitle-subject",
+        json!({ "id": "xyz.tonk.notebook.retitle/subject", "type": "Entity" }),
+    ));
+    source.attributes.push(row(
+        "the:retitle-title",
+        json!({ "id": "xyz.tonk.notebook.retitle/title", "type": "Text" }),
+    ));
+    source.fragments = vec![row(
+        "",
+        json!({
+            "command": "concept:retitle", "field": "the:retitle-subject",
+            "value": "notebook:plans", "label": "Plans"
+        }),
     )];
-    source.derived = derived(
-        "command:retitle",
-        "subject",
-        &[("notebook:plans", "Plans"), ("notebook:bare", "")],
-    );
     // Nothing derived: the subject stays empty rather than taking text.
     let mut bare = source.clone();
-    bare.derived.clear();
+    bare.fragments.clear();
     let mut asked = request("retitle to Notes");
     asked.sources = vec![bare];
     let proposals = propose(&asked);
@@ -151,68 +207,55 @@ fn it_shows_a_derived_value_by_the_label_derived_with_it() {
     asked.shown = vec!["notebook:plans".into(), "did:key:space".into()];
     let top = &propose(&asked)[0];
     assert_eq!(top.parse.display_text(), "retitle [Plans] to [Notes]");
-    assert_eq!(
-        top.claim.as_ref().expect("both members are filled")["record"],
-        json!({ "subject": "notebook:plans", "title": "Notes" })
-    );
-
-    // One derived without a label is shown by its entity.
-    asked.shown = vec!["notebook:bare".into()];
-    let top = &propose(&asked)[0];
-    assert_eq!(
-        top.parse.display_text(),
-        "retitle [notebook:bare] to [Notes]"
+    let claim = top
+        .claim
+        .as_ref()
+        .expect("both fields are filled")
+        .to_string();
+    assert!(
+        claim.contains("notebook:plans") && claim.contains("Notes"),
+        "{claim}"
     );
 }
 
 #[test]
-fn it_matches_candidates_by_their_label() {
+fn it_matches_candidates_by_their_rendered_label() {
     let proposals = propose(&request("expel bo"));
     let top = &proposals[0];
-    assert_eq!(top.command, "command:expel");
+    assert_eq!(top.command, "concept:expel");
     assert_eq!(top.branch, "main@did:key:space");
     assert_eq!(top.parse.display_text(), "expel [Bob]");
 }
 
 #[test]
-fn it_says_the_command_by_its_name_and_its_record() {
+fn it_builds_the_claim_from_the_fields_selectors() {
     let proposals = propose(&request("expel bob"));
     assert_eq!(
         proposals[0].claim,
-        Some(json!({ "command": ":tonk/expel", "record": { "member": "did:key:bob" } }))
+        Some(json!({
+            "claims": [{
+                "op": "assert",
+                "application": {
+                    "predicate": { "kind": "transient", "concept": { "with": {
+                        "member": { "the": "xyz.tonk.command.expel-member/member", "as": "Entity" }
+                    } } },
+                    "parameters": { "member": "did:key:bob" }
+                }
+            }]
+        }))
     );
-}
-
-/// A command needs every member that is not optional: one the palette cannot
-/// say keeps it from running, and an optional one is left out.
-#[test]
-fn it_withholds_a_command_that_lacks_a_member_it_needs() {
-    let mut asked = request("expel bob");
-    let expel = &mut asked.sources[0].commands[0];
-    expel.members.push(Member {
-        name: "reason".into(),
-        role: None,
-        entity: false,
-        optional: true,
-    });
-    assert_eq!(
-        propose(&asked)[0].claim.as_ref().unwrap()["record"],
-        json!({ "member": "did:key:bob" })
-    );
-    asked.sources[0].commands[0].members[1].optional = false;
-    assert_eq!(propose(&asked)[0].claim, None);
 }
 
 #[test]
 fn it_reads_this_as_the_entity_the_page_shows() {
     let proposals = propose(&request("rename this to Q3"));
     let top = &proposals[0];
-    assert_eq!(top.command, "command:rename");
+    assert_eq!(top.command, "concept:rename");
     assert_eq!(top.parse.display_text(), "rename [Budget] to [Q3]");
     let claim = top.claim.as_ref().expect("a complete parse has a claim");
     assert_eq!(
-        claim["record"],
-        json!({ "space": "did:key:space", "name": "Q3" })
+        claim["claims"][0]["application"]["parameters"],
+        json!({ "subject": "did:key:space", "name": "Q3" })
     );
 }
 
@@ -221,8 +264,8 @@ fn it_labels_an_empty_argument_by_its_field_and_withholds_the_claim() {
     // Nothing derived for the member: nothing to list either.
     let mut source = space();
     source
-        .derived
-        .retain(|derived| derived.command != "command:expel");
+        .fragments
+        .retain(|row| row.text("command") != Some("concept:expel"));
     let mut request = request("expel");
     request.sources = vec![source];
     let proposals = propose(&request);
@@ -239,7 +282,7 @@ fn it_keeps_one_command_on_two_branches_apart() {
     request.sources.push(profile);
     let branches: BTreeSet<String> = propose(&request)
         .into_iter()
-        .filter(|proposal| proposal.command == "command:rename")
+        .filter(|proposal| proposal.command == "concept:rename")
         .map(|proposal| proposal.branch)
         .collect();
     assert_eq!(branches.len(), 2);
@@ -249,17 +292,39 @@ fn it_keeps_one_command_on_two_branches_apart() {
 fn it_fills_the_now_role_from_the_callers_clock_without_asking_for_it() {
     let mut profile = space();
     profile.branch = "main@profile:tonk".into();
-    profile.commands = vec![command(
-        "pause",
-        &["pause sync"],
-        &[("space", "object", true), ("time", "now", false)],
-    )];
+    profile.verbs = vec![row("concept:pause", json!({ "name": "pause sync" }))];
+    profile.arguments = vec![
+        row(
+            "argument:pause-space",
+            json!({ "command": "concept:pause", "field": "the:pause-space", "role": "object" }),
+        ),
+        row(
+            "argument:pause-time",
+            json!({ "command": "concept:pause", "field": "the:pause-time", "role": "now" }),
+        ),
+    ];
     // Rules offer every space on the account; the page shows Budget.
-    profile.derived = derived(
-        "command:pause",
-        "space",
-        &[("did:key:space", "Budget"), ("did:key:plans", "Plans")],
+    profile.fragments = derived(
+        "concept:pause",
+        "the:pause-space",
+        &["did:key:space", "did:key:plans"],
     );
+    profile
+        .concepts
+        .get_mut("concept:repository")
+        .expect("spaces")
+        .rows
+        .push(row("did:key:plans", json!({ "name": "Plans" })));
+    profile.attributes = vec![
+        row(
+            "the:pause-space",
+            json!({ "id": "xyz.tonk.pause-sync/space", "type": "Entity" }),
+        ),
+        row(
+            "the:pause-time",
+            json!({ "id": "xyz.tonk.command.pause-sync/time", "type": "Float" }),
+        ),
+    ];
     let mut request = request("pause");
     request.sources = vec![profile];
     let top = &propose(&request)[0];
@@ -267,7 +332,7 @@ fn it_fills_the_now_role_from_the_callers_clock_without_asking_for_it() {
     // is not shown.
     assert_eq!(top.parse.display_text(), "pause sync [Budget]");
     assert_eq!(
-        top.claim.as_ref().unwrap()["record"],
+        top.claim.as_ref().unwrap()["claims"][0]["application"]["parameters"],
         json!({ "space": "did:key:space", "time": 1_000.5 })
     );
 
@@ -299,19 +364,19 @@ fn it_scores_a_command_higher_for_the_words_it_was_chosen_for() {
             .map(|n| {
                 row(
                     &format!("choice:{n}"),
-                    json!({ "command": "command:expel", "input": input }),
+                    json!({ "command": "concept:expel", "input": input }),
                 )
             })
             .collect()
     };
     let mut request = request("re");
-    let before = score(&request, "command:expel");
+    let before = score(&request, "concept:expel");
     request.memory = choices("re");
-    let after = score(&request, "command:expel");
+    let after = score(&request, "concept:expel");
     assert!(after > before, "{before} -> {after}");
     // Only for those words: chosen after "rem", it does not move for "re".
     request.memory = choices("rem");
-    assert_eq!(score(&request, "command:expel"), before);
+    assert_eq!(score(&request, "concept:expel"), before);
 }
 
 #[test]
@@ -352,8 +417,8 @@ fn it_reads_an_accepted_completion_back_as_the_same_command() {
     let completion = propose(&request("ren"))[0].completion.clone().unwrap();
     let top = &propose(&request(&format!("{completion}Q3")))[0];
     assert_eq!(
-        top.claim.as_ref().unwrap()["record"],
-        json!({ "space": "did:key:space", "name": "Q3" })
+        top.claim.as_ref().unwrap()["claims"][0]["application"]["parameters"],
+        json!({ "subject": "did:key:space", "name": "Q3" })
     );
 }
 
@@ -361,8 +426,8 @@ fn it_reads_an_accepted_completion_back_as_the_same_command() {
 fn it_lists_what_can_be_done_without_saying_more() {
     let mut request = request("");
     request.sources[0]
-        .commands
-        .push(command("members", &["view members"], &[]));
+        .verbs
+        .push(row("concept:members", json!({ "name": "view members" })));
     let shown: Vec<String> = menu(&request)
         .iter()
         .map(|proposal| proposal.parse.display_text())
@@ -372,17 +437,17 @@ fn it_lists_what_can_be_done_without_saying_more() {
 
     // The most chosen come first.
     request.sources[0]
-        .commands
-        .push(command("agent", &["connect agent"], &[]));
+        .verbs
+        .push(row("concept:agent", json!({ "name": "connect agent" })));
     request.memory = vec![row(
         "choice:0",
-        json!({ "command": "command:members", "input": "" }),
+        json!({ "command": "concept:members", "input": "" }),
     )];
     let order: Vec<String> = menu(&request)
         .iter()
         .map(|proposal| proposal.command.clone())
         .collect();
-    assert_eq!(order, vec!["command:members", "command:agent"]);
+    assert_eq!(order, vec!["concept:members", "concept:agent"]);
 }
 
 #[test]
@@ -410,7 +475,7 @@ fn it_lists_the_values_of_the_argument_the_one_command_matched_waits_for() {
     let top = &propose(&request("expel Bob"))[0];
     assert!(!top.listed);
     assert_eq!(
-        top.claim.as_ref().unwrap()["record"],
+        top.claim.as_ref().unwrap()["claims"][0]["application"]["parameters"],
         json!({ "member": "did:key:bob" })
     );
 }
@@ -440,7 +505,7 @@ fn it_lists_the_values_picked_most_and_most_recently_first() {
     let pick = |n: usize, member: &str, time: f64| {
         row(
             &format!("pick:{n}"),
-            json!({ "command": "command:expel", "value": member, "time": time }),
+            json!({ "command": "concept:expel", "value": member, "time": time }),
         )
     };
     let order = |request: &Request| -> Vec<String> {
@@ -475,7 +540,7 @@ fn it_lists_the_values_picked_most_and_most_recently_first() {
     // A pick for another command says nothing about this one.
     request.picks = vec![row(
         "pick:0",
-        json!({ "command": "command:rename", "value": "did:key:bob", "time": 60.0 * DAY }),
+        json!({ "command": "concept:rename", "value": "did:key:bob", "time": 60.0 * DAY }),
     )];
     assert_eq!(order(&request), vec!["expel [Alice]", "expel [Bob]"]);
 }
@@ -490,12 +555,20 @@ fn it_scales_with_candidates() {
         let source = &mut request.sources[0];
         for n in 0..count {
             let member = format!("did:key:member{n}");
-            let label = format!("Member {n} of the budget team");
-            source.derived.extend(derived(
-                "command:expel",
-                "member",
-                &[(member.as_str(), label.as_str())],
+            source.fragments.extend(derived(
+                "concept:expel",
+                "the:expel-member",
+                &[member.as_str()],
             ));
+            source
+                .concepts
+                .get_mut("concept:account")
+                .expect("members")
+                .rows
+                .push(row(
+                    &member,
+                    json!({ "name": format!("Member {n} of the budget team") }),
+                ));
         }
         for input in [
             "ex",

@@ -32,7 +32,7 @@ final class SharedPrimitiveTests: XCTestCase {
             script,
             arguments: [
               "subject": "did:key:z123", "tool": tool, "lost": lost,
-              "argumentsJSON": "{\"document\":\"(assert (id:test :thing/done true))\"}",
+              "argumentsJSON": "{\"document\":\"thing!:\\n  this: id:test\"}",
             ], in: nil, contentWorld: .page) as! [String: Any]
         let requests = result["requests"] as! [[String: Any]]
         XCTAssertEqual(requests.count, 1)
@@ -40,7 +40,7 @@ final class SharedPrimitiveTests: XCTestCase {
           requests[0]["path"] as? String,
           "/api/repository/did%3Akey%3Az123/branch/main/evaluate?transact=\(tool == "tonk_evaluate")"
         )
-        XCTAssertEqual(requests[0]["body"] as? String, "(assert (id:test :thing/done true))")
+        XCTAssertEqual(requests[0]["body"] as? String, "thing!:\n  this: id:test")
         XCTAssertEqual(result["sameNode"] as? Bool, true)
         XCTAssertEqual(result["value"] as? String, "keep")
         let outcome = result["result"] as! [String: Any]

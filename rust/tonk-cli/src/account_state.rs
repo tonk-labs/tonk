@@ -11,7 +11,6 @@ use dialog_capability::Subject;
 use dialog_effects::credential::CredentialError;
 use dialog_effects::storage::Directory;
 use dialog_peer::{Peer, Session};
-use dialog_reactor::trial;
 use dialog_remote_ucan::UcanAddress;
 use dialog_repository::{ConnectedReplica, Repository, SiteAddress, Upstream};
 use dialog_storage::provider::storage::{NativeSpace, Storage};
@@ -20,8 +19,6 @@ use tonk_account::{
     AccountStateStatus, CreateGenesis, RemotePresence, probe_remote_main, publish_genesis_if_absent,
 };
 use tonk_schema::{Replica, prelude::DidExt as _};
-
-use crate::trial::Shipped;
 
 /// Stable derivation context for the account-system operator.
 ///
@@ -50,9 +47,7 @@ pub(crate) fn credential_is_missing(error: &CredentialError) -> bool {
         CredentialError::Storage(message) => {
             message.contains(&std::io::Error::from_raw_os_error(2).to_string())
         }
-        CredentialError::Corrupted(_)
-        | CredentialError::Withheld(_)
-        | CredentialError::AlreadyExists(_) => false,
+        CredentialError::Corrupted(_) | CredentialError::Withheld(_) => false,
     }
 }
 
@@ -574,7 +569,7 @@ async fn mount(
     // The mount and the hydrate after it commit into this branch directly:
     // a branch an earlier release wrote is moved to this release's format
     // first.
-    dialog_reactor::migrate(&branch, &crate::trial::Shipped, operator)
+    dialog_reactor::migrate(&branch, operator)
         .await
         .context("failed to migrate the local account branch")?;
     trace("mount: account branch open");
@@ -640,9 +635,7 @@ async fn hydrate(
         .await?;
 
     match probe_remote_main(&remote, operator).await {
-        Ok(RemotePresence::Present(head)) => {
-            // Taken in, the profile would be one of the earlier release.
-            trial::takes(&Shipped, &trial::Asked::of(branch), &head)?;
+        Ok(RemotePresence::Present(_)) => {
             // Download, not a bare pull: `main` is the access branch the
             // operator proves from, and a head that runs ahead of the local
             // archive would have its own hydration authorized by a walk
@@ -659,10 +652,9 @@ async fn hydrate(
                 })
                 .perform(operator)
                 .await?;
-            if let CreateGenesis::Loser(head) =
+            if let CreateGenesis::Loser(_) =
                 publish_genesis_if_absent(branch, &remote, operator).await?
             {
-                trial::takes(&Shipped, &trial::Asked::of(branch), &head)?;
                 // Adopt the winner by pulling: the pull integrates the
                 // established head AND records it as this branch's sync
                 // base, so the next push fast-forwards instead of CASing

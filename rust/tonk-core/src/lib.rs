@@ -7,6 +7,7 @@
 //!
 //! - [`claim`] — the typed assert/retract write-unit over a concept.
 //! - [`conclusion`] — the result shape produced by evaluating a concept.
+//! - [`effect`] — inductive-rule effects and their descriptors.
 //! - [`meta`] — names and attributes for facts on a repository's meta branch.
 
 pub mod claim;

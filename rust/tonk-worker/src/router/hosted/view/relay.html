@@ -266,8 +266,6 @@
         }] }).catch(() => {});
       }
       function committed(value) {
-        // An event of a drawn view says itself whether it changed anything.
-        if (value?.saved) return showChange(1);
         const tree = value?.revision_after?.tree;
         if (tree && JSON.stringify(tree) !== JSON.stringify(value.revision_before?.tree))
           showChange(value.commits?.claims);
@@ -1172,29 +1170,12 @@
       const guestOrigin = 'https://tonk.foundation';
       const guestPath = () => '/space/' + route.subject + route.path;
       const guestUrl = () => new URL(guestPath(), guestOrigin);
-      // Whether a path asks for the shown space.
-      const inside = (path) =>
-        [encodeURIComponent(route.subject), route.subject].some((subject) =>
-          path.startsWith('/api/repository/' + subject + '/branch/main/'),
-        );
-      // What the shown page left to be posted should it go, by its key.
-      const left = new Map();
-      function sendLeft() {
-        const clicks = route.edit ? [...left.values()].flat() : [];
-        left.clear();
-        for (const { path, headers, body } of clicks)
-          peerFetch(path, { method: 'POST', headers, body }).catch((error) =>
-            note('a click was lost: ' + error.message),
-          );
-        if (clicks.length) setTimeout(checkSync, 2000);
-      }
       async function navigate(path) {
         clearTimeout(firstSizeTimer);
         if (!path.startsWith('/') || path.startsWith('//'))
           throw Error('Choose a route in this space.');
         port?.close();
         port = null;
-        sendLeft();
         route = { ...route, path };
         const response = await peerFetch(base() + '/site', {
           method: 'POST',
@@ -1204,7 +1185,7 @@
         if (!response.ok) throw Error('Could not open this route (' + response.status + ').');
         const { site } = await response.json();
         route.site = site;
-        route.model = 'xyz.tonk/site';
+        route.model = 'tonk:site';
         showError('');
         const guestPage = await fetch(origin + '/worker-guest', { credentials: 'omit' });
         if (!guestPage.ok) throw Error('Could not load the Tonk view.');
@@ -1255,16 +1236,6 @@
           throw Error('Only web links open from a view.');
         }
         if (['analytics', 'unsubscribe'].includes(message.type)) return;
-        // What the page would still post should it go: clicks that wait for
-        // the answer to an earlier one. None take back what its key left.
-        if (message.type === 'will') {
-          const clicks = (message.requests ?? []).filter(
-            ({ path }) => inside(path) && path.endsWith('/view/fired'),
-          );
-          if (clicks.length) left.set(message.key, clicks);
-          else left.delete(message.key);
-          return;
-        }
         // A view of a space this connection may only read refuses a write
         // before the peer commits it, so nothing shows as saved that its
         // sync would then be refused.
@@ -1275,7 +1246,7 @@
           (message.type === 'evaluate' && message.transact !== false) ||
           (asked &&
             (message.method ?? 'GET').toUpperCase() !== 'GET' &&
-            /\/(transact|evaluate|view\/fired)(\/|$)/.test(asked.pathname) &&
+            /\/(transact|evaluate)(\/|$)/.test(asked.pathname) &&
             asked.searchParams.get('transact') !== 'false');
         if (writes && !route.edit) throw Error('This space is read-only for this connection.');
         if (writes) setTimeout(checkSync, 2000);
@@ -1293,7 +1264,10 @@
               headers: { 'content-type': 'application/json' },
             };
           }
-          if (!inside(path)) {
+          const prefixes = [encodeURIComponent(route.subject), route.subject].map(
+            (subject) => '/api/repository/' + subject + '/branch/main/',
+          );
+          if (!prefixes.some((prefix) => path.startsWith(prefix))) {
             current.postMessage({
               v: 1,
               type: 'fetch-result',

@@ -4,10 +4,12 @@ use anyhow::{Result, bail};
 use dialog_effects::MethodExt as _;
 use dialog_effects::branch::prelude::*;
 use dialog_repository::schema::{Branch as BranchConcept, Replica};
-use dialog_repository::{REGISTRY, RepositoryMemoryExt as _, Revision, registry};
+use dialog_repository::{Branch, REGISTRY, RepositoryMemoryExt as _, Revision, registry};
 use serde::Serialize;
 
-use crate::site::{BRANCH_NAME, TonkSite};
+use tonk_account::before;
+
+use crate::site::{BRANCH_NAME, REPO_NAME, TonkSite};
 
 /// A locally available branch.
 #[derive(Debug, Serialize)]
@@ -67,12 +69,7 @@ pub async fn list(site: &TonkSite) -> Result<Vec<BranchRow>> {
     names.insert(BRANCH_NAME.to_owned());
     let mut rows = Vec::new();
     for name in names {
-        let branch = site
-            .repository
-            .branch(&name)
-            .load()
-            .perform(&site.operator)
-            .await?;
+        let branch = load(site, &name).await?;
         rows.push(BranchRow {
             active: name == active,
             name,
@@ -82,6 +79,19 @@ pub async fn list(site: &TonkSite) -> Result<Vec<BranchRow>> {
         });
     }
     Ok(rows)
+}
+
+/// Load the branch `name`, which has to be there. One that tonk 0.6 migrated
+/// is the one it kept, where this goes back to that ([`before`]).
+async fn load(site: &TonkSite, name: &str) -> Result<Branch> {
+    let loaded = site.repository.branch(name).load();
+    match loaded.perform(&site.operator).await {
+        Err(_) if before::goes_back() => {
+            let branch = site.reactor.repository(REPO_NAME).branch(name);
+            Ok(branch.acquire(&site.operator).await?.handle().clone())
+        }
+        loaded => Ok(loaded?),
+    }
 }
 
 /// Register a branch without modifying its existing head.
@@ -116,11 +126,7 @@ pub async fn switch(site: &TonkSite, name: &str) -> Result<()> {
     if name == REGISTRY || dialog_effects::branch::invalid_name(name).is_some() {
         bail!("invalid application branch name '{name}'");
     }
-    site.repository
-        .branch(name)
-        .load()
-        .perform(&site.operator)
-        .await?;
+    load(site, name).await?;
     register(site, name).await?;
     let replica = Replica::new(site.operator.profile_did(), site.repository.did());
     let branch = BranchConcept::new(&replica, name);

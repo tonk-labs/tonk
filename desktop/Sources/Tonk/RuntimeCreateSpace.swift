@@ -43,7 +43,12 @@ extension RuntimeModel {
       _ = try? await accountScript(
         verifyAccount + """
           await api('/api/profile/branch/' + encodeURIComponent(branch) + '/transact', {
-            invoke: {command: ':space/create', record: {name}, this: requestID}
+            claims: [{op: 'assert', application: {
+              predicate: {kind: 'transient', concept: {
+                description: 'A request to create a new space.',
+                with: {name: {the: 'xyz.tonk.command.create-space/name', as: 'Text'}}
+              }}, parameters: {this: requestID, name}
+            }}]
           });
           return {submitted: true};
           """, arguments: arguments)

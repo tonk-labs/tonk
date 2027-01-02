@@ -141,20 +141,6 @@ enum AgentWorkflowSmoke {
       func evaluate(_ document: String) async throws {
         _ = try await call("tonk_evaluate", .object(["document": .string(document)]))
       }
-      // The rows of the first question, as the notation they are answered in.
-      func rows(_ answer: JSONValue) -> [String] {
-        answer["matches_after"].array.first?["results"].array.compactMap { $0["text"].string } ?? []
-      }
-      let names = """
-        (concept :task/title :the integration.task/title :as text)
-        (concept :task/done :the integration.task/done :as boolean)
-
-        """
-      let title = names + "(select (urn:test:task:one :task/title ?title))"
-      let done = names + "(select (urn:test:task:one :task/done ?done))"
-      let isDone = ["(urn:test:task:one :task/done true)"]
-      let concepts =
-        "(select (:memory claim-many {:the :dialog.concept/value :of ?concept :is ?definition}))"
       func rendered(_ text: String) async throws -> JSONValue {
         var found: JSONValue = .null
         try await wait("rendered " + text) {
@@ -189,14 +175,16 @@ enum AgentWorkflowSmoke {
         try await wait("reopened space ready") {
           !runtime.loading && !page.loading && runtime.catalogLoaded && page.webView.url == space.url
         }
+        let rows = try await query("integration-task:\n  this: urn:test:task:one\n")
         try check(
-          rows(try await query(done)) == isDone,
+          rows["matches_after"].array.first?["results"].array.first?["fields"]["done"]
+            == .bool(true),
           "Checkbox write survives process restart")
         _ = try await rendered("Updated first task")
-        let name = try await query(
-          "(select (:memory claim-one {:the :xyz.tonk.repo/name :of \(space.subject) :is ?name}))")
+        let name = try await query("tonk/repository:\n  this: \(space.subject)\n")
         try check(
-          rows(name).first?.contains("\"Workflow renamed\"") == true,
+          name["matches_after"].array.first?["results"].array.first?["fields"]["name"]
+            == .string("Workflow renamed"),
           "Space rename survives process restart")
         report["space"] = space.subject
       } else {
@@ -239,10 +227,12 @@ enum AgentWorkflowSmoke {
         try check(
           model.saved.conversation.space?.subject == subject,
           "Space created, catalogued, selected and attached")
-        try check(!rows(try await query(concepts)).isEmpty, "Schema discovery through query")
+        let schemas = try await query("concept:\n")
+        try check(!schemas["matches_after"].array.isEmpty, "Schema discovery through query")
         try await evaluate(try String(contentsOfFile: fixturePath, encoding: .utf8))
+        let rows = try await query("integration-task:\n")
         try check(
-          rows(try await query(names + "(select (?task :task/title ?title))")).count == 3,
+          rows["matches_after"].array.first?["results"].array.count == 3,
           "Schema and three records built through evaluate")
         let views = try await call("tonk_guide", .object(["topic": .string("views")]))
         guard let manual = views["text"].string else {
@@ -255,34 +245,35 @@ enum AgentWorkflowSmoke {
               separatedBy: "<!-- tested-example: " + name + " -->"
             )
             .dropFirst().first,
-            let code = section.components(separatedBy: fence + "clj\n").dropFirst()
+            let code = section.components(separatedBy: fence + "yaml tonk=parse\n").dropFirst()
               .first?.components(separatedBy: fence).first
           else { throw HarnessError.message("Guide example missing: " + name) }
           return code
         }
-        // The guide's command, and a home of the test's own whose rows send it.
-        try await evaluate(try example("task-views"))
+        let view = try example("task-views").replacingOccurrences(
+          of: "checked={done}",
+          with: "checked={done} onchange=workflow-toggle data-task={this}")
         try await evaluate(
-          names + """
-          (concept :task/toggle :the integration.task/toggle :as {:item entity})
-          (concept :task-view/ui :the integration.task.title.view/ui :as {:html any})
-          (view/html (?this :task-view/ui ?view)
-            (?this :task/title ?title :task/done ?done)
-            (?view = [:label
-                       [:input {:type "checkbox" :checked ?done
-                                :onchange (:task/toggle! {:item ?this})}]
-                       ?title]))
-          (concept :workflow/home :the integration.workflow/home :as {:subject entity})
-          (concept :replica/subject :the dialog.replica/subject :as entity)
-          (rule (deduce (?this :workflow/home {:subject ?subject}))
-            (?this :replica/subject ?subject :in :session))
-          (concept :workflow-home-view/ui :the integration.workflow.home.view/ui :as {:html any})
-          (view/html (?this :workflow-home-view/ui ?view)
-            (?this :workflow/home _)
-            (?view = [:tonk-display {:model :integration.task/title}]))
-          (concept :name/referent :the db.name/referent :as entity)
-          (assert (id:tonk/space :name/referent :integration.workflow/home))
-          """)
+          """
+          command!: &workflow-toggle
+            description: Change task completion from its checkbox.
+            with:
+              task:
+                description: The task to update.
+                the: dom.event.current-target.dataset/task
+                as: entity
+              done:
+                description: Whether the task is complete.
+                the: dom.event.current-target/checked
+                as: boolean
+          rule!:
+            assert!: integration-task
+            when:
+              - assert: workflow-toggle
+                where: {task: ?this, done: ?done}
+              - assert: integration-task
+                where: {this: ?this, title: ?title}
+          """ + "\n" + view + "\n" + (try example("space-home")))
         model.openedSpace = space
         page.open(space)
         try await wait("home ready") { !page.loading && page.webView.url == space.url }
@@ -295,18 +286,22 @@ enum AgentWorkflowSmoke {
           controls.filter { $0["type"] == .string("checkbox") }.count == 3,
           "Guide-built view renders three real checkboxes")
         _ = try await query(
-          names + "(assert (urn:test:task:one :task/title \"Must not persist\"))")
+          "integration-task!:\n  this: urn:test:task:one\n  title: \"Must not persist\"\n")
+        let dryRun = try await query("integration-task:\n  this: urn:test:task:one\n")
         try check(
-          rows(try await query(title)) == ["(urn:test:task:one :task/title \"First task\")"],
+          dryRun["matches_after"].array.first?["results"].array.first?["fields"]["title"]
+            == .string("First task"),
           "Query dry-run does not commit assertions")
         try await evaluate(
-          names + "(assert (urn:test:task:one :task/title \"Updated first task\"))")
+          "integration-task!:\n  this: urn:test:task:one\n  title: \"Updated first task\"\n")
         _ = try await rendered("Updated first task")
         try check(true, "Record update renders without navigation")
         try await page.inspection.clickWorkflowCheckbox(
           in: page.webView, title: "Updated first task")
         try await wait("checkbox event persisted") {
-          return rows(try await query(done)) == isDone
+          let result = try await query("integration-task:\n  this: urn:test:task:one\n")
+          return result["matches_after"].array.first?["results"].array.first?["fields"]["done"]
+            == .bool(true)
         }
         try check(true, "Rendered checkbox event persists through its command and rule")
         let spacesGuide = try await call("tonk_guide", .object(["topic": .string("spaces")]))
@@ -323,23 +318,20 @@ enum AgentWorkflowSmoke {
           "tools/call",
           .object([
             "name": .string("tonk_query"),
-            "arguments": .object(["document": .string(")")]),
+            "arguments": .object(["document": .string("not-valid: [")]),
           ]))
         try check(invalid["isError"] == .bool(true), "Invalid notation returns a tool error")
         let override = try await rpc(
           "tools/call",
           .object([
             "name": .string("tonk_evaluate"),
-            "arguments": .object(["document": .string(concepts), "space": .string("other")]),
+            "arguments": .object(["document": .string("concept:"), "space": .string("other")]),
           ]))
         try check(override["isError"] == .bool(true), "Tool cannot override the attached space")
-        try await evaluate(
-          """
-          (concept :library/install :the xyz.tonk.library/install :as {:component entity :time float})
-          (:library/install! {:component tonk:library/notebook :time 1.0})
-          """)
+        try await evaluate("library/install!:\n  component: tonk:library/notebook\n  time: 1.0\n")
         try await wait("library installed") {
-          return rows(try await query(concepts)).contains { $0.contains(":notebook/") }
+          let notebook = try await query("concept:\n  name: \"notebook/named\"\n")
+          return !(notebook["matches_after"].array.first?["results"].array.isEmpty ?? true)
         }
         try check(true, "Library installation remains available through evaluate")
         let otherCreated = try await runtime.accountScript(
@@ -365,9 +357,9 @@ enum AgentWorkflowSmoke {
         model.openedSpace = other
         page.open(other)
         beginTurn()
-        let isolated = rows(try await query(concepts))
+        let isolated = try await query("concept:\n  name: \"integration-task\"\n")
         try check(
-          !isolated.isEmpty && !isolated.contains { $0.contains("integration.task") },
+          isolated["matches_after"].array.first?["results"].array.isEmpty == true,
           "Switching spaces changes the tool target without leaking the first schema")
         model.busy = false
         model.attachSpace(space)

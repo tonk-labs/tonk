@@ -23,8 +23,12 @@ Write code that makes that true.
 
 ## The rule
 
-1. **Behaviour goes in `impl Provider<C> for <Env>`**, registered in
-   `command_providers()` with `.command::<C>(surface)`.
+1. **Behaviour goes in `impl Provider<C> for <Env>`**, registered with
+   `registry.command::<C>()` (or `registry.migrated::<Current, Legacy>()`
+   when an older shape must keep decoding). A hand-written
+   `impl CommandHandler<Env>` is the exception, and an exception needs a
+   doc comment saying which capability it needs that the env cannot
+   supply.
 
 2. **The command type and its provider compile for every target.** Not
    "compiles for wasm and is absent natively". A command that exists in
@@ -49,12 +53,12 @@ Write code that makes that true.
 ## How to tell it went wrong
 
 ```console
-# Every command the worker answers, and what it is gated on.
-rg -n '\.(command|answering)::<' rust/tonk-worker/src/router/command.rs
+# Every handler the worker registers, and what it is gated on.
+rg -n 'registry\.(register|command::<|migrated::<)' rust/tonk-worker/src/router/command.rs
 rg -c 'cfg\(all\(target_arch = "wasm32"' rust/tonk-worker/src/router/
 ```
 
-A `command_providers()` whose non-wasm arm returns `CommandProviders::new()`
+A `command_registry()` whose non-wasm arm returns `CommandRegistry::new()`
 means **no command runs natively at all**. That is the failure this skill
 exists to prevent, and it is not hypothetical — it is what the worker did
 while `commands-not-routes` claimed the opposite.

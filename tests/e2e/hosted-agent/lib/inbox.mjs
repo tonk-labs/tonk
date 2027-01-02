@@ -7,10 +7,7 @@
 export function inbox({ run, base }) {
   return {
     address: `e2e-${run}@hosted-agent.test`,
-    // `after` is the link already read, when a second email of a kind is
-    // expected. A preview keeps the latest link in Workers KV, whose reads
-    // may answer the old one for a minute or more after it is replaced.
-    async link(address, kind = 'activation', after) {
+    async link(address, kind = 'activation') {
       const url = new URL('/_test/emails', base);
       url.searchParams.set('address', address);
       const invitation = kind === 'invitation';
@@ -23,8 +20,8 @@ export function inbox({ run, base }) {
           throw new Error(`${url} answered ${response.status}: ${await response.text()}`);
         }
         const emails = await response.json();
-        return emails.findLast(([to, link]) => to === address && new URL(link).pathname === path && link !== after)?.[1];
-      }, `an ${kind} email for ${address} at ${base}`, after ? 120_000 : undefined);
+        return emails.findLast(([to, link]) => to === address && new URL(link).pathname === path)?.[1];
+      }, `an ${kind} email for ${address} at ${base}`);
     },
   };
 }

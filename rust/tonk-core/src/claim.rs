@@ -403,7 +403,7 @@ impl TryFrom<SourceClaim> for Claim {
 pub struct TransactRequest {
     /// In document order. Each claim contributes facts to the
     /// transaction; the reactor writes a transient application's into
-    /// the `channel:` layer, where they are the dispatch's stimulus and
+    /// the `control:` layer, where they are the dispatch's stimulus and
     /// never reach durable storage.
     pub claims: Vec<SourceClaim>,
 }
@@ -416,7 +416,8 @@ impl TransactRequest {
     /// `serde_ipld_dagjson` from this same type, so a decode
     /// failure is a build-time bug, not a user error.
     pub fn from_dagjson_bytes(bytes: &[u8]) -> Self {
-        serde_ipld_dagjson::from_slice(bytes).expect("the compiled bootstrap is not valid DAG-JSON")
+        serde_ipld_dagjson::from_slice(bytes)
+            .expect("claim!: compiled bootstrap is not valid DAG-JSON")
     }
 }
 

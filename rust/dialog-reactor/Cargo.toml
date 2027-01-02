@@ -6,9 +6,6 @@ authors.workspace = true
 license.workspace = true
 edition.workspace = true
 
-[features]
-helpers = []
-
 [dependencies]
 async-trait = { workspace = true }
 base58 = { workspace = true }
@@ -19,7 +16,6 @@ dialog-capability = { workspace = true }
 dialog-common = { workspace = true }
 dialog-credentials = { workspace = true }
 dialog-effects = { workspace = true }
-dialog-notation = { workspace = true, features = ["repository"] }
 dialog-peer = { workspace = true }
 tonk-lingo = { workspace = true }
 dialog-query = { workspace = true }
@@ -34,11 +30,10 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tonk-account = { workspace = true }
-tonk-document = { workspace = true }
+tonk-evaluator = { workspace = true }
 tonk-intent = { workspace = true }
-tonk-library = { workspace = true }
-tonk-migration = { workspace = true }
 tonk-schema = { workspace = true }
+tonk-worker-api = { workspace = true }
 web-time = { workspace = true }
 
 # `dialog_common::log!` expands to `web_sys::console::log_1` on wasm,
@@ -58,13 +53,7 @@ tokio = { workspace = true, features = ["macros", "rt"] }
 wasm-bindgen-test = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-dialog-peer = { workspace = true, features = ["helpers"] }
-dialog-remote-ucan = { workspace = true, features = ["helpers"] }
-dialog-varsig = { workspace = true }
-ruzstd = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
-tonk-migration = { workspace = true, features = ["helpers"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = [

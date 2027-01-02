@@ -6,10 +6,6 @@
     if (text !== undefined) node.textContent = text;
     return node;
   };
-  // The page's row of an entity: an event is sent from there, since a command's
-  // entity is the row's and never the event's.
-  const from = (rows, name, id) =>
-    [...self.querySelectorAll(rows)].find((row) => row.dataset[name] === id);
   const pane = element('aside', 'vc-detail');
   pane.setAttribute('aria-label', 'Selected revision');
   if (!revision) {
@@ -81,7 +77,10 @@
         withdraw.type = 'button';
         withdraw.addEventListener('click', () => {
           withdraw.disabled = true;
-          from('.vc-comment-row', 'comment', comment.id)?.dispatchEvent(new CustomEvent('vc-uncomment', { bubbles: true }));
+          self.dispatchEvent(new CustomEvent('vc-uncomment', {
+            bubbles: true,
+            detail: { comment: comment.id },
+          }));
         });
         header.append(withdraw);
       }
@@ -116,11 +115,9 @@
     event.preventDefault();
     const body = box.value.trim();
     if (!body) return;
-    const row = from('.vc-revision-row', 'revision', revision.id);
-    if (!row) return;
-    row.dispatchEvent(new CustomEvent('vc-comment', {
+    self.dispatchEvent(new CustomEvent('vc-comment', {
       bubbles: true,
-      detail: { body, time: Date.now() },
+      detail: { revision: revision.id, body, time: Date.now() },
     }));
     self.__drafts.delete(revision.id);
     box.value = '';

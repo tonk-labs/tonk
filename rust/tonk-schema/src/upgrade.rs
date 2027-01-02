@@ -18,11 +18,7 @@
 //! route, a view, a field of another definition. What a space wrote
 //! about an earlier entity that is not part of its definition moves with
 //! it. Rules embed their concepts rather than naming them, and dialog's
-//! migration converts them.
-//!
-//! A branch 0.5 wrote takes no commit until dialog has migrated it, so
-//! [`stage_definitions`] makes these writes part of that migration, which
-//! publishes both together.
+//! `Branch::upgrade_rules` re-installs them.
 //!
 //! The upgrade is idempotent: a second run finds no attribute recorded
 //! the earlier way.
@@ -30,7 +26,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use dialog_corpus::{
-    Cardinality, Entity, Fact, Relation as CorpusRelation, Selector, Statement, Update, Value,
+    Entity, Fact, Pick, Relation as CorpusRelation, Selector, Statement, Update, Value,
 };
 use dialog_query::{AttributeDescriptor, ConceptDescriptor, ConceptFieldDescriptor};
 use dialog_repository::Branch;
@@ -70,78 +66,6 @@ const LEGACY_ATTRIBUTE: [&str; 3] = [
     "db.attribute/select",
 ];
 
-/// The relation by which a space says that it was converted from 0.5.
-const CONVERTED: &str = "xyz.tonk.migration/ran";
-
-/// Why a build that is tried converts no [export of 0.5](EarlierExport) unless
-/// its person asks for it, and how to ask.
-pub const EARLIER_EXPORT_HELD: &str = "\
-an earlier tonk exported this file, and this build is a trial that converts nothing by itself. \
-Nothing was imported, and the file is unharmed. To convert it into a new space:
-  tonk space new back
-  TONK_CONVERT_SPACES=1 tonk --space back import FILE";
-
-/// Why an [export of 0.5](EarlierExport) goes into no space that somebody wrote
-/// to, or that was not made here: what it defines would stand beside what is
-/// defined there, and be sent to whoever has the space.
-pub const EARLIER_EXPORT_OCCUPIED: &str = "\
-an earlier tonk exported this file, and only a new space takes it: one that was made on this \
-device, with nothing in it yet. Nothing was imported, and the file is unharmed. To convert it into a new space:
-  tonk space new back
-  tonk --space back import FILE";
-
-/// Whether an export is one of a space 0.5 defined and nothing converted:
-/// it holds definitions the way 0.5 stored them, and no word of a
-/// conversion. None of its concepts works before it is converted. A space that was
-/// converted keeps the definitions it had, and says so.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct EarlierExport {
-    defines: bool,
-    converted: bool,
-}
-
-impl EarlierExport {
-    /// Take the relation of one more fact of the export.
-    pub fn see(&mut self, relation: &str) {
-        self.defines |= relation.starts_with("db.attribute/") || relation.starts_with("db.concept");
-        self.converted |= relation == CONVERTED;
-    }
-
-    /// Whether the facts seen are of a space still to be converted.
-    pub fn is_unconverted(&self) -> bool {
-        self.defines && !self.converted
-    }
-}
-
-/// Attributes recorded the way this release records them but under the
-/// identity 0.5 gave them, with the descriptor their facts spell.
-async fn earlier_identities<Env: QueryEnv>(
-    branch: &Branch,
-    env: &Env,
-) -> Result<Vec<(Entity, AttributeDescriptor)>, String> {
-    let mut found = Vec::new();
-    let picks = select(
-        branch,
-        env,
-        Selector::new().the(relation_named("db.attribute/pick")?),
-    )
-    .await?;
-    let source = Source::from(branch);
-    for entity in picks.into_iter().map(|c| c.of).collect::<BTreeSet<_>>() {
-        // One that does not read (0.5's `max:` on an attribute) is left.
-        let Ok(Some(attribute)) = AttributeByEntity::new(entity.clone())
-            .resolve(&source, env)
-            .await
-        else {
-            continue;
-        };
-        if entity.as_str().starts_with("the:") && attribute.descriptor.to_uri() != entity.as_str() {
-            found.push((entity, attribute.descriptor));
-        }
-    }
-    Ok(found)
-}
-
 /// Whether `branch` still holds an attribute recorded the earlier way that
 /// [`upgrade_definitions`] would move: one index read per earlier relation
 /// when there is none. One this release cannot decode is left as it is,
@@ -162,7 +86,7 @@ pub async fn has_legacy_definitions<Env: QueryEnv>(
             return Ok(true);
         }
     }
-    Ok(!earlier_identities(branch, env).await?.is_empty())
+    Ok(false)
 }
 
 /// Upgrade every attribute and concept definition `branch` holds in the
@@ -247,17 +171,10 @@ async fn plan<Env: QueryEnv>(
             legacy.insert(claim.of);
         }
     }
-    let earlier: HashMap<Entity, AttributeDescriptor> =
-        earlier_identities(branch, env).await?.into_iter().collect();
-    legacy.extend(earlier.keys().cloned());
     let mut attributes: HashMap<Entity, AttributeDescriptor> = HashMap::new();
     for entity in legacy {
         let claims = select(branch, env, Selector::new().of(entity.clone())).await?;
-        let descriptor = match earlier.get(&entity) {
-            Some(descriptor) => Some(descriptor.clone()),
-            None => legacy_descriptor(&claims),
-        };
-        let Some(descriptor) = descriptor else {
+        let Some(descriptor) = legacy_descriptor(&claims) else {
             upgraded.undecodable.push(entity);
             continue;
         };
@@ -284,7 +201,7 @@ async fn plan<Env: QueryEnv>(
 
     // Concepts with a field over one of them: written again over the
     // current attributes, under the identity that gives them. A concept
-    // named by an entity of its own (`:workspace/shell`) keeps it.
+    // named by an entity of its own (`tonk:workspace/shell`) keeps it.
     let marker = relation_named("db.meta/concept")?;
     let mut concepts: BTreeSet<Entity> = BTreeSet::new();
     for claim in select(branch, env, Selector::new().the(marker)).await? {
@@ -340,7 +257,11 @@ async fn plan<Env: QueryEnv>(
             };
             with.push((
                 field.clone(),
-                crate::concept::field_of(descriptor, optional.contains(field)),
+                if optional.contains(field) {
+                    ConceptFieldDescriptor::optional(descriptor)
+                } else {
+                    ConceptFieldDescriptor::required(descriptor)
+                },
             ));
         }
         if !complete {
@@ -409,7 +330,7 @@ async fn plan<Env: QueryEnv>(
                 the: claim.the.clone(),
                 of: claim.of.clone(),
                 is: follow(&claim.is),
-                pick: Cardinality::Many,
+                pick: Pick::All,
             }));
         }
         let about = select(branch, env, Selector::new().of(earlier.clone())).await?;
@@ -425,9 +346,9 @@ async fn plan<Env: QueryEnv>(
         }
         for claims in by_relation.into_values() {
             let pick = if claims.len() == 1 {
-                Cardinality::One
+                Pick::Last
             } else {
-                Cardinality::Many
+                Pick::All
             };
             for claim in claims {
                 writes.push(Write::retract(&claim));
@@ -435,7 +356,7 @@ async fn plan<Env: QueryEnv>(
                     the: claim.the.clone(),
                     of: now.clone(),
                     is: follow(&claim.is),
-                    pick,
+                    pick: pick.clone(),
                 }));
             }
         }
@@ -540,7 +461,7 @@ impl Write {
             the: claim.the.clone(),
             of: claim.of.clone(),
             is: claim.is.clone(),
-            pick: Cardinality::Many,
+            pick: Pick::All,
         })
     }
 }
@@ -552,16 +473,16 @@ struct Raw {
     the: CorpusRelation,
     of: Entity,
     is: Value,
-    pick: Cardinality,
+    pick: Pick,
 }
 
 impl Statement for Raw {
     fn assert(self, update: &mut impl Update) {
-        crate::concept::write_fact(update, self.the, self.of, self.is, self.pick);
+        update.associate(self.the, self.of, self.is, self.pick);
     }
 
     fn retract(self, update: &mut impl Update) {
-        crate::concept::withdraw_fact(update, self.the, self.of, self.is);
+        update.dissociate(self.the, self.of, self.is);
     }
 }
 
@@ -573,7 +494,7 @@ mod tests {
     use dialog_query::migration::{attribute_uri_v0, concept_identity_v0};
     use tonk_core::meta::{Name, name};
 
-    fn raw(the: &str, of: &Entity, is: Value, pick: Cardinality) -> anyhow::Result<Raw> {
+    fn raw(the: &str, of: &Entity, is: Value, pick: Pick) -> anyhow::Result<Raw> {
         Ok(Raw {
             the: the.parse()?,
             of: of.clone(),
@@ -598,7 +519,7 @@ mod tests {
         let descriptor: ConceptDescriptor = serde_json::from_value(serde_json::json!({
             "with": {
                 "title": { "the": "xyz.tonk.note/title", "as": "text:", "description": "A title" },
-                "tags": { "the": "xyz.tonk.note/tags", "as": "text:", "pick": "all" }
+                "tags": { "the": "xyz.tonk.note/tags", "as": "text:", "pick": "all:" }
             }
         }))?;
         let earlier_concept = concept_identity_v0(&descriptor);
@@ -622,13 +543,13 @@ mod tests {
                     Value::String(attribute.description().into()),
                 ),
             ] {
-                transaction = transaction.assert(raw(the, &earlier, is, Cardinality::One)?);
+                transaction = transaction.assert(raw(the, &earlier, is, Pick::Last)?);
             }
             transaction = transaction.assert(raw(
                 &format!("db.concept.with/{field}"),
                 &earlier_concept,
                 Value::Entity(earlier),
-                Cardinality::Many,
+                Pick::All,
             )?);
         }
         transaction = transaction
@@ -636,13 +557,13 @@ mod tests {
                 "db.meta/concept",
                 &earlier_concept,
                 Value::Entity("db:concept".parse()?),
-                Cardinality::One,
+                Pick::Last,
             )?)
             .assert(raw(
                 "xyz.tonk.view/ui",
                 &earlier_concept,
                 Value::String("<p>{title}</p>".into()),
-                Cardinality::One,
+                Pick::Last,
             )?)
             .assert(Name {
                 this: "id:note".parse()?,

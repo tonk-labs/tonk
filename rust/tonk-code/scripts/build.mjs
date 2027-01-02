@@ -28,7 +28,6 @@ import { dirname, resolve } from "node:path";
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { languages as catalog } from "@codemirror/language-data";
-import { grammarPlugin } from "./grammar-plugin.mjs";
 import { sourceFingerprint, SOURCE_FINGERPRINT_PREFIX } from "./source-fingerprint.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -38,11 +37,12 @@ const genDir = resolve(root, "src-js/lang/generated");
 mkdirSync(outdir, { recursive: true });
 mkdirSync(genDir, { recursive: true });
 
-// Packs written here rather than taken from the catalog. `dialog` is
-// Dialog notation, with a grammar of its own.
+// Custom dialects that ship as hand-written packs (no upstream
+// language-data entry). `dialog-yaml` re-exports the YAML grammar today;
+// its own chunk keeps the public id stable for later dialect decorations.
 const customLanguages = [
   { id: "yaml", entry: "src-js/lang/yaml.ts" },
-  { id: "dialog", entry: "src-js/lang/dialog.ts" },
+  { id: "dialog-yaml", entry: "src-js/lang/dialog-yaml.ts" },
 ];
 
 // A stable, filesystem-safe chunk id for a catalog language name.
@@ -212,11 +212,11 @@ const options = {
   // The checked-in main bundle is copied verbatim by tonk-ui. Stamp only that
   // stable entry: stamping every split chunk changes its content-addressed
   // name and leaves an unnecessary duplicate of the whole language graph.
-  plugins: [grammarPlugin, artifactFingerprintPlugin],
+  plugins: [artifactFingerprintPlugin],
 };
 
 // ---------------------------------------------------------------------------
-// The library's <code-editor> (rust/tonk-core/assets/library/code-editor.clj).
+// The library's <code-editor> (rust/tonk-core/assets/library/code-editor.yaml).
 //
 // Branch data has no URL to import a chunk from, so everything here is
 // written as text the library includes:
@@ -226,8 +226,8 @@ const options = {
 //                                     into a function returning its exports.
 //   library/code-editor/language/<id>.js
 //                                   — the packs that ship with the editor
-//                                     (yaml, dialog).
-//   library/language/<id>.clj       — one installable component per
+//                                     (yaml, dialog-yaml).
+//   library/language/<id>.yaml      — one installable component per
 //   library/language/<id>.js          catalog language: its record, and
 //                                     the pack the record includes.
 //
@@ -300,7 +300,7 @@ const pack = (entry, outfile) => ({
       " if (!module) throw new Error(`the core shares no ${name}`); return module; };",
   },
   footer: { js: "return pack.default;\n}" },
-  plugins: [grammarPlugin, sharedModules],
+  plugins: [sharedModules],
   logLevel: "warning",
 });
 
@@ -318,14 +318,14 @@ const nameOf = (chunkId) =>
   catalog.find((desc) => chunkIdOf(desc.name) === chunkId)?.name ?? chunkId;
 
 // The packs that ship with the editor. `dialog` is what an author fences a
-// live cell with.
+// tonk query cell with; the pack is `dialog-yaml`.
 const builtin = [
   { id: "yaml", name: "YAML", entry: "src-js/lang/yaml.ts", words: wordsFor("yaml") },
   {
-    id: "dialog",
-    name: "Dialog",
-    entry: "src-js/lang/dialog.ts",
-    words: ["dialog"],
+    id: "dialog-yaml",
+    name: "Dialog YAML",
+    entry: "src-js/lang/dialog-yaml.ts",
+    words: ["dialog-yaml", "dialog"],
   },
 ];
 
@@ -334,42 +334,68 @@ const installable = [...catalogChunks]
   .filter(([chunkId]) => !builtin.some(({ id }) => id === chunkId))
   .map(([chunkId, entry]) => ({ id: chunkId, name: nameOf(chunkId), entry, words: wordsFor(chunkId) }));
 
-/** What a language's facts are, the same text wherever it is declared: in
- *  code-editor.clj and in every language component, so a language installs
- *  into a space without the editor and the editor without any language.
- *  Identical concepts are one. */
-const CLAIMS = `; The language's name, for people.
-(concept :language/name :the xyz.tonk.code-editor.language/name :as text)
+/** The language concept, the same text wherever it is declared: in
+ *  code-editor.yaml and in every language component, so a language
+ *  installs into a space without the editor and the editor without any
+ *  language. Identical declarations are one concept. */
+const CONCEPT = `concept!: &code-editor/language
+  description: |
+    A language <code-editor> highlights. A block names it by any of its
+    words; \`source\` is its pack, the text of \`(shared) => LanguageSupport\`
+    evaluated against the editor's own CodeMirror modules.
+  with:
+    name:
+      description: The language's name, for people.
+      the: xyz.tonk.code-editor.language/name
+      as: text
+    word:
+      description: A word a block names the language by, lower-cased.
+      the: xyz.tonk.code-editor.language/word
+      as: text
+      pick: :all
+    source:
+      description: The pack, as JavaScript source.
+      the: xyz.tonk.code-editor.language/source
+      as: text
 
-; A word a block names the language by, lower-cased. A language has several.
-(concept :language/word :the xyz.tonk.code-editor.language/word :as text)
-
-; The pack, as JavaScript source: the text of \`(shared) => LanguageSupport\`,
-; evaluated against the editor's own CodeMirror modules.
-(concept :language/source :the xyz.tonk.code-editor.language/source :as text)
+# One more word for a language, on its own: words accumulate, one
+# assertion each.
+concept!: &code-editor/language/word
+  description: A word a block names a <code-editor> language by.
+  with:
+    word:
+      description: A word a block names the language by, lower-cased.
+      the: xyz.tonk.code-editor.language/word
+      as: text
+      pick: :all
 `;
 
-/** `text` as the notation writes it. */
-const quoted = (text) => `"${text.replace(/["\\]/g, "\\$&")}"`;
+/** One language's record, its pack included from `include`: the record
+ *  with its first word, then one assertion per other word. */
+const record = ({ id, name, words }, include) =>
+  `code-editor/language!:
+  this: tonk:code-editor/language/${id}
+  name: ${JSON.stringify(name)}
+  word: ${JSON.stringify(words[0])}
+  source: !include/text ${include}
+` +
+  words
+    .slice(1)
+    .map(
+      (word) => `
+code-editor/language/word!:
+  this: tonk:code-editor/language/${id}
+  word: ${JSON.stringify(word)}
+`,
+    )
+    .join("");
 
-/** One language's facts, its pack included from `include`: its name, its
- *  source and each of its words. */
-const record = ({ id, name, words }, include) => {
-  const language = `tonk:code-editor/language/${id}`;
-  return [
-    `(assert (${language} :language/name ${quoted(name)}))`,
-    `(assert (${language} :language/source ${quoted(`@include ${include}`)}))`,
-    ...words.map((word) => `(assert (${language} :language/word* ${quoted(word)}))`),
-    "",
-  ].join("\n");
-};
-
-/** Rewrite the text between `; BEGIN GENERATED: <name>` and its END in
+/** Rewrite the text between `# BEGIN GENERATED: <name>` and its END in
  *  `file`, leaving the rest as it was written. */
 function regenerate(file, name, body) {
   const text = readFileSync(file, "utf8");
-  const begin = `; BEGIN GENERATED: ${name}\n`;
-  const end = `; END GENERATED: ${name}\n`;
+  const begin = `# BEGIN GENERATED: ${name}\n`;
+  const end = `# END GENERATED: ${name}\n`;
   const from = text.indexOf(begin);
   const to = text.indexOf(end);
   if (from === -1 || to < from) throw new Error(`${file} has no generated ${name} region`);
@@ -384,12 +410,12 @@ async function buildLibrary() {
   for (const language of installable) {
     await build(pack(language.entry, resolve(library, `language/${language.id}.js`)));
     writeFileSync(
-      resolve(library, `language/${language.id}.clj`),
-      `; GENERATED by rust/tonk-code/scripts/build.mjs — do not edit.\n` +
-        `;\n` +
-        `; ${language.name} for <code-editor>, installed from the palette as\n` +
-        `; \`language/${language.id}\`.\n\n` +
-        CLAIMS +
+      resolve(library, `language/${language.id}.yaml`),
+      `# GENERATED by rust/tonk-code/scripts/build.mjs — do not edit.\n` +
+        `#\n` +
+        `# ${language.name} for <code-editor>, installed from the palette as\n` +
+        `# \`language/${language.id}\`.\n\n` +
+        CONCEPT +
         "\n" +
         // Paths are relative to the library directory, where every
         // library document is parsed.
@@ -398,17 +424,17 @@ async function buildLibrary() {
   }
   // The editor's own languages and the palette's list of the others.
   regenerate(
-    resolve(library, "code-editor.clj"),
+    resolve(library, "code-editor.yaml"),
     "languages",
-    CLAIMS +
+    CONCEPT +
       "\n" +
       builtin.map((language) => record(language, `./code-editor/language/${language.id}.js`)).join("\n") +
       "\n" +
       installable
         .map(
-          ({ id }) => `(assert (tonk:library/language/${id} :component/name "language/${id}"))\n`,
+          ({ id }) => `library/component!:\n  this: tonk:library/language/${id}\n  name: "language/${id}"\n`,
         )
-        .join(""),
+        .join("\n"),
   );
   console.log(`[tonk-code] library: core, ${builtin.length} built-in and ${installable.length} installable languages`);
 }

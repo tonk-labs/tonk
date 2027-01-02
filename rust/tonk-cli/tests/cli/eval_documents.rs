@@ -1,7 +1,8 @@
 //! `tonk eval` with several files: they are evaluated in the order given
-//! as one commit, a set of unchanged files commits nothing, and the push
-//! after the write pulls and pushes again when another writer moved the
-//! upstream.
+//! as one commit, a set of unchanged files commits nothing,
+//! `!include/asset` stores referenced files as assets in that commit, and
+//! the push after the write pulls and pushes again when another writer
+//! moved the upstream.
 
 use std::path::{Path, PathBuf};
 
@@ -10,44 +11,62 @@ use dialog_query::the;
 use dialog_repository::Revision;
 use tonk_cli::auto_sync::WriteSession;
 use tonk_cli::eval::{self, EvalError, Options, Outcome, Source};
-use tonk_cli::sync;
+use tonk_cli::{blob, sync};
 
 use crate::common::TestSite;
 
 const SCHEMA: &str = r#"
-(concept :page/title :the xyz.example.page/title :as text @description "page title")
-(concept :page/hero :the xyz.example.page/hero :as text @description "what the page opens with")
-(concept :example/page :the xyz.example/page :as {:title text :hero text} @description "a page")
-(rule (deduce (?this :example/page {:title ?title :hero ?hero}))
-  (?this :page/title ?title)
-  (?this :page/hero ?hero))
+attribute!: &page-title
+  description: "page title"
+  the:         xyz.example.page/title
+  as:          text
+  cardinality: :one
+
+attribute!: &page-hero
+  description: "page hero image"
+  the:         xyz.example.page/hero
+  as:          entity
+  cardinality: :one
+
+concept!: &page
+  description: "a page"
+  with:
+    title: page-title
+    hero:  page-hero
+
+concept!: &heading
+  description: "anything with a page title"
+  with:
+    title: page-title
 "#;
 
 const PAGE: &str = r#"
-(assert (id:page-home :page/title "Home" :page/hero "A house"))
+page!:
+  this: id:page-home
+  title: Home
+  hero: !include/asset ../assets/hero.png
 "#;
 
-/// The question whose answers are the pages.
-const PAGES: &str = "(select (id:page-home :example/page {:title ?title :hero ?hero}))";
-
-/// Lay out `site/00-schema.clj` and `site/pages/home.clj`, and return the
-/// directory to evaluate.
+/// Lay out `site/00-schema.yaml`, `site/pages/home.yaml` and the asset
+/// the page includes, and return the directory to evaluate.
 fn site(test: &TestSite) -> Result<PathBuf> {
     let root = test.parent.join("site");
     std::fs::create_dir_all(root.join("pages"))?;
-    std::fs::write(root.join("00-schema.clj"), SCHEMA)?;
-    std::fs::write(root.join("pages/home.clj"), PAGE)?;
+    std::fs::create_dir_all(root.join("assets"))?;
+    std::fs::write(root.join("00-schema.yaml"), SCHEMA)?;
+    std::fs::write(root.join("pages/home.yaml"), PAGE)?;
+    std::fs::write(root.join("assets/hero.png"), b"not really a png")?;
     Ok(root)
 }
 
 /// The site's documents, schema first, then every page by name: the
-/// order a caller such as `tonk eval 00-schema.clj pages/*.clj` gives.
+/// order a caller such as `tonk eval 00-schema.yaml pages/*.yaml` gives.
 fn documents(root: &Path) -> Result<Vec<Source>> {
     let mut pages: Vec<_> = std::fs::read_dir(root.join("pages"))?
         .map(|entry| entry.map(|entry| entry.path()))
         .collect::<Result<_, _>>()?;
     pages.sort();
-    Ok(std::iter::once(root.join("00-schema.clj"))
+    Ok(std::iter::once(root.join("00-schema.yaml"))
         .chain(pages)
         .map(Source::File)
         .collect())
@@ -118,41 +137,53 @@ mod when_evaluating_several_documents {
             "the upstream holds exactly what was evaluated"
         );
 
-        let found = test.eval_inline(PAGES).await?;
+        let found = test
+            .eval_inline("page:\n  this: id:page-home\n  title: ?title\n  hero: ?hero\n")
+            .await?;
         assert!(found.stdout.contains("Home"), "{}", found.stdout);
+        let blobs = blob::ls(&test.site).await?;
+        assert_eq!(blobs.len(), 1);
+        assert!(
+            found.stdout.contains(blobs[0].entity.as_str()),
+            "the page refers to the stored blob: {}",
+            found.stdout
+        );
         Ok(())
     }
 
-    /// The documents are one text, and a name stands in all of it: a page
-    /// given before the schema that declares its concept is taken too.
+    /// Order is the caller's: a page given before the schema that
+    /// declares its concept cannot resolve it.
     #[dialog_common::test]
-    async fn it_takes_the_documents_in_any_order() -> Result<()> {
+    async fn it_evaluates_documents_in_the_order_given() -> Result<()> {
         let test = TestSite::new().await?;
         let root = site(&test)?;
         let mut reversed = documents(&root)?;
         reversed.reverse();
-        eval::run_documents(&test.site, reversed, Options::default()).await?;
-        let found = test.eval_inline(PAGES).await?;
-        assert!(found.stdout.contains("Home"), "{}", found.stdout);
-        Ok(())
-    }
 
-    /// What is wrong is said by the document it is in.
-    #[dialog_common::test]
-    async fn it_says_which_document_is_wrong_and_commits_none() -> Result<()> {
-        let test = TestSite::new().await?;
-        let root = site(&test)?;
-        let before = local_revision(&test).await?;
-        std::fs::write(
-            root.join("pages/broken.clj"),
-            "\n(assert (id:x :page/none 1))\n",
-        )?;
-        let error = eval::run_documents(&test.site, documents(&root)?, Options::default())
+        let error = eval::run_documents(&test.site, reversed, Options::default())
             .await
             .unwrap_err();
         assert!(matches!(error, EvalError::Analyze(_)), "{error}");
-        assert!(error.to_string().contains("broken.clj:2:"), "{error}");
-        assert_eq!(local_revision(&test).await?, before);
+        assert!(error.to_string().contains("home.yaml"), "{error}");
+        Ok(())
+    }
+
+    #[dialog_common::test]
+    async fn it_stores_included_blobs_with_their_metadata() -> Result<()> {
+        let test = TestSite::new().await?;
+        let root = site(&test)?;
+
+        publish(&test, &root).await?;
+
+        let rows = blob::ls(&test.site).await?;
+        let hero = rows
+            .iter()
+            .find(|row| row.name.as_deref() == Some("hero.png"))
+            .expect("the included asset is listed as a blob");
+        assert_eq!(hero.content_type.as_deref(), Some("image/png"));
+        let mut bytes = Vec::new();
+        blob::cat(&test.site, hero.entity.as_str(), &mut bytes).await?;
+        assert_eq!(bytes, b"not really a png");
         Ok(())
     }
 
@@ -181,13 +212,18 @@ mod when_evaluating_several_documents {
         let root = site(&test)?;
         publish(&test, &root).await?;
 
-        std::fs::write(root.join("pages/home.clj"), PAGE.replace("Home", "Welcome"))?;
+        std::fs::write(
+            root.join("pages/home.yaml"),
+            PAGE.replace("Home", "Welcome"),
+        )?;
         publish(&test, &root).await?;
 
-        let found = test.eval_inline(PAGES).await?;
+        let found = test
+            .eval_inline("page:\n  this: id:page-home\n  title: ?title\n  hero: ?hero\n")
+            .await?;
         assert!(found.stdout.contains("Welcome"), "{}", found.stdout);
         assert!(
-            !found.stdout.contains("Home\""),
+            !found.stdout.contains("title: Home"),
             "a one-cardinality field is superseded: {}",
             found.stdout
         );
@@ -195,7 +231,7 @@ mod when_evaluating_several_documents {
     }
 
     /// A dry run spans documents like a real one (the page resolves the
-    /// schema's concept) and stores nothing.
+    /// schema's concept) and stores nothing, blobs included.
     #[dialog_common::test]
     async fn it_commits_nothing_on_a_dry_run() -> Result<()> {
         let test = TestSite::new().await?;
@@ -213,6 +249,7 @@ mod when_evaluating_several_documents {
         .await?;
         assert!(!outcome.committed);
         assert_eq!(local_revision(&test).await?, before);
+        assert!(blob::ls(&test.site).await?.is_empty());
         Ok(())
     }
 }
@@ -226,8 +263,8 @@ mod when_a_document_is_rejected {
         wire_sibling_upstream(&test).await?;
         let root = site(&test)?;
         std::fs::write(
-            root.join("pages/broken.clj"),
-            "(assert (id:broken :page/title \"Broken\"",
+            root.join("pages/broken.yaml"),
+            "page!:\n  this: id:broken\n  title: Broken\n  hero: !include/asset ../assets/missing.png\n",
         )?;
         let before = local_revision(&test).await?;
 
@@ -236,7 +273,7 @@ mod when_a_document_is_rejected {
             .unwrap_err()
             .downcast::<EvalError>()?;
         assert!(matches!(error, EvalError::Parse(_)), "{error}");
-        assert!(error.to_string().contains("broken.clj"), "{error}");
+        assert!(error.to_string().contains("broken.yaml"), "{error}");
         assert_eq!(
             local_revision(&test).await?,
             before,
@@ -251,8 +288,8 @@ mod when_a_document_is_rejected {
         let test = TestSite::new().await?;
         let root = site(&test)?;
         std::fs::write(
-            root.join("pages/unknown.clj"),
-            "(assert (id:x :none/such \"X\"))",
+            root.join("pages/unknown.yaml"),
+            "nonesuch!:\n  this: id:x\n  title: X\n",
         )?;
 
         let error = publish(&test, &root)
@@ -260,7 +297,7 @@ mod when_a_document_is_rejected {
             .unwrap_err()
             .downcast::<EvalError>()?;
         assert!(matches!(error, EvalError::Analyze(_)), "{error}");
-        assert!(error.to_string().contains("unknown.clj"), "{error}");
+        assert!(error.to_string().contains("unknown.yaml"), "{error}");
         Ok(())
     }
 }
@@ -292,7 +329,10 @@ mod when_the_upstream_moves_during_a_write {
             .publish()
             .perform(&test.site.operator)
             .await?;
-        std::fs::write(root.join("pages/home.clj"), PAGE.replace("Home", "Welcome"))?;
+        std::fs::write(
+            root.join("pages/home.yaml"),
+            PAGE.replace("Home", "Welcome"),
+        )?;
         let outcome =
             eval::run_documents(&test.site, documents(&root)?, Options::default()).await?;
         assert!(
@@ -310,7 +350,7 @@ mod when_the_upstream_moves_during_a_write {
             local_revision(&test).await?.map(|r| r.tree)
         );
         let found = test
-            .eval_inline("(select (?page :page/title ?title))")
+            .eval_inline("heading:\n  this: ?page\n  title: ?title\n")
             .await?;
         assert!(found.stdout.contains("Welcome"), "{}", found.stdout);
         assert!(

@@ -46,8 +46,8 @@ const PEER = {
 // A guest with a bridge: it opens the bridge, then reports a size.
 const SPEAKS = [{ hello: true }, { wait: 300 }, { type: 'tonk-view-size', height: 180 }];
 
-async function shown({ peer = PEER, guest = SPEAKS, later, access = granted, extra, context, runtimeFails, frames = false } = {}) {
-  const provider = await standIn({ peer, guest, later, runtimeFails });
+async function shown({ peer = PEER, guest = SPEAKS, access = granted, extra, context, runtimeFails, frames = false } = {}) {
+  const provider = await standIn({ peer, guest, runtimeFails });
   const client = standInClient(access);
   const view = await showView({
     client,
@@ -470,7 +470,7 @@ test('the guest page takes the theme its host passes, over the system preference
     assert.match(await classes(), /wa-light/);
     await page.evaluate(() =>
       document.querySelector('iframe').contentWindow.postMessage(
-        { type: 'tonk-mount', subject: 'did:key:z', site: 'urn:s', model: 'xyz.tonk/site', theme: 'dark' },
+        { type: 'tonk-mount', subject: 'did:key:z', site: 'urn:s', model: 'tonk:site', theme: 'dark' },
         '*',
       ),
     );
@@ -602,7 +602,7 @@ test('inline, a view drops the heading it marks; full screen it keeps it', async
     await guest.waitForFunction(() => typeof window.__tonkSetTheme === 'function');
     const post = (message) =>
       page.evaluate((m) => document.querySelector('iframe').contentWindow.postMessage(m, '*'), message);
-    await post({ type: 'tonk-mount', subject: 'did:key:z', site: 'urn:s', model: 'xyz.tonk/site', size: 'card' });
+    await post({ type: 'tonk-mount', subject: 'did:key:z', site: 'urn:s', model: 'tonk:site', size: 'card' });
     await guest.waitForFunction(() => document.documentElement.dataset.tonkSize === 'card');
     // A view's own markup, as a template renders it into the page.
     await guest.evaluate(() => {
@@ -637,66 +637,5 @@ test('a confirmed view write announces one receipt and updates agent context', a
     assert.ok(updates[0].params.content[0].text.includes(SPACE));
   } finally {
     await page.close();
-  }
-});
-
-test('a click on a view is a write: announced where it changed something, refused where one may only read', async () => {
-  const fired = `/api/repository/${SPACE}/branch/main/view/fired`;
-  const click = { port: { v: 1, type: 'fetch', id: 'one', method: 'POST', path: fired, body: '{}' } };
-  for (const [edit, saved, says] of [[true, true, 'you edited Packing list'], [true, false, ''], [false, true, '']]) {
-    const page = await shown({
-      peer: { ...PEER, '/view/fired': { body: { nonce: '1', upto: 2, ...(saved && { saved }) } } },
-      guest: [...SPEAKS, click],
-      extra: { edit },
-    });
-    try {
-      const frame = await page.relay();
-      if (says) await page.view.waitForRequest('ui/update-model-context');
-      else if (!edit)
-        await frame.waitForFunction(() => /read-only/.test(document.querySelector('#error').textContent));
-      else await new Promise((resolve) => setTimeout(resolve, 1500));
-      assert.equal(await frame.locator('#line .tonk-receipt').textContent(), says);
-    } finally {
-      await page.close();
-    }
-  }
-});
-
-test('what a page leaves to be posted is posted once it goes, and hides no refusal', async () => {
-  const fired = `/api/repository/${SPACE}/branch/main/view/fired`;
-  const peer = { ...PEER, '/view/fired': { body: { nonce: '1', upto: 2 } } };
-  const click = { port: { v: 1, type: 'fetch', id: 'one', method: 'POST', path: fired, body: 'sent' } };
-  const leaves = (key, ...bodies) => ({
-    port: { v: 1, type: 'will', key, requests: bodies.map((body) => ({ path: fired, headers: [], body })) },
-  });
-  const goes = { port: { v: 1, type: 'navigate', href: `https://tonk.foundation/space/${SPACE}/two` } };
-  const bodies = (served) =>
-    served.filter((path) => path.startsWith('/fired/')).map((path) => path.slice('/fired/'.length));
-
-  const may = await shown({
-    peer,
-    guest: [...SPEAKS, click, leaves('a', 'first', 'second'), leaves('b', 'taken back'), leaves('b'), { wait: 300 }, goes],
-    later: SPEAKS,
-  });
-  try {
-    for (let tries = 0; tries < 50 && bodies(may.provider.served).length < 3; tries++)
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    assert.deepEqual(bodies(may.provider.served), ['sent', 'first', 'second']);
-  } finally {
-    await may.close();
-  }
-
-  const reads = await shown({ peer, guest: [...SPEAKS, click, leaves('a', 'first')], extra: { edit: false } });
-  try {
-    const frame = await reads.relay();
-    await frame.waitForFunction(() => /read-only/.test(document.querySelector('#error').textContent));
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    assert.equal(
-      await frame.locator('#error').textContent(),
-      'This space is read-only for this connection.',
-    );
-    assert.deepEqual(bodies(reads.provider.served), []);
-  } finally {
-    await reads.close();
   }
 });

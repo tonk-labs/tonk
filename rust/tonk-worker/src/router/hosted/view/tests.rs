@@ -627,7 +627,7 @@ impl Writers for Listing {
                 .await;
         }
         let items: Vec<Value> = (0..25)
-            .map(|n| json!({ "route": format!("tonk:item{n}@tonk/item"), "entity": format!("tonk:item{n}"), "text": format!("(tonk:item{n} :tonk/item {{:name \"Item {n}\" :done {}}})", n == 0) }))
+            .map(|n| json!({ "route": format!("tonk:item{n}@tonk/item"), "entity": format!("tonk:item{n}"), "fields": { "name": format!("Item {n}"), "done": n == 0 } }))
             .collect();
         Response::new(Body::from(
             json!({
@@ -662,10 +662,7 @@ async fn it_says_in_text_what_the_view_shows() {
         "{said}"
     );
     assert!(said.contains("- Packing list: 25 records\n"), "{said}");
-    assert!(
-        said.contains("  - (tonk:item0 :tonk/item {:name \"Item 0\" :done true})\n"),
-        "{said}"
-    );
+    assert!(said.contains("  - name: Item 0, done: true\n"), "{said}");
     assert!(said.contains("  - and 5 more\n"), "{said}");
     assert!(
         said.contains("  - Notes: 1 record (did not render: no view)"),
@@ -797,7 +794,15 @@ mod against_a_service {
     use super::super::super::{HostedPeer, SpaceWriter, WriterSession};
     use super::*;
 
-    const NOTE: &str = "(concept :view-note/title :the view.note/title :as text)\n";
+    const NOTE: &str = "attribute!: &view-note-title
+  description: Title
+  the: view.note/title
+  as: text
+concept!: &view-note
+  description: A note
+  with:
+    title: view-note-title
+";
 
     fn request(method: Method, uri: &str, body: impl Into<Body>) -> Request<Body> {
         Request::builder()
@@ -854,7 +859,7 @@ mod against_a_service {
                 .await
                 .unwrap();
             let document =
-                format!("{NOTE}(assert (urn:view:note :view-note/title \"from the agent\"))");
+                format!("{NOTE}view-note!:\n  this: urn:view:note\n  title: \"from the agent\"\n");
             let (status, body) = json(
                 writer
                     .write(request(Method::POST, "/evaluate?transact=true", document))
@@ -992,7 +997,7 @@ mod against_a_service {
         .await
         .unwrap();
         let document =
-            format!("{NOTE}(assert (urn:view:garden :view-note/title \"in the garden\"))");
+            format!("{NOTE}view-note!:\n  this: urn:view:garden\n  title: \"in the garden\"\n");
         let (status, body) = json(
             owner
                 .write(request(Method::POST, "/evaluate?transact=true", document))
@@ -1023,7 +1028,7 @@ mod against_a_service {
             view.call(request(
                 Method::POST,
                 &format!("{base}/evaluate?transact=false"),
-                "(select (?note :view-note/title ?title))",
+                "view.note:\n  this: ?n\n  title: ?t\n",
             ))
             .await,
         )
@@ -1037,7 +1042,7 @@ mod against_a_service {
             view.call(request(
                 Method::POST,
                 &format!("{base}/evaluate?transact=true"),
-                "(assert (urn:view:other :view-note/title \"from the view\"))",
+                "view-note!:\n  this: urn:view:other\n  title: \"from the view\"\n",
             ))
             .await,
         )
@@ -1125,7 +1130,7 @@ mod against_a_service {
             peer.call(request(
                 Method::POST,
                 &format!("{base}/evaluate?transact=false"),
-                "(select (?note :view-note/title ?title))",
+                "view.note:\n  this: ?n\n  title: ?t\n",
             ))
             .await,
         )
@@ -1157,7 +1162,7 @@ mod against_a_service {
             view.call(request(
                 Method::POST,
                 &format!("{base}/evaluate?transact=false"),
-                "(select (?note :view-note/title ?title))",
+                "view.note:\n  this: ?n\n  title: ?t\n",
             ))
             .await,
         )
@@ -1196,7 +1201,7 @@ mod against_a_service {
             view.call(request(
                 Method::POST,
                 &format!("{base}/evaluate?transact=false"),
-                "(select (?note :view-note/title ?title))",
+                "view.note:\n  this: ?n\n  title: ?t\n",
             ))
             .await,
         )
@@ -1220,7 +1225,7 @@ mod against_a_service {
             view.call(request(
                 Method::POST,
                 &format!("{base}/evaluate?transact=true"),
-                "(assert (urn:view:edit :view-note/title \"from the view\"))",
+                "view-note!:\n  this: urn:view:edit\n  title: \"from the view\"\n",
             ))
             .await,
         )

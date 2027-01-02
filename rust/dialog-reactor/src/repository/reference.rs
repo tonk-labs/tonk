@@ -12,6 +12,7 @@ use dialog_capability::Principal as _;
 use dialog_credentials::Credential;
 use dialog_peer::SpaceHandle;
 use dialog_repository::{Repository, RepositoryExt as _};
+use tonk_account::before;
 
 use crate::env::LoadProvider;
 use crate::error::ReactorError;
@@ -59,7 +60,34 @@ impl<'a> RepositoryReference<'a> {
         }
 
         // Slow path: build or load the repository outside the lock.
-        let repository = self.load(env).await?;
+        let repository: Repository = if self.is_profile() {
+            // The profile's repository is its own key's: wrapped as a
+            // `Credential::Signer` so it is the `Repository<Credential>`
+            // the cache stores, wherever the profile's space is kept.
+            Repository::from(Credential::Signer(reactor.profile().clone()))
+        } else {
+            let load = async || {
+                let handle = SpaceHandle {
+                    peer: reactor.profile().did(),
+                    name: self.name.to_string(),
+                };
+                handle.load().perform(env).await
+            };
+            let mut loaded = load().await;
+            // Tonk 0.6 wrote the list of its branches, which this release
+            // can't read, and kept what it was.
+            if loaded.is_err()
+                && before::goes_back()
+                && let Ok(space) = self.name.parse()
+                && let Ok(true) = before::put_back(&space, before::LIST, env).await
+            {
+                loaded = load().await;
+            }
+            loaded.map_err(|e| ReactorError::RepositoryNotFound {
+                repo: self.name.to_string(),
+                reason: e.to_string(),
+            })?
+        };
 
         // Insert under the lock — another caller may have raced; their
         // entry wins.
@@ -68,32 +96,6 @@ impl<'a> RepositoryReference<'a> {
             .entry(self.name.to_owned())
             .or_insert_with(|| Arc::new(RepositoryState::new(Arc::new(repository))));
         Ok(Arc::clone(entry))
-    }
-
-    /// Build or load the repository without caching it.
-    pub(crate) async fn load<Env: LoadProvider>(
-        &self,
-        env: &Env,
-    ) -> Result<Repository, ReactorError> {
-        if self.is_profile() {
-            // The profile's repository is its own key's: wrapped as a
-            // `Credential::Signer` so it is the `Repository<Credential>`
-            // the cache stores, wherever the profile's space is kept.
-            return Ok(Repository::from(Credential::Signer(
-                self.reactor.profile().clone(),
-            )));
-        }
-        SpaceHandle {
-            peer: self.reactor.profile().did(),
-            name: self.name.to_string(),
-        }
-        .load()
-        .perform(env)
-        .await
-        .map_err(|e| ReactorError::RepositoryNotFound {
-            repo: self.name.to_string(),
-            reason: e.to_string(),
-        })
     }
 
     /// Narrow to a specific branch.

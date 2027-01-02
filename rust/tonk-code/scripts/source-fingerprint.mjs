@@ -10,7 +10,6 @@ function sourceFiles(root) {
     join(root, "package-lock.json"),
     join(root, "tsconfig.json"),
     join(root, "scripts", "build.mjs"),
-    join(root, "scripts", "grammar-plugin.mjs"),
     join(root, "scripts", "source-fingerprint.mjs"),
   ];
   const visit = (directory) => {
@@ -20,7 +19,7 @@ function sourceFiles(root) {
         if (entry.name !== "generated") visit(path);
       } else if (
         entry.isFile() &&
-        /\.(?:ts|grammar)$/.test(entry.name) &&
+        entry.name.endsWith(".ts") &&
         !entry.name.endsWith(".generated.ts")
       ) {
         files.push(path);

@@ -6,22 +6,33 @@ and collapses when the caret leaves.
 
 ## Using it in a view
 
-The library's `prose-editor` receives the versioned document as its text child.
+The element's **text content** is the document — the way a `<textarea>`
+carries its value. Bind the store's content as element text (newline- and
+markup-safe, unlike an attribute) and fire a command on each idle edit:
 
-```clj
-(concept :prose/content :the io.gozala.prose/content :as text)
-(concept :prose/edit :the xyz.tonk.prose/edit :as {:subject entity :content text})
-(concept :prose/editor :the io.gozala.prose.content.view/editor :as {:html any})
-(view/html (?doc :prose/editor
-            [:prose-editor {:placeholder "Write something…"
-                            :onchange (:prose/edit! {:subject ?doc :content .detail.content})}
-             ?content])
-  (?doc :prose/content ?content))
+```html
+<tonk-prose
+  on:prose-change=prose/edit
+  placeholder="Write something…"
+  auto-focus>{content}</tonk-prose>
 ```
 
-Keep the whole envelope on a change. Its version lets the editor recognize
-its own edit when the stored value comes back. The rule in `tonk help events`
-shows the write. The host element `tonk-prose` exposes the following API.
+`on/prose-change` is the library's event declaration: it listens for
+`change` and fills `prose/edit`'s `subject` from `{this}` and its
+`content` from `.detail.content`, so the element needs no `data-subject`.
+
+The `change` event carries the new document on `event.detail.content` as
+a **versioned envelope** (markdown + HLC ETag). Store that verbatim and
+feed it back as the element's text: the element recognizes its own
+round-tripped echo by the version and drops it, so the caret is never
+disturbed. Seeding with a bare markdown string also works (no version →
+always adopted). The `prose-editor` library component
+(`rust/tonk-core/assets/library/prose-editor.yaml`) stores documents in
+this shape and renders them with `<prose-editor>`: this element ported to
+an `element!` in that file, carrying the same editor core, so installing
+the component needs nothing from the host. Its code blocks embed
+`<code-editor>` when the space has that component, and are plain
+monospace text otherwise.
 
 ## Attributes
 

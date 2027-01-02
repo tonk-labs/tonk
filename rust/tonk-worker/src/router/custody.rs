@@ -321,8 +321,7 @@ mod deadline_tests {
             .await
             .unwrap();
         let rows: Vec<CeremonyStatus> = session
-            .state
-            .stack()
+            .handle()
             .query()
             .select(Query::<CeremonyStatus>::default())
             .perform(&tonk.operator)

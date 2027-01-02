@@ -233,11 +233,21 @@ export async function createSpace(page, { origin, name }) {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        invoke: {
-          command: ':space/create',
-          record: { name },
-          this: `urn:uuid:${crypto.randomUUID()}`,
-        },
+        claims: [
+          {
+            op: 'assert',
+            application: {
+              predicate: {
+                kind: 'transient',
+                concept: {
+                  description: 'A request to create a new space.',
+                  with: { name: { the: 'xyz.tonk.command.create-space/name', as: 'Text' } },
+                },
+              },
+              parameters: { name },
+            },
+          },
+        ],
       }),
     });
     if (!response.ok) throw new Error(`space/create answered ${response.status}`);

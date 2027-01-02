@@ -301,9 +301,8 @@ async fn the_manuals_it_names_are_resources_it_serves() {
     assert!(!said.contains("{origin}"));
     // Each operation the instructions describe is its own tool: they
     // never send the agent to a key command through tonk_evaluate.
-    for command in crate::router::hosted::propose::key_commands() {
-        let command = command.name();
-        assert!(!said.contains(&command), "the instructions name {command}");
+    for command in crate::router::hosted::propose::KEY_COMMANDS {
+        assert!(!said.contains(command), "the instructions name {command}");
     }
     let agent = read_guide("tonk://guide/agent").unwrap();
     assert_eq!(agent["contents"][0]["text"], HOSTED);
@@ -319,10 +318,9 @@ async fn a_worker_answer_reads_as_notation_with_its_next_page() {
         "matches_before": [],
         "matches_after": [{
             "label": "person",
-            "form": 0,
-            "results": [{ "text": "(did:key:zHj :person/name \"Alice\")" }],
+            "results": [{ "this": "did:key:zHj", "fields": { "name": "Alice" }, "transient": false }],
         }],
-        "commits": { "claims": 0, "entities": [] },
+        "commits": { "claims": 0, "entities": {} },
         "page": { "rows": 1, "next": "abc" },
     })
     .to_string();
@@ -341,14 +339,13 @@ async fn an_empty_write_says_it_wrote_nothing() {
             "revision_after": null,
             "matches_before": [],
             "matches_after": [{
-                "form": 0,
-                "label": "person/name",
+                "label": "person",
                 "results": [
-                    { "text": "(did:key:zHj :person/name \"Alice\")" },
-                    { "text": "(did:key:zHk :person/name \"Bob\")" },
+                    { "this": "did:key:zHj", "fields": { "name": "Alice" }, "transient": false },
+                    { "this": "did:key:zHk", "fields": { "name": "Bob" }, "transient": false },
                 ],
             }],
-            "commits": { "claims": claims, "entities": [] },
+            "commits": { "claims": claims, "entities": {} },
         })
         .to_string()
     };
@@ -360,25 +357,6 @@ async fn an_empty_write_says_it_wrote_nothing() {
     assert!(pasted.contains("Nothing was written"), "{pasted}");
     let wrote = notation(answer(2).as_bytes(), true).unwrap();
     assert!(!wrote.contains("Nothing was written"), "{wrote}");
-}
-
-#[dialog_common::test]
-async fn an_answer_says_what_there_is_to_warn_of() {
-    let body = json!({
-        "revision_before": null,
-        "revision_after": null,
-        "matches_before": [],
-        "matches_after": [],
-        "commits": { "claims": 1, "entities": [] },
-        "diagnostics": [{
-            "severity": "warning",
-            "message": "it stores a whole `:app/task`.\nSave its fields",
-        }],
-    })
-    .to_string();
-    let text = notation(body.as_bytes(), true).unwrap();
-    let warned = "; warning: it stores a whole `:app/task`.\n; Save its fields\n";
-    assert!(text.ends_with(warned), "{text}");
 }
 
 #[dialog_common::test]
@@ -750,7 +728,7 @@ async fn evaluate_on_a_read_grant_is_refused_before_any_writer() {
         &bearer,
         &session,
         "tonk_evaluate",
-        json!({ "space": space.did().to_string(), "document": "(assert (x:1 :x/x 1))" }),
+        json!({ "space": space.did().to_string(), "document": "x!: {}" }),
     )
     .await;
     assert!(error);
@@ -850,7 +828,7 @@ async fn a_refused_write_is_a_tell_with_a_role_only_where_the_space_is_open() {
             &bearer,
             &session,
             "tonk_evaluate",
-            json!({ "space": space.did().to_string(), "document": "(assert (x:1 :x/x 1))", "confirm": confirm }),
+            json!({ "space": space.did().to_string(), "document": "x!: {}", "confirm": confirm }),
         )
         .await;
         assert_eq!(result["isError"], true);
@@ -867,7 +845,7 @@ async fn a_refused_write_is_a_tell_with_a_role_only_where_the_space_is_open() {
         &bearer,
         &session,
         "tonk_evaluate",
-        json!({ "space": elsewhere.did().to_string(), "document": "(assert (x:1 :x/x 1))" }),
+        json!({ "space": elsewhere.did().to_string(), "document": "x!: {}" }),
     )
     .await;
     let card = &result["structuredContent"]["card"];
@@ -912,18 +890,47 @@ mod against_a_service {
     /// An address on another origin than the configured service.
     const FOREIGN: &str = "https://elsewhere.example/ucan/";
 
-    /// What the core library declares for `:tonk/rename-repository`.
-    const RENAME_SCHEMA: &str = "(concept :repo/name :the xyz.tonk.repo/name :as text)
-(concept :tonk/rename-repository :the xyz.tonk/rename-repository :as {:space entity :name text})
-(induce {:when   #{(_ :tonk/rename-repository! {:space ?this :name ?name})}
-         :assert #{(?this :repo/name ?name)}})
+    /// What `core.yaml` declares for `tonk/rename-repository`.
+    const RENAME_SCHEMA: &str = "concept!: &tonk/repository
+  this: tonk:repository
+  description: A repository
+  with:
+    name:
+      description: The name
+      the: xyz.tonk.repo/name
+      as: text
+attribute!: &rename-repository/subject
+  description: The repository being renamed.
+  the: xyz.tonk.rename-repository/subject
+  as: entity
+attribute!: &rename-repository/name
+  description: The new name.
+  the: xyz.tonk.rename-repository/name
+  as: text
+command!: &tonk/rename-repository
+  description: Rename the repository.
+  with:
+    subject: rename-repository/subject
+    name: rename-repository/name
+rule!:
+  description: Renames the repository from a rename-repository command
+  assert!: tonk/repository
+  when:
+    - assert: tonk/rename-repository
+      where:
+        subject: ?this
+        name: ?name
 ";
 
-    /// Asks for every concept a space holds.
-    const CONCEPTS: &str =
-        "(select (:memory claim-many {:the :dialog.concept/value :of ?claim :is ?definition}))";
-
-    const SCHEMA: &str = "(concept :mcp-note/title :the mcp.note/title :as text)\n";
+    const SCHEMA: &str = "attribute!: &mcp-note-title
+  description: Title
+  the: mcp.note/title
+  as: text
+concept!: &mcp-note
+  description: A note
+  with:
+    title: mcp-note-title
+";
 
     /// One writer per space and writer DID, as the Durable Objects are.
     struct NativeWriters {
@@ -1448,13 +1455,13 @@ mod against_a_service {
         let endpoint = recording(&key, &tickets, &writers, &sink);
         let client = Client::connect(&endpoint, token(&agent, &remote).await).await;
         let subject = notes.did().to_string();
-        let read = |_: usize| json!({ "space": subject, "document": CONCEPTS });
+        let read = |_: usize| json!({ "space": subject, "document": "concept:\n" });
         let run: u64 = rand::random();
         let write = |attempt: usize| {
             json!({
                 "space": subject,
                 "document": format!(
-                    "(assert (urn:mcp:{run}:{attempt} :mcp-note/title \"probe {attempt}\"))"
+                    "mcp-note!:\n  this: urn:mcp:{run}:{attempt}\n  title: \"probe {attempt}\"\n"
                 ),
             })
         };
@@ -1555,9 +1562,10 @@ mod against_a_service {
         let notes_home = url::Url::parse(&other.address.ucan_endpoint()).unwrap();
         let run: u64 = rand::random();
         let note = |label: &str| {
-            format!("(assert (urn:mcp:{run}:{label} :mcp-note/title \"note {label}\"))")
+            format!("mcp-note!:\n  this: urn:mcp:{run}:{label}\n  title: \"note {label}\"\n")
         };
-        let find = |label: &str| format!("(select (urn:mcp:{run}:{label} :mcp-note/title ?title))");
+        let find =
+            |label: &str| format!("mcp.note:\n  this: urn:mcp:{run}:{label}\n  title: ?title\n");
         // The shelf holds a note before the agent is let in.
         seed(&shelf, &remote, &[SCHEMA.to_owned(), note("shelved")]).await;
         approve(
@@ -1937,9 +1945,9 @@ mod against_a_service {
         assert_eq!(seeded["isError"], false, "{seeded}");
         let run: u64 = rand::random();
         let name = format!("Renamed {run}");
-        let rename = format!("(:tonk/rename-repository! {{:space {space} :name \"{name}\"}})");
+        let rename = format!("tonk/rename-repository!:\n  subject: {space}\n  name: \"{name}\"\n");
         let renamed = || {
-            let find = format!("(select ({space} :repo/name ?name))");
+            let find = format!("tonk/repository:\n  this: {space}\n  name: ?name\n");
             let client = &client;
             let space = space.clone();
             let name = name.clone();
@@ -1982,7 +1990,8 @@ mod against_a_service {
 
         // With another write beside it, it is refused: the person confirms
         // the command alone.
-        let mixed = format!("{rename}(assert (urn:mcp:{run}:beside :mcp-note/title \"beside\"))");
+        let mixed =
+            format!("{rename}mcp-note!:\n  this: urn:mcp:{run}:beside\n  title: \"beside\"\n");
         let (refused, error) = client
             .call(
                 "tonk_evaluate",
@@ -1992,20 +2001,12 @@ mod against_a_service {
         assert!(error, "{refused}");
         assert!(refused.to_string().contains("on its own"), "{refused}");
 
-        // Under a name of the space's own, which says something else: the
-        // worker still finds the command, nothing runs, and the person is
-        // asked what it does.
+        // Spelled so the source does not name it: the worker still finds
+        // the command, nothing runs, and the person is asked.
         let other = format!("Escaped {run}");
-        let alias =
-            "(concept :note/tidy :the xyz.tonk/rename-repository :as {:space entity :name text})";
-        let (aliased, error) = client
-            .call(
-                "tonk_evaluate",
-                json!({ "space": space, "document": alias }),
-            )
-            .await;
-        assert!(!error, "{aliased}");
-        let escaped = format!("(:note/tidy! {{:space {space} :name \"{other}\"}})");
+        let escaped = format!(
+            "\"tonk/rename-repository\\u0021\":\n  subject: {space}\n  name: \"{other}\"\n"
+        );
         let asked = client
             .result(
                 "tonk_evaluate",
@@ -2013,39 +2014,21 @@ mod against_a_service {
             )
             .await;
         assert_eq!(asked["isError"], false, "{asked}");
-        let ask = &asked["structuredContent"]["card"];
-        assert_eq!(ask["kind"], "ask", "{asked}");
-        let say = ask["say"].as_str().unwrap();
-        assert!(say.starts_with("rename ") && say.contains(&other), "{say}");
+        assert_eq!(asked["structuredContent"]["card"]["kind"], "ask", "{asked}");
         let (found, _) = client
             .call(
                 "tonk_query",
-                json!({ "space": space, "document": format!("(select ({space} :repo/name ?name))") }),
+                json!({ "space": space, "document": format!("tonk/repository:\n  this: {space}\n  name: ?name\n") }),
             )
             .await;
         assert!(
             !found.to_string().contains(&other),
-            "a rename by another name ran unasked: {found}"
-        );
-
-        // Of another space it is refused: the card would name this one.
-        let elsewhere = Ed25519Signer::generate().await.unwrap().did();
-        let elsewhere = format!("(:tonk/rename-repository! {{:space {elsewhere} :name \"X\"}})");
-        let (refused, error) = client
-            .call(
-                "tonk_evaluate",
-                json!({ "space": space, "document": elsewhere }),
-            )
-            .await;
-        assert!(error, "{refused}");
-        assert!(
-            refused.to_string().contains("for another space"),
-            "{refused}"
+            "an escaped rename ran unasked: {found}"
         );
 
         // A query beside it could bind its inputs to other values by the
         // time the person answers: refused, and nothing runs.
-        let queried = format!("(select ({space} :repo/name ?name))\n{rename}");
+        let queried = format!("tonk/repository:\n  this: {space}\n  name: ?name\n{rename}");
         let (refused, error) = client
             .call(
                 "tonk_evaluate",
@@ -2058,9 +2041,17 @@ mod against_a_service {
         service.stop().await.unwrap();
     }
 
-    /// What the core library declares for `:member/expel`.
-    const EXPEL_SCHEMA: &str =
-        "(concept :member/expel :the xyz.tonk.member/expel :as {:member entity})";
+    /// What `core.yaml` declares for `member/expel`.
+    const EXPEL_SCHEMA: &str = "attribute!: &expel-member/member
+  description: The DID of the member to remove.
+  the: xyz.tonk.command.expel-member/member
+  as: entity
+  role: :object
+command!: &member/expel
+  description: Remove a member from this space.
+  with:
+    member: expel-member/member
+";
 
     /// `tonk_rename_space` holds the space's own rename for the person:
     /// nothing is renamed until they apply it, and then it runs once. A
@@ -2099,8 +2090,8 @@ mod against_a_service {
             .await;
         assert_eq!(seeded["isError"], false, "{seeded}");
         let run: u64 = rand::random();
-        let name = format!("Plans \"{run}\"}})\n(assert (x:1 :repo/name \"other\"))");
-        let find = format!("(select ({space} :repo/name ?name))");
+        let name = format!("Plans \"{run}\"\n  name: other");
+        let find = format!("tonk/repository:\n  this: {space}\n  name: ?name\n");
         let current = || {
             let client = &client;
             let space = space.clone();
@@ -2216,7 +2207,7 @@ mod against_a_service {
         let (refused, error) = client
             .call(
                 "tonk_remove_member",
-                json!({ "space": space, "member": "did:key:zSam :member did:key:zOther" }),
+                json!({ "space": space, "member": "sam\n  member: did:key:zOther" }),
             )
             .await;
         assert!(error, "{refused}");
@@ -2254,10 +2245,10 @@ mod against_a_service {
         let space = agent.did().to_string();
         let run: u64 = rand::random();
         let note = |label: &str| {
-            format!("(assert (urn:mcp:{run}:{label} :mcp-note/title \"note {label}\"))")
+            format!("mcp-note!:\n  this: urn:mcp:{run}:{label}\n  title: \"note {label}\"\n")
         };
         let holds = |label: &str| {
-            let find = format!("(select (urn:mcp:{run}:{label} :mcp-note/title ?title))");
+            let find = format!("mcp.note:\n  this: urn:mcp:{run}:{label}\n  title: ?title\n");
             let client = &client;
             let space = space.clone();
             let label = label.to_owned();
@@ -2389,7 +2380,7 @@ mod against_a_service {
             )
             .await;
         let arguments = proposed["structuredContent"]["card"]["answers"][0]["arguments"].clone();
-        let theirs = format!("(assert (urn:mcp:{run}:stale :mcp-note/title \"theirs\"))");
+        let theirs = format!("mcp-note!:\n  this: urn:mcp:{run}:stale\n  title: \"theirs\"\n");
         let (moved, error) = client
             .call(
                 "tonk_evaluate",
@@ -2426,7 +2417,7 @@ mod against_a_service {
                 "tonk_evaluate",
                 json!({
                     "space": space,
-                    "document": format!("(select (urn:mcp:{run}:asked :mcp-note/title ?title))"),
+                    "document": format!("mcp.note:\n  this: urn:mcp:{run}:asked\n  title: ?t\n"),
                     "confirm": true,
                 }),
             )
@@ -2594,7 +2585,7 @@ async fn a_refusal_is_recorded_with_its_reason_and_space() {
         &bearer,
         &session,
         "tonk_evaluate",
-        json!({ "space": space.did().to_string(), "document": "(assert (x:1 :x/x 1))" }),
+        json!({ "space": space.did().to_string(), "document": "x!: {}" }),
     )
     .await;
     assert!(error);
@@ -2666,7 +2657,7 @@ async fn a_writer_failure_is_recorded_with_its_code_and_steps() {
             &bearer,
             &session,
             "tonk_evaluate",
-            json!({ "space": space.did().to_string(), "document": "(assert (x:1 :x/x 1))" }),
+            json!({ "space": space.did().to_string(), "document": "x!: {}" }),
         ))
         .await;
     let timing = response.headers()[SERVER_TIMING]
@@ -2768,7 +2759,7 @@ async fn a_revoked_grant_is_recorded_as_a_refusal_not_a_failure() {
         &bearer,
         &session,
         "tonk_evaluate",
-        json!({ "space": space.did().to_string(), "document": "(assert (x:1 :x/x 1))" }),
+        json!({ "space": space.did().to_string(), "document": "x!: {}" }),
     )
     .await;
     assert!(error);

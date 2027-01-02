@@ -11,12 +11,6 @@ import { fileURLToPath } from 'node:url';
 let input = '';
 for await (const chunk of process.stdin) input += chunk;
 const config = JSON.parse(input);
-const SCHEMA = [
-  '(concept :spike/title :the integration.spike/title :as text)',
-  '(concept :spike/record :the integration.spike/record :as {:title text})',
-  '(rule (deduce (?this :spike/record {:title ?title})) (?this :spike/title ?title))',
-].join('\n');
-const RECORDS = '(select (?this :spike/record {:title ?title}))';
 const client = new Client({ name: 'agent-link-spike-integration', version: '1' });
 await client.connect(
   new StdioClientTransport({
@@ -39,19 +33,19 @@ try {
     name: 'tonk_evaluate',
     arguments: {
       agent_link: config.link,
-      document: `${SCHEMA}\n(assert (urn:spike:mcp :spike/title "Written through stdio MCP"))`,
+      document: 'spike-record!:\n  this: urn:spike:mcp\n  title: Written through stdio MCP\n',
     },
   });
   assert.notEqual(write.isError, true, 'MCP write failed');
   const read = await client.callTool({
     name: 'tonk_query',
-    arguments: { agent_link: config.link, document: RECORDS },
+    arguments: { agent_link: config.link, document: 'spike-record:\n' },
   });
   assert.notEqual(read.isError, true, 'MCP query failed');
   assert.ok(JSON.stringify(read.structuredContent).includes('Written through stdio MCP'));
   const missing = await client.callTool({
     name: 'tonk_query',
-    arguments: { document: RECORDS },
+    arguments: { document: 'spike-record:\n' },
   });
   assert.equal(missing.isError, true);
 } finally {
@@ -92,7 +86,7 @@ try {
     name: 'tonk_evaluate',
     arguments: {
       agent_link: config.link,
-      document: '(assert (urn:spike:http :spike/title "Written through HTTP MCP"))',
+      document: 'spike-record!:\n  this: urn:spike:http\n  title: Written through HTTP MCP\n',
     },
   });
   assert.notEqual(result.isError, true, 'HTTP write failed');
@@ -100,7 +94,7 @@ try {
     name: 'tonk_query',
     arguments: {
       agent_link: config.link,
-      document: RECORDS,
+      document: 'spike-record:\n',
     },
   });
   assert.notEqual(read.isError, true);
@@ -139,7 +133,7 @@ try {
     name: 'tonk_query',
     arguments: {
       agent_link: config.link,
-      document: RECORDS,
+      document: 'spike-record:\n',
     },
   });
   assert.notEqual(read.isError, true, 'restored query failed');

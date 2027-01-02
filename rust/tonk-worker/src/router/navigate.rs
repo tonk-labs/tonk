@@ -209,52 +209,10 @@ pub(crate) fn notify_profile_changed(_except: Option<&crate::router::ClientId>) 
 /// (`arrived: false`): there is nothing here to go on reading.
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub(crate) fn notify_outdated(space: Option<&str>, arrived: bool) {
-    use wasm_bindgen::JsValue;
-
-    tell_pages(outdated_message(space, arrived));
-
-    fn outdated_message(space: Option<&str>, arrived: bool) -> JsValue {
-        let message = js_sys::Object::new();
-        let _ = js_sys::Reflect::set(&message, &"type".into(), &"update-needed".into());
-        if let Some(space) = space {
-            let _ = js_sys::Reflect::set(&message, &"space".into(), &space.into());
-        }
-        if !arrived {
-            let _ = js_sys::Reflect::set(&message, &"arrived".into(), &JsValue::FALSE);
-        }
-        message.into()
-    }
-}
-
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-pub(crate) fn notify_outdated(_space: Option<&str>, _arrived: bool) {}
-
-/// Tell every page that a space, or with `None` the profile, has the library of
-/// a newer version of tonk: `{ type: "update-needed", library: true, space }`.
-/// All of it can be read, edited and synced as before.
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-pub(crate) fn notify_later_library(space: Option<&str>) {
-    let message = js_sys::Object::new();
-    let set = |name: &str, value: wasm_bindgen::JsValue| {
-        let _ = js_sys::Reflect::set(&message, &name.into(), &value);
-    };
-    set("type", "update-needed".into());
-    set("library", true.into());
-    if let Some(space) = space {
-        set("space", space.into());
-    }
-    tell_pages(message.into());
-}
-
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-pub(crate) fn notify_later_library(_space: Option<&str>) {}
-
-/// Post `message` to every top document.
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-fn tell_pages(message: wasm_bindgen::JsValue) {
-    use wasm_bindgen::JsCast;
+    use wasm_bindgen::{JsCast, JsValue};
     use wasm_bindgen_futures::{JsFuture, spawn_local};
 
+    let message = outdated_message(space, arrived);
     let Ok(global) = js_sys::global().dyn_into::<web_sys::ServiceWorkerGlobalScope>() else {
         return;
     };
@@ -280,23 +238,22 @@ fn tell_pages(message: wasm_bindgen::JsValue) {
             }
         }
     });
-}
 
-/// Tell every page that an earlier release wrote the account it is signed in
-/// to, which this trial leaves as it is: `{ type: "earlier-account" }`.
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-pub(crate) fn notify_earlier_account() {
-    // A release asks for the move in the place of the page.
-    if dialog_reactor::trial::build() == dialog_reactor::trial::Build::Release {
-        return;
+    fn outdated_message(space: Option<&str>, arrived: bool) -> JsValue {
+        let message = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(&message, &"type".into(), &"update-needed".into());
+        if let Some(space) = space {
+            let _ = js_sys::Reflect::set(&message, &"space".into(), &space.into());
+        }
+        if !arrived {
+            let _ = js_sys::Reflect::set(&message, &"arrived".into(), &JsValue::FALSE);
+        }
+        message.into()
     }
-    let message = js_sys::Object::new();
-    let _ = js_sys::Reflect::set(&message, &"type".into(), &"earlier-account".into());
-    tell_pages(message.into());
 }
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-pub(crate) fn notify_earlier_account() {}
+pub(crate) fn notify_outdated(_space: Option<&str>, _arrived: bool) {}
 
 /// Tell the page a join ran on that the space it opens was moved by a newer
 /// version of tonk: `{ type: "update-needed", join: true }`.
@@ -681,7 +638,7 @@ mod tests {
         let env = CommandEnv::new(state, CommandOrigin::default());
         let command = tonk_schema::command::Home {
             this: "id:home".parse().unwrap(),
-            time: 0.0,
+            time: tonk_schema::domain::command::current::home::Time(0.0),
         };
         let outcome =
             dialog_capability::Provider::<tonk_schema::command::Home>::execute(&env, command).await;

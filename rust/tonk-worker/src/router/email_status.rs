@@ -92,7 +92,7 @@ impl dialog_capability::Provider<tonk_schema::command::CheckEmail> for crate::ro
     ) -> tonk_schema::invocation::Outcome {
         use tonk_schema::invocation::{Done, Failure};
 
-        let email = command.email;
+        let email = command.email.0;
         if email.trim().is_empty() {
             return Done::nothing();
         }
@@ -260,7 +260,7 @@ impl dialog_capability::Provider<tonk_schema::command::RegisterAccount>
         use tonk_common::log;
         use tonk_schema::invocation::{Done, Failure};
 
-        let email = command.email;
+        let email = command.email.0;
         if split_address(&email).is_none() {
             return Err(Failure::new(
                 "that is not an email address an account can be made for",
@@ -335,7 +335,7 @@ mod tests {
         let state = crate::router::command::tests::native::test_state().await;
         let command = tonk_schema::command::CheckEmail {
             this: "id:check-email".parse().unwrap(),
-            email: "nobody".into(),
+            email: tonk_schema::domain::command::current::check_email::Email("nobody".into()),
         };
         let outcome = dialog_capability::Provider::<tonk_schema::command::CheckEmail>::execute(
             &env(&state, None),
@@ -356,7 +356,7 @@ mod tests {
         let state = crate::router::command::tests::native::test_state().await;
         let command = tonk_schema::command::RegisterAccount {
             this: "id:register".parse().unwrap(),
-            email: "nobody".into(),
+            email: tonk_schema::domain::command::current::register_account::Email("nobody".into()),
         };
         let outcome =
             dialog_capability::Provider::<tonk_schema::command::RegisterAccount>::execute(
@@ -383,7 +383,9 @@ mod tests {
         let state = crate::router::command::tests::native::test_state().await;
         let command = tonk_schema::command::RegisterAccount {
             this: "id:register".parse().unwrap(),
-            email: "jsmith@example.com".into(),
+            email: tonk_schema::domain::command::current::register_account::Email(
+                "jsmith@example.com".into(),
+            ),
         };
         let outcome =
             dialog_capability::Provider::<tonk_schema::command::RegisterAccount>::execute(
@@ -518,7 +520,26 @@ mod wire_tests {
     wasm_bindgen_test_configure!(run_in_browser);
 
     fn check_email_claim(email: &str) -> serde_json::Value {
-        tonk_schema::command::request(":tonk/check-email", serde_json::json!({ "email": email }))
+        serde_json::json!({
+            "claims": [{
+                "op": "assert",
+                "application": {
+                    "predicate": {
+                        "kind": "transient",
+                        "concept": {
+                            "description": "Ask whether an address is registered.",
+                            "with": {
+                                "email": {
+                                    "the": "xyz.tonk.command.check-email/email",
+                                    "as": "Text"
+                                }
+                            }
+                        }
+                    },
+                    "parameters": { "email": email }
+                }
+            }]
+        })
     }
 
     async fn post(app: &axum::Router, uri: &str, body: serde_json::Value) -> serde_json::Value {
@@ -574,14 +595,7 @@ mod wire_tests {
 
     #[dialog_common::test]
     async fn it_answers_the_form_on_the_branch_it_asked_from() {
-        let (app, state, _lsp) = api_router_with_state(test_state().await);
-        {
-            let tonk = state.read().await;
-            let main = tonk.reactor.profile_repository().branch("main");
-            let declared =
-                "(concept :tonk/check-email :the xyz.tonk/check-email :as {:email text})";
-            crate::router::evaluate::write_on(&tonk, main, declared.into()).await;
-        }
+        let (app, _state, _lsp) = api_router_with_state(test_state().await);
         let address = "nobody-has-this@example.com";
         post(
             &app,

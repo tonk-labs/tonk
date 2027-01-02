@@ -18,7 +18,7 @@
 //!
 //! This crate ships the element. The `portal` concept and its canonical
 //! view (resolved by model) that bridges it to the element live in the
-//! standard library (`tonk-core/assets/library/core.clj`), seeded by
+//! standard library (`tonk-core/assets/library/core.yaml`), seeded by
 //! the service worker at repository creation.
 //!
 //! Set `hide-fab` on a `<tonk-site>` or `<tonk-portal>` before mounting to
@@ -31,8 +31,6 @@
 
 #[cfg(target_arch = "wasm32")]
 mod bridge;
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-pub use bridge::prepare_runtime;
 /// Install what runs when a guest asks the host to register an account.
 /// The dialog lives in the shell, which depends on this crate, so the
 /// behaviour is supplied rather than named here.

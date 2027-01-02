@@ -5,15 +5,13 @@
 //! `wasm32`-only.
 
 /// The guest document a `<tonk-site>` renders in its sealed iframe: the
-/// `:tonk/site` display for `site`. (The guest runtime installs its relay
-/// on the document at `start()`, so no wrapper element is needed.) The
-/// concept is named by the relation it is stored under, which is what a
-/// branch knows it by whatever its own documents call it.
+/// `tonk:site` display for `site`. (The guest runtime installs its relay
+/// on the document at `start()`, so no wrapper element is needed.)
 ///
 /// The display carries `slot="loading"` / `slot="no-entity"` /
 /// `slot="no-model"` placeholders.
 /// There is a window (route match + stamp, ~1s) between the iframe booting
-/// and the service worker stamping the tab's `:tonk/site` during which the
+/// and the service worker stamping the tab's `tonk:site` during which the
 /// site entity exists on the branch but carries none of its required
 /// attributes (`path`, `space`, `branch`, `concept`, …). A bare
 /// `<tonk-display>` reads that as a concept mismatch and flashes its loud
@@ -25,9 +23,9 @@
 /// `no-model` is the same shape of window, reached a different way: a
 /// repository this device has not replicated answers every query with the
 /// EMPTY SET (absence is a result, not a transport failure), so the
-/// `:tonk/site` concept resolves to nothing and the display lands in
+/// `tonk:site` concept resolves to nothing and the display lands in
 /// `no-model`. Unslotted, that renders the developer-facing "Model not
-/// found — concept: tonk/site" dump at a reader who simply does not have
+/// found — concept: tonk:site" dump at a reader who simply does not have
 /// the space yet. The pulse is right because the state is genuinely
 /// transient now: the subscription stays registered in the worker's
 /// waiting room, so when the repo arrives the standing query delivers a
@@ -35,27 +33,12 @@
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub(crate) fn guest_content(site: &str) -> String {
     format!(
-        "<tonk-display entity='{site}' model='xyz.tonk/site'>\
+        "<tonk-display entity='{site}' model='tonk:site'>\
          <div slot='loading' hidden class='site-pending'><span class='tonk-pulse' aria-hidden='true'></span></div>\
          <div slot='no-entity' hidden class='site-pending'><span class='tonk-pulse' aria-hidden='true'></span></div>\
          <div slot='no-model' hidden class='site-pending'><span class='tonk-pulse' aria-hidden='true'></span></div>\
          </tonk-display>"
     )
-}
-
-/// The path a `<tonk-site>` routes, of its `path` attribute: the branch root
-/// where it has none.
-///
-/// The route table matches `/`-prefixed paths. A `{*rest}` span captured by a
-/// route has NO leading slash (`/space/{id}/inspector` → `"inspector"`), so
-/// one is prefixed or `match_route` finds nothing and the site stays unstamped.
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub(crate) fn routed_path(attribute: Option<String>) -> String {
-    let path = attribute.unwrap_or_default();
-    match path.starts_with('/') {
-        true => path,
-        false => format!("/{path}"),
-    }
 }
 
 /// The embedder's own `<style>` / `<link>` markup, hoisted into the guest
@@ -86,13 +69,6 @@ mod tests {
     use super::*;
 
     #[dialog_common::test]
-    fn it_routes_a_path_from_the_root() {
-        assert_eq!(routed_path(None), "/");
-        assert_eq!(routed_path(Some("inspector".into())), "/inspector");
-        assert_eq!(routed_path(Some("/notes".into())), "/notes");
-    }
-
-    #[dialog_common::test]
     fn it_hoists_nothing_when_the_embedder_supplied_nothing() {
         assert_eq!(head_markup(&[]), "");
     }
@@ -113,7 +89,7 @@ mod tests {
     fn it_mounts_the_site_display_for_the_given_entity() {
         let content = guest_content("site:abc");
         assert!(content.contains("entity='site:abc'"));
-        assert!(content.contains("model='xyz.tonk/site'"));
+        assert!(content.contains("model='tonk:site'"));
     }
 
     #[dialog_common::test]
@@ -133,9 +109,9 @@ mod tests {
         assert!(!content.contains("wa-spinner"));
     }
 
-    /// A repo this device has not replicated resolves `:tonk/site` to
+    /// A repo this device has not replicated resolves `tonk:site` to
     /// nothing, so the display lands in `no-model`. Unslotted that is a
-    /// "Model not found — concept: tonk/site" dump shown to someone who
+    /// "Model not found — concept: tonk:site" dump shown to someone who
     /// just does not have the space; slotted, it is a pulse that heals
     /// itself when the waiting-room subscription delivers its first real
     /// frame.

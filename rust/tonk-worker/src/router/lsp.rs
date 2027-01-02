@@ -1,6 +1,6 @@
 //! In-process language server, exposed over HTTP.
 //!
-//! The carry notation language server lives inside this
+//! The carry asserted-notation language server lives inside this
 //! service worker — same process as the dialog-db, so completion
 //! providers (when we add them) can hit live data without crossing
 //! a network boundary.
@@ -64,13 +64,6 @@ use crate::router::update_pending;
 /// stream).
 const OUTBOUND_BUFFER: usize = 256;
 
-/// The server as the hub holds it. In a browser dialog's own forms are not
-/// `Send`, and a worker is one thread; the routes ask for it all the same.
-#[cfg(target_arch = "wasm32")]
-type Held = send_wrapper::SendWrapper<Server>;
-#[cfg(not(target_arch = "wasm32"))]
-type Held = Server;
-
 /// Hub shared across LSP routes. One instance per worker; lives as
 /// long as the worker does. Added to the router as an `Extension`
 /// rather than wedged into `AppState` so it stays orthogonal to
@@ -82,7 +75,7 @@ pub struct LspHub {
     /// to lose, and ordering matters for document state (a
     /// `didChange` mustn't interleave with a `diagnostic` request
     /// from the same client).
-    server: Mutex<Held>,
+    server: Mutex<Server>,
     /// Broadcast channel for server-initiated notifications. Each
     /// subscriber gets a fresh `Receiver`.
     ///
@@ -105,13 +98,8 @@ impl LspHub {
     /// freshly-allocated outbound broadcast channel.
     pub fn new() -> Arc<Self> {
         let (outbound, _drop) = broadcast::channel(OUTBOUND_BUFFER);
-        // Fails only where dialog refuses its own forms, which its own
-        // tests rule out.
-        let server = Server::new().expect("dialog reads its own forms");
-        #[cfg(target_arch = "wasm32")]
-        let server = Held::new(server);
         Arc::new(Self {
-            server: Mutex::new(server),
+            server: Mutex::new(Server::new()),
             outbound: Mutex::new(Some(outbound)),
         })
     }
@@ -122,7 +110,7 @@ impl LspHub {
     /// (for notifications and unparseable messages).
     ///
     /// `env` is the per-request [`LspEnvProvider`] — the language
-    /// server answers diagnostics, completion, and hover against
+    /// server resolves diagnostics, completion, and hover against
     /// whatever live branch it opens through it.
     async fn dispatch(&self, raw: &[u8], env: &LspEnvProvider) -> Option<Vec<u8>> {
         let mut server = self.server.lock().await;

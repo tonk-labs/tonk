@@ -306,9 +306,8 @@ class TonkProseElement extends HTMLElement {
         this.#scheduleChange(value);
       },
       // The heading acts as a document switcher only where the host says
-      // so. Only an editor built with the attribute switches: one that
-      // could gain it later could navigate away from a document being
-      // renamed. Taking the attribute away ends it.
+      // so. Read once, at construction: an editor that could gain the
+      // behaviour later could navigate away from a document being renamed.
       switcher: this.hasAttribute("switcher")
         ? {
             candidates: () => this.candidates,
@@ -320,7 +319,6 @@ class TonkProseElement extends HTMLElement {
             onCreate: (title) =>
               this.#emit("create", { title, document: this.value }),
             onSuggest: (rows, active) => this.#emit("suggest", { rows, active }),
-            enabled: () => this.hasAttribute("switcher"),
           }
         : undefined,
     });
@@ -475,11 +473,6 @@ class TonkProseElement extends HTMLElement {
     // `setMarkdown` no-ops when `value` already matches the buffer and
     // otherwise replaces only the span that differs, preserving the
     // caret — so a genuine out-of-band change doesn't reset the view.
-    // An edit still waiting to be told is replaced with the text it was
-    // made in: told now, it would undo this newer write in the store.
-    if (this.#changeTimer !== null) clearTimeout(this.#changeTimer);
-    this.#changeTimer = null;
-    this.#pendingChange = null;
     this.#editor.setMarkdown(value);
   }
 

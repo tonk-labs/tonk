@@ -65,14 +65,6 @@ pub async fn post_json(url: &str, body: &str) -> Result<String, ErrorDetail> {
     send_json("POST", url, Some(body)).await
 }
 
-/// POST a JSON `body`, for an answer that says something whatever its
-/// status is: the status and the body's text. Only a request that got no
-/// answer is an error.
-pub(crate) async fn post_answered(url: &str, body: &str) -> Result<(u16, String), ErrorDetail> {
-    let response = send("POST", url, Some(body)).await?;
-    Ok((response.status(), body_text(&response).await?))
-}
-
 /// DELETE a bare host-relative `url` and return the response body text,
 /// relayed and gated exactly as [`post_json`] is.
 pub async fn delete_json(url: &str) -> Result<String, ErrorDetail> {
@@ -80,27 +72,6 @@ pub async fn delete_json(url: &str) -> Result<String, ErrorDetail> {
 }
 
 async fn send_json(method: &str, url: &str, body: Option<&str>) -> Result<String, ErrorDetail> {
-    let response = send(method, url, body).await?;
-    response_text(response.into()).await
-}
-
-/// The request [`post_answered`] makes of `body`, to be made later.
-pub(crate) fn to_post(url: &str, body: String) -> crate::will::Request {
-    let json = || "application/json".to_owned();
-    let mut headers = vec![
-        ("content-type".to_owned(), json()),
-        ("accept".to_owned(), json()),
-    ];
-    let context = crate::bridge::context_headers().into_iter();
-    headers.extend(context.map(|(name, value)| (name.to_owned(), value)));
-    crate::will::Request {
-        path: url.to_owned(),
-        headers,
-        body,
-    }
-}
-
-async fn send(method: &str, url: &str, body: Option<&str>) -> Result<Response, ErrorDetail> {
     // Gate every `/api/*` request on service-worker activation.
     // Without this, an early call lands on the static-asset
     // server and comes back as 405. Idempotent — after the first
@@ -132,27 +103,22 @@ async fn send(method: &str, url: &str, body: Option<&str>) -> Result<Response, E
     let resp_value = JsFuture::from(win.fetch_with_str_and_init(url, &init))
         .await
         .map_err(|e| ErrorDetail::new(ErrorKind::Network, format!("fetch: {e:?}")))?;
-    resp_value
-        .dyn_into()
-        .map_err(|_| ErrorDetail::new(ErrorKind::Network, "fetch did not return Response"))
-}
-
-async fn body_text(resp: &Response) -> Result<String, ErrorDetail> {
-    let text = JsFuture::from(
-        resp.text()
-            .map_err(|e| ErrorDetail::new(ErrorKind::Network, format!("text: {e:?}")))?,
-    )
-    .await
-    .map_err(|e| ErrorDetail::new(ErrorKind::Network, format!("read body: {e:?}")))?;
-    text.as_string()
-        .ok_or_else(|| ErrorDetail::new(ErrorKind::Parse, "body was not a string"))
+    response_text(resp_value).await
 }
 
 async fn response_text(resp_value: JsValue) -> Result<String, ErrorDetail> {
     let resp: Response = resp_value
         .dyn_into()
         .map_err(|_| ErrorDetail::new(ErrorKind::Network, "fetch did not return Response"))?;
-    let body_text = body_text(&resp).await?;
+    let text = JsFuture::from(
+        resp.text()
+            .map_err(|e| ErrorDetail::new(ErrorKind::Network, format!("text: {e:?}")))?,
+    )
+    .await
+    .map_err(|e| ErrorDetail::new(ErrorKind::Network, format!("read body: {e:?}")))?;
+    let body_text = text
+        .as_string()
+        .ok_or_else(|| ErrorDetail::new(ErrorKind::Parse, "body was not a string"))?;
     if !resp.ok() {
         return Err(ErrorDetail::http(
             resp.status(),
@@ -408,7 +374,7 @@ fn strip_sse_data_prefix(frame: &str) -> Option<&str> {
         .or_else(|| frame.strip_prefix("data:"))
 }
 
-/// POST raw `body` (notation text) to `url` with
+/// POST raw `body` (asserted-notation text) to `url` with
 /// `content-type: text/x-tonk-notation` (or similar; using
 /// `application/octet-stream` for now — the worker reads the
 /// body bytes, content-type is not consulted).

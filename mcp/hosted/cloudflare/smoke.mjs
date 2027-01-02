@@ -24,10 +24,7 @@ async function check() {
     for (const tool of tools) assert.ok(tool.inputSchema.required.includes('agent_link'));
     const rejected = await client.callTool({
       name: 'tonk_query',
-      arguments: {
-        document:
-          '(select (:memory claim-many {:the :dialog.concept/value :of ?claim :is ?definition}))',
-      },
+      arguments: { document: 'concept:\n' },
     });
     assert.equal(rejected.isError, true);
   } finally {

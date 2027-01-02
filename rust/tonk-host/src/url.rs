@@ -1,14 +1,11 @@
 //! URL builders for the worker's HTTP endpoints.
 //!
-//! Each operation has its endpoint:
+//! The four operations map to four endpoint shapes:
 //!
 //! | Op       | Path                                                |
 //! |----------|-----------------------------------------------------|
 //! | query    | `/api/repository/{space}/branch/{branch}/query`     |
 //! | subscribe| `/api/repository/{space}/branch/{branch}/query?level=N` |
-//! | draw     | `/api/repository/{space}/branch/{branch}/view?level=N` |
-//! | fire     | `/api/repository/{space}/branch/{branch}/view/fired` |
-//! | move     | `/api/repository/{space}/branch/{branch}/move/{choice}` |
 //! | claim    | `/api/repository/{space}/branch/{branch}/transact`  |
 //! | evaluate | `/api/repository/{space}/branch/{branch}/evaluate`  |
 //!
@@ -30,61 +27,25 @@
 //! reaches these builders, so `space = None` here means the bare
 //! endpoint.
 
-use crate::Move;
-
-/// What a stream carries, and so which route opens it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Carries {
-    /// The rows of a query.
-    Rows,
-    /// What draws a view, as the operations of `dialog_html::wire`.
-    Drawing,
-}
-
 const DEFAULT_BRANCH: &str = "main";
 
-/// Build the `/query` URL — used by `tonk-query`. A subscription
-/// has the same endpoint, distinguished by the `accept` header.
+/// Build the `/query` URL — used by `tonk-query` and
+/// `tonk-subscribe` (same endpoint, distinguished by `accept`
+/// header).
 pub(crate) fn query_url(space: Option<&str>, branch: Option<&str>, profile: bool) -> String {
     endpoint(space, branch, profile, "query")
 }
 
-/// Build the URL a stream is opened at. `level` is the
+/// Build the `/query` URL for `tonk-subscribe`. `level` is the
 /// consumer's nesting depth; the worker notifies lower levels first, so
 /// outer displays hear of a change before the displays nested in them.
 pub(crate) fn subscribe_url(
-    carries: Carries,
     space: Option<&str>,
     branch: Option<&str>,
     profile: bool,
     level: u32,
 ) -> String {
-    let route = match carries {
-        Carries::Rows => "query",
-        Carries::Drawing => "view",
-    };
-    let url = endpoint(space, branch, profile, route);
-    format!("{url}?level={level}")
-}
-
-/// Build the URL an event of a drawn view is sent to.
-pub(crate) fn fired_url(space: Option<&str>, branch: Option<&str>, profile: bool) -> String {
-    endpoint(space, branch, profile, "view/fired")
-}
-
-/// Build the URL that has a branch moved as `choice` says.
-pub(crate) fn move_url(
-    space: Option<&str>,
-    branch: Option<&str>,
-    profile: bool,
-    choice: Move,
-) -> String {
-    let choice = match choice {
-        Move::Convert => "move/convert",
-        Move::Send => "move/send",
-        Move::Read => "move/read",
-    };
-    endpoint(space, branch, profile, choice)
+    format!("{}?level={level}", query_url(space, branch, profile))
 }
 
 /// Build the `/transact` URL for `tonk-claim`.

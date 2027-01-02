@@ -175,10 +175,13 @@ Three layers, weakest to strongest — the whole look is overridable:
    built-in sheets at equal specificity), for rules parts can't
    express:
 
-   ```clojure
-   [:tonk-table {:subject ?this}
-     [:style "tbody tr:nth-child(even) td { background: #00000006; }"]
-     …]
+   ```html
+   <tonk-table subject={this}>
+     <style>
+       tbody tr:nth-child(even) td { background: #00000006; }
+     </style>
+     …
+   </tonk-table>
    ```
 
    Live-updated; the internal class names (`.formula`, `.scroller`,
@@ -213,7 +216,7 @@ connect instead of wedging the runtime.
 
 ## Library module
 
-`rust/tonk-core/assets/library/table.clj` defines the `:tonk/table`
+`rust/tonk-core/assets/library/table.yaml` defines the `tonk:table`
 concept, the `table/edit` command + persistence rule, instance and
 directory views, and a seeded demo workbook — the same shape as
-`prose-editor.clj`.
+`prose-editor.yaml`.

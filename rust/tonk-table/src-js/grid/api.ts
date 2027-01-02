@@ -29,13 +29,7 @@ export type TableSource =
  *  just listens. Observability events (`selectionchange`) flow through
  *  the same channel in BOTH modes. Detail keys are camelCase and
  *  command-specific (`editCell` ↔ `dom.event.detail/edit-cell`). */
-export type HostEmit = (
-  type: string,
-  detail: Record<string, unknown>,
-  /** The entity whose data row the event is sent from; the element
-   *  itself when there is none. */
-  row?: string | null,
-) => void;
+export type HostEmit = (type: string, detail: Record<string, unknown>) => void;
 
 /** How the grid holds its document.
  *

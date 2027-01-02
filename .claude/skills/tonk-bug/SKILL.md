@@ -1,104 +1,224 @@
 ---
 name: tonk-bug
-description: Submit (and query/update) a bug in a tonk space using the `tonk` CLI and Dialog 0.6 notation. Use whenever asked to file, report, triage, or list bugs in a tonk repo. Covers the `bug` concept schema, value conventions, the next-ident lookup, and the create/retract notation that actually works against this CLI.
+description: Submit (and query/update) a bug in a tonk space using the `tonk` CLI and asserted-notation. Use whenever asked to file, report, triage, or list bugs in a tonk repo. Covers the `bug` concept schema, value conventions, the next-ident lookup, and the create/retract notation that actually works against this CLI.
 allowed-tools: Read, Bash(tonk:*), Bash, Glob, Grep
 ---
 
-# Submitting bugs to a Tonk space
+# Submitting bugs to a tonk space
 
-Check `tonk status` and `tonk show`. Verify that the selected space uses
-these relations. Save a block as `bug.clj` and use `tonk eval --dry-run bug.clj`
-to preview it. `--no-sync` still permits a local commit.
+`tonk` is a notation-driven CLI. It is **not** the
+`tonk --json concept define / create / query` interface described in the
+plugin `tonk` guide — that flag-based interface does not exist on this
+binary. Everything goes through `tonk eval` running an asserted-notation
+document. Run `tonk guide notation` if you need a syntax refresher.
+
+## Orient first
+
+```bash
+tonk status                 # synced / ahead / behind / diverged / no-upstream
+tonk concept ls | grep bug  # confirm the `bug` concept exists on this branch
+tonk schema | grep -A8 'concept!: &bug'   # see the live field list
+```
+
+## The `bug` concept
+
+Fields (body shorthands map to `squash.bug/*` attributes via the concept):
 
 | field      | type           | convention                                   |
 |------------|----------------|----------------------------------------------|
-| `ident`    | text           | `"BUG-N"` — N is the next integer            |
-| `title`    | text           | short summary                                |
-| `detail`   | text           | full description, repro steps, hypotheses    |
-| `priority` | text           | `low` \| `medium` \| `high`                  |
-| `status`   | text           | `triage` \| `todo` \| `done` \| `canceled`   |
-| `ordering` | integer  | numeric, matches N (e.g. `15`)               |
-| `assignee` | text           | a `did:key:…` or empty string `""`           |
+| `ident`    | Text           | `"BUG-N"` — N is the next integer            |
+| `title`    | Text           | short summary                                |
+| `detail`   | Text           | full description, repro steps, hypotheses    |
+| `priority` | Text           | `low` \| `medium` \| `high`                  |
+| `status`   | Text           | `triage` \| `todo` \| `done` \| `canceled`   |
+| `ordering` | SignedInteger  | numeric, matches N (e.g. `15`)               |
+| `assignee` | Text           | a `did:key:…` or empty string `""`           |
 
-## Choose a number
+New bugs are typically `status: "triage"`, `assignee: ""`.
 
-```clj
-(concept :bug/ordering :the squash.bug/ordering :as integer)
-(concept :bug/ident :the squash.bug/ident :as text)
-(select {:last (max ?n)} (?bug :bug/ordering ?n))
-(select (?bug :bug/ident ?ident))
+## Pick the next ident / ordering
+
+`ident` and `ordering` are NOT auto-assigned — compute the next one.
+Sort numerically (don't lexically sort the float column):
+
+```bash
+tonk eval -c 'bug:
+  this: ?b
+  ordering: ?o' 2>&1 | grep -oE 'ordering: [0-9.]+' | grep -oE '[0-9.]+' | sort -n | tail -1
 ```
 
-Add one to the greatest ordering. Check
-that the corresponding ident is free, including bugs without an ordering.
-The read does not reserve a number. If another writer took it, resolve the
-collision before submitting.
+Next ident = `BUG-<max+1>`, next ordering = `<max+1>`.
 
-## Submit
+## Submit a bug
 
-Replace the sample subject with a fresh URI and set both numbers. Use
-`tonk eval bug.clj` once. Read the bug back before considering a retry.
+A committing `eval` auto-syncs (pull-before / push-after). Use a `&anchor`
+on the head to mint and name the entity; quote all Text values. Use a raw
+multi-line literal for the document, not `\n` escapes.
 
-```clj
-(concept :bug/ident :the squash.bug/ident :as text)
-(concept :bug/title :the squash.bug/title :as text)
-(concept :bug/detail :the squash.bug/detail :as text)
-(concept :bug/priority :the squash.bug/priority :as text)
-(concept :bug/status :the squash.bug/status :as text)
-(concept :bug/ordering :the squash.bug/ordering :as integer)
-(concept :bug/assignee :the squash.bug/assignee :as text)
-(assert (urn:example:bug:15 :bug/ident "BUG-15" :bug/ordering 15
-         :bug/title "Empty list after refresh"
-         :bug/detail "Add a row, reload and observe that the list is empty."
-         :bug/priority "medium" :bug/status "triage" :bug/assignee ""))
+```bash
+tonk eval -c 'bug!: &bug-15
+  ident: "BUG-15"
+  title: "Short summary of the problem"
+  detail: "Observed behavior, steps to reproduce, hypothesis, suggested fix."
+  priority: "medium"
+  status: "triage"
+  ordering: 15
+  assignee: ""'
 ```
 
-## Look up the subject and list triage bugs
+The response echoes `entities: { bug-15: did:key:… }` (the new entity id)
+and `claims: 7` (one per field). Then confirm `tonk status` → `synced`.
 
-```clj
-(concept :bug/ident :the squash.bug/ident :as text)
-(concept :bug/title :the squash.bug/title :as text)
-(concept :bug/status :the squash.bug/status :as text)
-(select (?bug :bug/ident "BUG-15" :bug/title (option ?title)))
-(select (?bug :bug/status "triage" :bug/ident (option ?ident)))
+For long, structured detail, write the document to a file and pass the
+path, which avoids shell-quoting pain:
+
+```bash
+tonk eval /path/to/bug.tonk
+# or pipe:  cat bug.tonk | tonk eval -
 ```
 
-Use the returned subject for edits. Resolve duplicates before writing.
+## Query bugs
 
-## Resolve the assignee
+> **Concepts have no optional fields.** A concept query matches an entity
+> only if it carries **every** attribute in the concept's `with:` map. A
+> bug missing even one field (e.g. blank `assignee` was never asserted)
+> will NOT appear in a `bug:` query. To find such entities, query by
+> **domain** instead (an ad-hoc query that only constrains the attributes
+> you name, ignoring the rest):
 
-```clj
-(concept :person/name :the squash.person/name :as text)
-(select (?person :person/name "Irakli Gozalishvili"))
+```bash
+# Domain query — matches any entity with these squash.bug/* attributes,
+# regardless of which other bug fields it has or lacks.
+tonk eval -c 'squash.bug:
+  this: ?bug
+  title: ?title
+  status: ?status'
 ```
 
-Check the display name and use the person's DID as quoted text for the
-assignee. A device identity or replica handle identifies something else.
-Leave an unassigned bug's assignee as the empty string.
+```bash
+# Concept query — only matches bugs that have ALL bug fields.
+tonk eval -c 'bug:
+  this: ?b
+  ident: ?ident
+  title: ?title
+  priority: ?priority
+  status: ?status'
 
-## Update or retract
-
-Change just the requested field on the confirmed subject.
-
-```clj
-(concept :bug/status :the squash.bug/status :as text)
-(assert (urn:example:bug:15 :bug/status "todo"))
+# Filter by a constant (only triage bugs that have all fields)
+tonk eval -c 'bug:
+  this: ?b
+  ident: ?ident
+  status: "triage"'
 ```
 
-To remove an erroneous priority, confirm the current value first. This
-retracts one fact and leaves the rest of the bug in place.
+Rule of thumb: use the **concept** query for fully-formed bugs; drop to a
+**domain** (`squash.bug:`) query when you might be missing fields or want
+to scan loosely.
 
-```clj
-(concept :bug/priority :the squash.bug/priority :as text)
-(retract (urn:example:bug:15 :bug/priority "medium"))
+## Resolve a person for `assignee`
+
+`assignee` is the `did:key:…` of the **person**, not the CLI operator and
+not a member handle. When asked to "assign to <name>", resolve the person
+entity first — don't guess and don't use `tonk identity` (that's the
+device/operator key).
+
+```bash
+# The person entity carries squash.person/name = the full display name.
+tonk eval -c 'squash.person:
+  this: ?p
+  name: ?name'
 ```
 
-## Extend the schema only when requested
+Match the requested name to a `this:` did. Watch out:
 
-Use an entity for a reference to another bug. The star keeps other dependencies.
+- **`tonk identity`** returns the operator/device did — wrong for
+  assignment.
+- The **`member`** concept carries space-local handles only (`gozala`,
+  `gozala.firefox`, `gozala.safari`, …), one per replica, NOT the full
+  name. Don't assign to a member entity.
+- The full display name (e.g. `"Irakli Gozalishvili"`) lives on
+  `squash.person/name`. Use that entity's `this:` did as the `assignee`.
 
-```clj
-(concept :bug/dependency :the squash.bug/dependency :as entity)
-(assert (urn:example:bug:15 :bug/dependency* urn:example:bug:12))
-(select (?bug :bug/dependency* ?other))
+If the name doesn't appear, search the dump: `tonk export | grep -i <name>`.
+
+## Update a bug
+
+Join a query that binds the entity to an assertion against that variable.
+For each match of `?b`, the assertion fires once.
+
+```bash
+tonk eval -c 'bug:
+  this: ?b
+  ident: "BUG-15"
+
+bug!:
+  this: ?b
+  status: "done"
+  assignee: "did:key:z6Mk…"'
 ```
+
+## Retract a field / delete a bug
+
+Blank value `_` retracts. `field: _` drops one attribute; `..: _` drops
+every attribute in the concept's `with:` map (an effective delete).
+
+```bash
+tonk eval -c 'bug:
+  this: ?b
+  ident: "BUG-15"
+
+bug!:
+  this: ?b
+  ..: _'
+```
+
+## Adding your own attributes / extending the schema
+
+You can declare a new attribute and assert it on bugs without touching the
+`bug` concept. Example — let bugs depend on other bugs:
+
+```bash
+tonk eval -c 'attribute!: &bug/dependency
+  description: Allows you to associate dependency of this bug
+  the: squash.bug/dependency
+  as: entity
+  pick: :all'
+```
+
+Then assert it on a bug (`pick: :all` → assert the field repeatedly or with
+multiple entities), and query it via the domain:
+
+```bash
+# Find bugs that declare a dependency.
+tonk eval -c 'squash.bug:
+  this: ?bug
+  dependency: ?dep'
+```
+
+You could also `concept!:` a new concept whose `with:` is all the bug
+fields plus `dependency` — but because concepts require every field, that
+concept query will surface ONLY bugs that have a dependency. For "bugs
+with X, ignore the rest," the domain query above is usually what you want.
+
+## Gotchas
+
+- **No `--json`, no `create`/`query`/`concept define` subcommands.** Those
+  belong to a different (plugin) reference; this binary rejects them.
+- **Quotes are load-bearing.** `priority: high` is a *symbol* resolved
+  through the name table (usually wrong); `priority: "high"` is the literal
+  string you want. Quote all Text values.
+- **To preview without writing, use `--dry-run`** (not `--no-sync`).
+  `tonk eval --dry-run …` runs the analyzer + queries and returns matches
+  (and the entity it *would* mint), but drops the transaction: zero claims,
+  unchanged revision, branch left `synced`. It implies `--no-sync`, so it
+  never touches the remote. `--no-sync` by contrast still **commits
+  locally** and leaves the branch diverged from upstream until you
+  `tonk pull` / `tonk push`.
+- **`ident`/`ordering` are manual.** Compute the next number before
+  asserting; don't assume they increment automatically.
+- **`assignee` is a person, not the operator.** Resolve it via the
+  `squash.person` query (see *Resolve a person for `assignee`*); never use
+  `tonk identity` or a `member` handle.
+- A re-asserted identical body is a no-op (same content-addressed entity);
+  changing any field mints a new entity unless you target an existing one
+  via `this: ?b` from a query join.

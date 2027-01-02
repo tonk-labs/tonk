@@ -149,7 +149,7 @@ fn io(error: impl std::fmt::Display) -> LogError {
 /// The newest `limit` revisions of the active branch, newest first, each before
 /// any of its ancestors.
 pub async fn revisions(site: &TonkSite, limit: usize) -> Result<Vec<RevisionRow>, LogError> {
-    let session = site.branch_to_read().await.map_err(io)?;
+    let session = site.branch().await.map_err(io)?;
     let entries = session
         .handle()
         .log(&site.operator, limit)
@@ -188,7 +188,19 @@ pub async fn filter_for(
     let attributes = match concept {
         Some(name) => {
             let info = data_ops::require_concept(site, name).await?;
-            Some(info.shape.stored())
+            // A field names one relation, `domain/name`; a keyed
+            // collection names a whole domain, kept as the `domain/`
+            // prefix every entry's relation starts with.
+            Some(
+                info.descriptor
+                    .with()
+                    .iter()
+                    .map(|(_, field)| match field.name() {
+                        Some(name) => format!("{}/{name}", field.domain()),
+                        None => format!("{}/", field.domain()),
+                    })
+                    .collect(),
+            )
         }
         None => None,
     };
@@ -228,7 +240,7 @@ pub async fn changes(
     limit: usize,
 ) -> Result<Vec<ChangeRow>, LogError> {
     let names = schema::name_claims_by_entity(site).await.map_err(io)?;
-    let session = site.branch_to_read().await.map_err(io)?;
+    let session = site.branch().await.map_err(io)?;
     let history = session.handle().history(&site.operator);
     let selector = match filter.revision {
         Some(version) => HistorySelector::At(version),

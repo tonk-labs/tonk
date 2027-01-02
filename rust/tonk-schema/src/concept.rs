@@ -133,15 +133,6 @@ pub enum ConceptLookupError {
         /// Entity URI that should have been an attribute.
         entity: String,
     },
-    /// What is stored is no declaration this release reads: another
-    /// release or a peer wrote it. The rest of the space is not concerned.
-    #[error("{entity} does not read as a declaration: {reason}")]
-    Unreadable {
-        /// The attribute or the concept that does not read.
-        entity: String,
-        /// What is wrong with it.
-        reason: String,
-    },
     /// Underlying query failure (I/O, planner, etc.).
     #[error("{message}")]
     Query {
@@ -151,23 +142,6 @@ pub enum ConceptLookupError {
 }
 
 impl ConceptLookupError {
-    /// `entity` holds what does not read, for this `reason`.
-    pub fn unreadable(entity: &Entity, reason: impl Into<String>) -> Self {
-        Self::Unreadable {
-            entity: entity.to_string(),
-            reason: reason.into(),
-        }
-    }
-
-    /// Whether the fault is in what is stored of one declaration, and not in
-    /// reading the store: a listing leaves that one out and goes on.
-    pub fn is_of_the_declaration(&self) -> bool {
-        matches!(
-            self,
-            Self::MissingAttribute { .. } | Self::Unreadable { .. }
-        )
-    }
-
     /// Wrap an underlying query failure as a [`ConceptLookupError`].
     pub fn query(message: impl Into<String>) -> Self {
         Self::Query {
@@ -338,7 +312,11 @@ impl ConceptByEntity {
                     entity: attribute_entity.to_string(),
                 });
             };
-            let field = field_of(facts.descriptor, optional_fields.contains(&field_name));
+            let field = if optional_fields.contains(&field_name) {
+                ConceptFieldDescriptor::optional(facts.descriptor)
+            } else {
+                ConceptFieldDescriptor::required(facts.descriptor)
+            };
             fields.push((field_name, field));
         }
 
@@ -347,7 +325,7 @@ impl ConceptByEntity {
         }
 
         let descriptor = ConceptDescriptor::try_from(fields)
-            .map_err(|e| ConceptLookupError::unreadable(&self.entity, e.to_string()))?;
+            .map_err(|e| ConceptLookupError::query(format!("invalid concept descriptor: {e:?}")))?;
         Ok(Some(Concept {
             entity: self.entity,
             descriptor,
@@ -410,8 +388,8 @@ impl AttributeByEntity {
             return Ok(None);
         };
         let policy = attribute_policy_facts(&self.entity, source, env).await?;
-        let descriptor = build_attribute_descriptor(&facts, &policy)
-            .map_err(|reason| ConceptLookupError::unreadable(&self.entity, reason))?;
+        let descriptor =
+            build_attribute_descriptor(&facts, &policy).map_err(ConceptLookupError::query)?;
         Ok(Some(Attribute {
             entity: self.entity,
             descriptor,
@@ -469,7 +447,7 @@ async fn attribute_policy_facts<Env: QueryEnv>(
 
 /// Builder for looking up an attribute by its *selector id* — the
 /// `domain/name` string stored as its `db.attribute/id` claim.
-/// This is how a claim that names only a domain discovers whether
+/// This is how a claim-domain head (`xyz.tonk!:`) discovers whether
 /// the `<domain>/<field>` attribute a body field maps onto is
 /// declared on the branch, so the declared cardinality and value
 /// type govern instead of synthesized defaults.
@@ -511,8 +489,8 @@ impl AttributeById {
             return Ok(None);
         };
         let policy = attribute_policy_facts(&facts.this, source, env).await?;
-        let descriptor = build_attribute_descriptor(&facts, &policy)
-            .map_err(|reason| ConceptLookupError::unreadable(&facts.this, reason))?;
+        let descriptor =
+            build_attribute_descriptor(&facts, &policy).map_err(ConceptLookupError::query)?;
         Ok(Some(Attribute {
             entity: facts.this,
             descriptor,
@@ -552,68 +530,11 @@ impl AttributeByName {
     }
 }
 
-/// Write one fact of a definition into `update`. dialog keeps what it reads
-/// of a rule or a command's concept under `dialog.`, and since 0.6 refuses
-/// an application's write there: those are recorded as its own.
-pub fn write_fact(
-    update: &mut impl Update,
-    the: CorpusRelation,
-    of: Entity,
-    is: Value,
-    cardinality: dialog_corpus::Cardinality,
-) {
-    if dialog_corpus::tree::is_engine_written(the.as_str()) {
-        update.record(the, of, is, cardinality);
-    } else {
-        update.associate(the, of, is, cardinality);
-    }
-}
-
-/// Withdraw a fact [`write_fact`] wrote.
-pub fn withdraw_fact(update: &mut impl Update, the: CorpusRelation, of: Entity, is: Value) {
-    if dialog_corpus::tree::is_engine_written(the.as_str()) {
-        update.unrecord(the, of, is);
-    } else {
-        update.dissociate(the, of, is);
-    }
-}
-
-/// The entity of the pick tonk stores for `descriptor`. 0.6 holds a
-/// cardinality and the listed values; an attribute that lists its values and
-/// keeps every claim is what 0.5 read as `top:`.
-pub fn pick_of(descriptor: &AttributeDescriptor) -> &'static str {
-    match descriptor.cardinality() {
-        dialog_query::Cardinality::One => "last:",
-        dialog_query::Cardinality::Many if descriptor.among().is_empty() => "all:",
-        dialog_query::Cardinality::Many => "top:",
-    }
-}
-
-/// `descriptor` as a concept's field. The ranking an attribute carried in
-/// 0.5 is the field's in 0.6, so a listed attribute is picked here.
-pub fn field_of(descriptor: AttributeDescriptor, optional: bool) -> ConceptFieldDescriptor {
-    let ranked = pick_of(&descriptor) == "top:";
-    let field = if optional {
-        ConceptFieldDescriptor::optional(descriptor)
-    } else {
-        ConceptFieldDescriptor::required(descriptor)
-    };
-    if ranked {
-        // Refused only for a keyed collection, which lists nothing.
-        field
-            .clone()
-            .picking(dialog_query::selective::Selective::Top)
-            .unwrap_or(field)
-    } else {
-        field
-    }
-}
-
 /// The facts an attribute entity carries for `descriptor`, under its
 /// identity: `db.attribute/id`, `db.attribute/as` when it has a type,
 /// `db.attribute/pick`, `db.attribute/among` when its `as:` lists
-/// values, and `db.meta/description`. What declaring an attribute
-/// writes, and what [`AttributeByEntity`] reads back.
+/// values, and `db.meta/description`. What an `attribute!:`
+/// declaration writes, and what [`AttributeByEntity`] reads back.
 pub fn attribute_statements(
     descriptor: &AttributeDescriptor,
 ) -> Result<Vec<dialog_query::AttributeStatement>, String> {
@@ -626,7 +547,9 @@ pub fn attribute_statements(
         the,
         of: entity.clone(),
         is: value,
-        cardinality: Some(dialog_query::Cardinality::One),
+        cause: None,
+        cardinality: None,
+        pick: Some(dialog_query::Pick::Last),
     };
     let mut statements = vec![claim(
         the!("db.attribute/id"),
@@ -639,7 +562,9 @@ pub fn attribute_statements(
             .map_err(|e| format!("type is no entity: {e}"))?;
         statements.push(claim(the!("db.attribute/as"), Value::Entity(kind)));
     }
-    let pick: Entity = pick_of(descriptor)
+    let pick: Entity = descriptor
+        .pick()
+        .uri()
         .parse()
         .map_err(|e| format!("pick is no entity: {e}"))?;
     statements.push(claim(the!("db.attribute/pick"), Value::Entity(pick)));
@@ -681,17 +606,10 @@ fn build_attribute_descriptor(
             serde_json::Value::String(kind.0.to_string()),
         );
     }
-    // A ranking pick has no cardinality: it is passed on as it is, and
-    // dialog refuses it by name.
-    let pick = facts.pick.0.to_string();
-    let (key, word) = match pick.as_str() {
-        "last:" | "last" => ("cardinality", "one".to_owned()),
-        "all:" | "all" => ("cardinality", "many".to_owned()),
-        // Ranked by its listed values: the field picks (`field_of`).
-        "top:" | "top" if policy.among.is_some() => ("cardinality", "many".to_owned()),
-        _ => ("pick", pick),
-    };
-    shape.insert(key.to_owned(), serde_json::Value::String(word));
+    shape.insert(
+        "pick".to_owned(),
+        serde_json::Value::String(facts.pick.0.to_string()),
+    );
     if !facts.description.0.is_empty() {
         shape.insert(
             "description".to_owned(),
@@ -767,9 +685,7 @@ impl Statement for AnonymousConcept {
             &self.this,
             &self.descriptor,
             update,
-            |update, the, of, is| {
-                Update::associate(update, the, of, is, dialog_corpus::Cardinality::Many)
-            },
+            |update, the, of, is| Update::associate(update, the, of, is, dialog_corpus::Pick::All),
         );
     }
     fn retract(self, update: &mut impl Update) {
@@ -872,9 +788,7 @@ impl Statement for TransientConcept {
             &self.this,
             &self.descriptor,
             update,
-            |update, the, of, is| {
-                Update::associate(update, the, of, is, dialog_corpus::Cardinality::Many)
-            },
+            |update, the, of, is| Update::associate(update, the, of, is, dialog_corpus::Pick::All),
         );
         dialog_repository::Transient(self.this).assert(update);
     }
@@ -885,7 +799,7 @@ impl Statement for TransientConcept {
     }
 }
 
-/// A **command** — what a sent command is written as.
+/// A **command** — the `command!:` notation's write-type.
 ///
 /// A command *is* a transient concept: facts of this concept exist
 /// for one commit cycle and are swept before the branch state is
@@ -1459,12 +1373,6 @@ fn resolve_string_filter(term: &Option<Term<dialog_query::Any>>, input: &Match) 
 /// enumerating its `db.concept.with/*` claims and resolving
 /// each referenced attribute via the [`AnonymousAttribute`]
 /// concept query.
-///
-/// `None` too for a concept that does not read, one with an attribute 0.5
-/// declared `pick: :max` say: every query of the space comes through here,
-/// and none of the others is to fail for it. What was left out, and why, is
-/// [`ConceptDefinition::set_aside`](crate::resolution::ConceptDefinition::set_aside)'s
-/// to say.
 async fn resolve_branch_descriptor<'a, Env>(
     entity: &Entity,
     env: &'a Env,
@@ -1527,19 +1435,21 @@ where
             .try_vec()
             .await?;
         let policy = AttributePolicyFacts::from_claims(policy);
-        let Ok(descriptor) = build_attribute_descriptor(&facts, &policy) else {
-            return Ok(None);
+        let descriptor =
+            build_attribute_descriptor(&facts, &policy).map_err(EvaluationError::Store)?;
+        let field = if optional_fields.contains(&field_name) {
+            ConceptFieldDescriptor::optional(descriptor)
+        } else {
+            ConceptFieldDescriptor::required(descriptor)
         };
-        let field = field_of(descriptor, optional_fields.contains(&field_name));
         fields.push((field_name, field));
     }
 
     if fields.is_empty() {
         return Ok(None);
     }
-    let Ok(descriptor) = ConceptDescriptor::try_from(fields) else {
-        return Ok(None);
-    };
+    let descriptor = ConceptDescriptor::try_from(fields)
+        .map_err(|e| EvaluationError::Store(format!("invalid concept descriptor: {e:?}")))?;
     // `ConceptDescriptor::try_from` leaves `description` as `None`.
     // The concept's own `db.meta/description` claim carries
     // it, so fetch that and fold it in — a JSON round-trip is the
@@ -2266,8 +2176,8 @@ mod tests {
         let descriptor: ConceptDescriptor = serde_json::from_str(
             r#"{
                 "with": {
-                    "status": { "the": "xyz.tonk.job/status", "as": ["case:suspended", "case:active"], "pick": "top" },
-                    "tags": { "the": "xyz.tonk.job/tags", "as": "text:", "pick": "all" },
+                    "status": { "the": "xyz.tonk.job/status", "as": ["case:suspended", "case:active"] },
+                    "tags": { "the": "xyz.tonk.job/tags", "as": "text:", "pick": "all:" },
                     "name": { "the": "xyz.tonk.job/name", "as": "text:" }
                 }
             }"#,
@@ -2305,7 +2215,7 @@ mod tests {
                 .clone()
         };
         let status = field("status");
-        assert_eq!(crate::concept::pick_of(&status), "top:");
+        assert_eq!(status.pick().name(), "top");
         assert_eq!(
             status.among(),
             &[
@@ -2325,9 +2235,9 @@ mod tests {
             declared.to_uri(),
             "the rebuilt descriptor keeps the declared identity"
         );
-        assert_eq!(field("tags").cardinality(), dialog_query::Cardinality::Many);
+        assert_eq!(field("tags").pick().name(), "all");
         let name = field("name");
-        assert_eq!(name.cardinality(), dialog_query::Cardinality::One);
+        assert_eq!(name.pick().name(), "last");
         assert!(name.among().is_empty());
         Ok(())
     }
@@ -2848,7 +2758,7 @@ mod tests {
         let branch = repo.branch("main").open().perform(&operator).await?;
 
         // Use the `concept:` scheme for targets — this matches
-        // the real-world case where a declared concept derives a
+        // the real-world case where `concept!: &page` derives a
         // content-hashed `concept:…` entity URI for each body.
         // Same supersession path, different value scheme; this
         // catches a bug where the cardinality-one filter was

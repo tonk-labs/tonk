@@ -25,7 +25,9 @@ while [ "$i" -le "$NOTES" ]; do
   [ "$end" -gt "$NOTES" ] && end="$NOTES"
   while [ "$i" -le "$end" ]; do
     cat >> "$batch_file" <<EOF
-(assert (id:note-$i :note/title "Note $i" :note/body "Body of perf note $i. Enough text to make the block payloads non-trivial rather than a couple of bytes each."))
+note!: &note-$i
+  title: "Note $i"
+  body: "Body of perf note $i. Enough text to make the block payloads non-trivial rather than a couple of bytes each."
 EOF
     i=$((i + 1))
   done
@@ -35,7 +37,7 @@ done
 # A directory view over the notes, auto-surfaced as the space home when
 # the home is blank — so the joiner's first render issues the narrow
 # query that walks the note tree.
-"$TONK" view add note --template '[:article [:h3 ?title] [:p ?body]]' \
+"$TONK" view add note --template '<article><h3>{title}</h3><p>{body}</p></article>' \
   || echo "seed: view add failed (continuing; home stays default)" >&2
 
 echo "seed: $NOTES notes asserted" >&2

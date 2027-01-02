@@ -6,10 +6,9 @@
 
 use std::collections::BTreeSet;
 
-use axum::{
-    Json,
-    extract::{Extension, State},
-};
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+use axum::extract::Extension;
+use axum::{Json, extract::State};
 use dialog_query::{Output as _, Query, Term};
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 use tokio::sync::oneshot;
@@ -102,7 +101,7 @@ impl dialog_capability::Provider<tonk_schema::command::DeleteAccount>
         use tonk_schema::invocation::Failure;
         use tonk_schema::{ceremony, ceremony_state};
 
-        let email = command.email;
+        let email = command.email.0;
         log!(
             "delete-account: asked from client {:?}",
             self.client().map(|c| c.0.clone())
@@ -279,52 +278,32 @@ async fn purge_inner(
             .subject
             .parse()
             .map_err(|error| format!("reviewed space DID became invalid: {error:?}"))?;
-        super::repository::erase_space(state, &subject)
+        super::repository::remove_space_inner(state, &subject)
             .await
             .map_err(|error| format!("the local replica of {subject} was not removed: {error}"))?;
         let tonk = state.read().await;
         super::customer::retract_space_provider(&tonk, &subject).await;
     }
-    {
+    let retired = {
         let tonk = state.read().await;
         super::customer::clear_customer(&tonk)
             .await
             .map_err(|error| error.to_string())?;
-    }
-    leave_deleted(state, source, current.joined_spaces).await
-}
-
-/// Leave the branch of an account that is gone.
-///
-/// Signing out moves the profile onto an empty branch and reloads the page
-/// onto it, which is also where a genuinely new account can be created. The
-/// deleted account's branch stays behind as data. With its account gone there
-/// is nothing to return to unless spaces were joined through it, so a branch
-/// holding none is taken out of use: not listed, not landed on, and its name
-/// not taken again. One that still holds joined spaces stays listed so they
-/// remain reachable.
-#[cfg_attr(
-    not(all(target_arch = "wasm32", target_os = "unknown")),
-    allow(dead_code)
-)]
-pub(super) async fn leave_deleted(
-    state: &AppState,
-    source: Option<&super::ClientId>,
-    joined_spaces: usize,
-) -> Result<(), String> {
-    let left = state.read().await.active_branch.clone();
-    if joined_spaces == 0 {
-        let tonk = state.read().await;
-        super::profile::retire_branch(&tonk, &left)
-            .await
-            .map_err(|error| error.to_string())?;
-    }
+        tonk.active_branch.clone()
+    };
+    // Signing out moves the profile onto an empty branch and reloads the
+    // page onto it, which is also where a genuinely new account can be
+    // created. The deleted account's branch stays behind as data: with
+    // its account gone there is nothing to return to unless spaces were
+    // joined through it, so a branch holding none is forgotten rather
+    // than left listed as a ghost, and one that still holds joined
+    // spaces stays listed so they remain reachable.
     let _ = super::account::unlink(State(state.clone()), source.cloned().map(Extension))
         .await
         .map_err(|error| format!("the profile did not unlink: {error}"))?;
-    if joined_spaces == 0 {
+    if current.joined_spaces == 0 {
         let tonk = state.read().await;
-        super::profile::forget_branch(&tonk, &left).await;
+        super::profile::forget_branch(&tonk, &retired).await;
     }
     Ok(())
 }
@@ -426,7 +405,9 @@ mod tests {
             &env,
             tonk_schema::command::DeleteAccount {
                 this: "cmd:delete-account".parse().expect("entity"),
-                email: "pending@example.test".into(),
+                email: tonk_schema::domain::command::delete_account::Email(
+                    "pending@example.test".into(),
+                ),
             },
         )
         .await;
@@ -444,8 +425,7 @@ mod tests {
             .await
             .unwrap();
         let rows: Vec<CeremonyStatus> = session
-            .state
-            .stack()
+            .handle()
             .query()
             .select(Query::<CeremonyStatus>::default())
             .perform(&tonk.operator)
@@ -476,7 +456,9 @@ mod tests {
         );
         let command = tonk_schema::command::DeleteAccount {
             this: "id:delete-account".parse().unwrap(),
-            email: "someone@example.com".into(),
+            email: tonk_schema::domain::command::delete_account::Email(
+                "someone@example.com".into(),
+            ),
         };
         let outcome = dialog_capability::Provider::<tonk_schema::command::DeleteAccount>::execute(
             &env, command,

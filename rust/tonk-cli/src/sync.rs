@@ -9,11 +9,11 @@
 //! worker uses.
 
 use dialog_capability::AuthorizeError;
-use dialog_reactor::BranchSession;
 use dialog_repository::{
     Branch, FetchError, PullError, PushError, Revision, TreeReference, Upstream,
 };
 use thiserror::Error;
+use tonk_account::before;
 use tonk_schema::SyncState;
 use tonk_worker_api::{compare_heads, is_newer_format, says_newer_format};
 
@@ -234,23 +234,18 @@ fn authorization<'a>(error: &'a (dyn std::error::Error + 'static)) -> Option<&'a
 /// `outcome.advanced` to learn whether anything actually went
 /// over the wire.
 pub async fn push(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
+    match push_once(site).await {
+        Err(SyncError::NewerFormat) if follows_kept(site).await => push_once(site).await,
+        done => done,
+    }
+}
+
+async fn push_once(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
     let session = site
         .branch()
         .await
         .map_err(|e| SyncError::Io(format!("acquire branch: {e}")))?;
     let branch = session.handle();
-    // One before may have failed, and nothing has come since.
-    if session.state.keeps_late() {
-        session.state.look_again();
-    }
-    // Where the upstream doesn't take it the push below says why.
-    let space = site.reactor.repository(crate::site::REPO_NAME);
-    let space = space.branch(branch.name());
-    match space.convert_late(&site.operator).await {
-        // Paused, it waits, though this push was asked for by name.
-        Ok(_) | Err(dialog_reactor::ReactorError::Paused) => {}
-        Err(e) => return Err(SyncError::Io(format!("look for what came late: {e}"))),
-    }
     let before = branch.revision();
     let upstream_after = run_remote(
         "push active branch",
@@ -259,6 +254,22 @@ pub async fn push(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
         map_push_error,
     )
     .await?;
+    let meta = site
+        .repository
+        .branch(crate::remote::META_BRANCH)
+        .open()
+        .perform(&site.operator)
+        .await
+        .map_err(|error| SyncError::Io(format!("open meta branch: {error}")))?;
+    if tonk_account::peer::upstream(&meta).is_some() {
+        run_remote(
+            "push metadata",
+            upstream_target(&meta),
+            meta.push().perform(&site.operator),
+            map_push_error,
+        )
+        .await?;
+    }
     Ok(SyncOutcome {
         before: before.clone(),
         after: before,
@@ -274,46 +285,35 @@ pub async fn push(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
 /// refresh puts the head it read before that write back into the handle:
 /// queries, which read the handle as it is, then miss the write until
 /// something refreshes it again. Under the turn no local writer publishes.
-pub async fn refresh_shared(site: &TonkSite, session: &BranchSession) -> Result<(), SyncError> {
+pub async fn refresh_shared(site: &TonkSite, branch: &Branch) -> Result<(), SyncError> {
     let _turn = site
         .active_turn()
         .await
         .map_err(|e| SyncError::Io(format!("{e:#}")))?;
-    refresh(site, session).await
+    refresh(site, branch).await
 }
 
 /// [`refresh_shared`] for background sync, which must not wait on a
 /// writer: while one holds the branch's turn the refresh is skipped. The
 /// writer refreshes the handle itself and publishes through it, and a
 /// pull prepared over the head it had loses the swap and runs again.
-pub async fn refresh_unless_writing(
-    site: &TonkSite,
-    session: &BranchSession,
-) -> Result<(), SyncError> {
+pub async fn refresh_unless_writing(site: &TonkSite, branch: &Branch) -> Result<(), SyncError> {
     let name = crate::branches::active_name(site)
         .await
         .map_err(|e| SyncError::Io(format!("{e:#}")))?;
     let turn = crate::queue::try_take(&site.root, &name)
         .map_err(|e| SyncError::Io(format!("failed to check branch '{name}' for a writer: {e}")))?;
     match turn {
-        Some(_turn) => refresh(site, session).await,
+        Some(_turn) => refresh(site, branch).await,
         None => Ok(()),
     }
 }
 
-async fn refresh(site: &TonkSite, session: &BranchSession) -> Result<(), SyncError> {
-    let branch = session.handle();
-    let before = branch.revision();
+async fn refresh(site: &TonkSite, branch: &Branch) -> Result<(), SyncError> {
     branch
         .refresh(&site.operator)
         .await
-        .map_err(|e| SyncError::Io(format!("refresh branch: {e}")))?;
-    // Another process moved it, with a pull perhaps, which brought what this
-    // one has not looked at.
-    if branch.revision() != before {
-        session.state.look_again();
-    }
-    Ok(())
+        .map_err(|e| SyncError::Io(format!("refresh branch: {e}")))
 }
 
 /// Pull from the site's upstream into the active branch.
@@ -326,6 +326,13 @@ async fn refresh(site: &TonkSite, session: &BranchSession) -> Result<(), SyncErr
 /// one the merge was made on, and when a writer moved it in between, the
 /// pull is prepared again over the head that writer left.
 pub async fn pull(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
+    match pull_once(site).await {
+        Err(SyncError::NewerFormat) if follows_kept(site).await => pull_once(site).await,
+        done => done,
+    }
+}
+
+async fn pull_once(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
     let session = site
         .branch()
         .await
@@ -334,7 +341,7 @@ pub async fn pull(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
     let mut attempt = 0;
     let (before, merged) = loop {
         attempt += 1;
-        refresh_unless_writing(site, &session).await?;
+        refresh_unless_writing(site, branch).await?;
         let before = branch.revision();
         let prepared = run_remote(
             "pull active branch",
@@ -358,8 +365,41 @@ pub async fn pull(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
             Err(error) => return Err(map_pull_error(error)),
         }
     };
-    if merged.is_some() {
-        session.state.look_again();
+    let meta = site
+        .repository
+        .branch(crate::remote::META_BRANCH)
+        .open()
+        .perform(&site.operator)
+        .await
+        .map_err(|error| SyncError::Io(format!("open meta branch: {error}")))?;
+    if tonk_account::peer::upstream(&meta).is_some() {
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            meta.refresh(&site.operator)
+                .await
+                .map_err(|e| SyncError::Io(format!("refresh meta branch: {e}")))?;
+            let prepared = run_remote(
+                "pull metadata",
+                upstream_target(&meta),
+                meta.pull(dialog_repository::Download::MinimalRanges)
+                    .prepare(&site.operator),
+                map_pull_error,
+            )
+            .await?;
+            let turn = site
+                .turn(crate::remote::META_BRANCH)
+                .await
+                .map_err(|e| SyncError::Io(format!("failed to wait for the meta branch: {e}")))?;
+            match prepared.commit(&site.operator).await {
+                Ok(_) => break,
+                Err(error) if attempt < crate::queue::OUTSIDE_ATTEMPTS && lost_swap(&error) => {
+                    drop(turn);
+                    tokio::time::sleep(crate::queue::backoff(attempt)).await;
+                }
+                Err(error) => return Err(map_pull_error(error)),
+            }
+        }
     }
     let after = branch.revision();
     Ok(SyncOutcome {
@@ -398,6 +438,15 @@ pub async fn status(site: &TonkSite) -> Result<SyncState, SyncError> {
 
 /// Classify the site's sync state and retain its current local tree hash.
 pub async fn status_with_hash(site: &TonkSite) -> Result<SyncStatus, SyncError> {
+    match status_with_hash_once(site).await {
+        Err(SyncError::NewerFormat) if follows_kept(site).await => {
+            status_with_hash_once(site).await
+        }
+        done => done,
+    }
+}
+
+async fn status_with_hash_once(site: &TonkSite) -> Result<SyncStatus, SyncError> {
     let session = site
         .branch()
         .await
@@ -525,6 +574,19 @@ pub async fn status_offline(site: &TonkSite) -> Result<crate::context::SyncConte
     ))
 }
 
+/// Have the site's branch follow what tonk 0.6 kept on the server, where it
+/// migrated the branch there and this goes back to what was before
+/// ([`before`]). Whether it does now and did not before.
+async fn follows_kept(site: &TonkSite) -> bool {
+    if !before::goes_back() {
+        return false;
+    }
+    match site.branch().await {
+        Ok(session) => tonk_account::peer::follow_kept(session.handle(), &site.operator).await,
+        Err(_) => false,
+    }
+}
+
 fn map_fetch_error(error: FetchError) -> SyncError {
     match error {
         FetchError::BranchHasNoUpstream { branch } => SyncError::UpstreamNotConfigured { branch },
@@ -594,11 +656,6 @@ fn map_pull_error(error: PullError) -> SyncError {
 /// version of tonk, so this one cannot open it.
 pub const DEVICE_MOVED: &str = "what tonk keeps on this device was moved by a newer version of \
      tonk, so this version cannot open it; run `tonk update`. Nothing was lost";
-
-/// What a person reads when a newer version of tonk moved a space, here or on
-/// its server, so this one cannot open it.
-pub const SPACE_MOVED: &str = "this space was moved by a newer version of tonk, so this version \
-     cannot open it; run `tonk update`. Nothing was lost";
 
 /// What a person reads when a newer version of tonk moved their account, so
 /// this one cannot sync it.

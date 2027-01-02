@@ -37,16 +37,12 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen_futures::{future_to_promise, spawn_local};
 use web_sys::{CustomEvent, Element, EventTarget};
 
-use crate::Move;
 use crate::events;
 use crate::host::HostState;
 use crate::http;
 use crate::registry::{Entry, EntryId};
 use crate::stream::Stream;
-use crate::url::{
-    Carries, evaluate_url, fired_url, move_url, query_url, subscribe_url, transact_url,
-};
-use crate::will;
+use crate::url::{evaluate_url, query_url, subscribe_url, transact_url};
 use std::rc::Weak;
 
 /// One installed listener — the closure is held so it stays
@@ -74,20 +70,7 @@ pub(crate) fn attach_all(
     }));
     listeners.push(install_listener(target, events::SUBSCRIBE, {
         let state = state.clone();
-        move |ev| handle_subscribe(&ev, &state, Carries::Rows)
-    }));
-    listeners.push(install_listener(target, events::DRAW, {
-        let state = state.clone();
-        move |ev| handle_subscribe(&ev, &state, Carries::Drawing)
-    }));
-    listeners.push(install_listener(target, events::FIRE, {
-        move |ev| handle_fire(&ev)
-    }));
-    listeners.push(install_listener(target, events::MOVE, {
-        move |ev| handle_move(&ev)
-    }));
-    listeners.push(install_listener(target, events::LEAVE, {
-        move |ev| handle_leave(&ev)
+        move |ev| handle_subscribe(&ev, &state)
     }));
     listeners.push(install_listener(target, events::UNSUBSCRIBE, {
         move |ev| handle_unsubscribe(&ev, &state)
@@ -137,40 +120,6 @@ fn retry_held_ms() -> i32 {
 /// once the move is done. Delivered to the consumer's `notice` method.
 const UPGRADING_CONTROL: &str = "upgrading";
 
-/// The control frame that says what was done where this view is shown and
-/// wasn't saved, by a page that was gone when it was refused. Delivered to
-/// the consumer's `notice` method, with what to say as `reason` and the
-/// event's id as `event`.
-const UNSAVED_CONTROL: &str = "unsaved";
-
-/// The control frame the worker sends when that move waits for the server,
-/// which can't be reached: nothing was written, and the rows follow once it
-/// answers. Delivered to the consumer's `notice` method.
-const WAITING_CONTROL: &str = "waits-for-connection";
-
-/// The server is there and is being sent the move, which takes long.
-const SENDING_CONTROL: &str = "finishes-update";
-
-/// The same where this device has no proof yet that it may read the space.
-const REFUSED_CONTROL: &str = "waits-for-access";
-
-/// The same where the person paused the space, and is asked whether it may
-/// send once.
-const PAUSED_CONTROL: &str = "waits-to-send";
-
-/// The space waits, and all of it is fetched first so that it can be read.
-const FETCHING_CONTROL: &str = "fetches-to-read";
-
-/// The same where the person has not asked for a move at all.
-const HELD_CONTROL: &str = "earlier-release";
-
-/// The same where the person may only read the space, so somebody else has to.
-const WRITER_CONTROL: &str = "waits-for-writer";
-
-/// The same where a later version of tonk moved what the server holds: only
-/// an update of the app helps.
-const OUTDATED_CONTROL: &str = "update-needed";
-
 /// The control frame the worker sends when that move failed: the rows
 /// that follow are what the earlier release left. Delivered to the
 /// consumer's `error` method as an `upgrade` error, with the reason.
@@ -212,27 +161,9 @@ fn handle_control_frame(
         return true;
     }
     match control.name.as_str() {
-        name @ (UPGRADING_CONTROL | WAITING_CONTROL | SENDING_CONTROL | REFUSED_CONTROL
-        | PAUSED_CONTROL | FETCHING_CONTROL | HELD_CONTROL | WRITER_CONTROL
-        | OUTDATED_CONTROL) => {
+        UPGRADING_CONTROL => {
             let payload = js_sys::Object::new();
-            let _ = Reflect::set(&payload, &"control".into(), &name.into());
-            if let Some(reads) = &control.reads {
-                let _ = Reflect::set(&payload, &"reads".into(), &reads.as_str().into());
-            }
-            if let Some(step) = &control.step {
-                let _ = Reflect::set(&payload, &"step".into(), &step.as_str().into());
-            }
-            invoke_method(consumer, "notice", &payload, None);
-        }
-        UNSAVED_CONTROL => {
-            let payload = js_sys::Object::new();
-            let _ = Reflect::set(&payload, &"control".into(), &UNSAVED_CONTROL.into());
-            let reason = control.reason.unwrap_or_default();
-            let _ = Reflect::set(&payload, &"reason".into(), &reason.into());
-            if let Some(event) = control.event {
-                let _ = Reflect::set(&payload, &"event".into(), &event.into());
-            }
+            let _ = Reflect::set(&payload, &"control".into(), &UPGRADING_CONTROL.into());
             invoke_method(consumer, "notice", &payload, None);
         }
         UPGRADE_FAILED_CONTROL => {
@@ -261,23 +192,13 @@ fn handle_control_frame(
     true
 }
 
-/// A control frame's fields: its name, the reason where it says why, the
-/// event it is said of, and for a space that waits the branch to read from.
+/// A control frame's fields: its name and, for a failure, the reason.
 #[derive(serde::Deserialize)]
 struct ControlFrame {
     #[serde(rename = "control")]
     name: String,
     #[serde(default)]
     reason: Option<String>,
-    /// The event it is said of.
-    #[serde(default)]
-    event: Option<String>,
-    /// The branch that shows what is here while the space waits.
-    #[serde(default)]
-    reads: Option<String>,
-    /// How far the move has come which is being made.
-    #[serde(default)]
-    step: Option<String>,
 }
 
 /// The control frame `frame` carries, if it is one: a JSON object whose
@@ -619,110 +540,14 @@ fn handle_claim(ev: &CustomEvent) {
     let _ = Reflect::set(&detail, &JsValue::from_str("result"), &promise);
 }
 
-/// `tonk-fire` handler: an event of a drawn view, `detail.event`, sent to
-/// the worker that keeps the view. `detail.result` is `{status, answer}`
-/// whatever the status, since a refusal says how far the page is to be.
-fn handle_fire(ev: &CustomEvent) {
-    claim_event(ev);
-    let Ok(detail) = ev.detail().dyn_into::<Object>() else {
-        return;
-    };
-    let (space, branch, profile) = match route_from(&detail, event_origin(ev).as_ref()) {
-        Ok(route) => route,
-        Err(error) => return install_rejected_promise(&detail, error),
-    };
-    let url = fired_url(space.as_deref(), branch.as_deref(), profile);
-    let event = Reflect::get(&detail, &"event".into()).unwrap_or(JsValue::UNDEFINED);
-    let event = Some(event)
-        .filter(|event| event.is_object())
-        .and_then(|event| js_sys::JSON::stringify(&event).ok())
-        .and_then(|text| text.as_string());
-    let Some(event) = event else {
-        let error = ErrorDetail::new(ErrorKind::Parse, "tonk-fire: missing detail.event");
-        return install_rejected_promise(&detail, error);
-    };
-    let promise = future_to_promise(async move {
-        let (status, text) = http::post_answered(&url, &event)
-            .await
-            .map_err(|error| error_to_js(&error))?;
-        let result = Object::new();
-        // A body that is no JSON is the text of a refusal.
-        let answer = js_sys::JSON::parse(&text).unwrap_or_else(|_| text.into());
-        let _ = Reflect::set(&result, &"status".into(), &status.into());
-        let _ = Reflect::set(&result, &"answer".into(), &answer);
-        Ok(result.into())
-    });
-    let _ = Reflect::set(&detail, &"result".into(), &promise);
-}
-
-/// `tonk-move` handler: the consumer's space is moved as `detail.choice`
-/// says, [`Move`]. `detail.result` settles once it is.
-fn handle_move(ev: &CustomEvent) {
-    claim_event(ev);
-    let Ok(detail) = ev.detail().dyn_into::<Object>() else {
-        return;
-    };
-    let (space, branch, profile) = match route_from(&detail, event_origin(ev).as_ref()) {
-        Ok(route) => route,
-        Err(error) => return install_rejected_promise(&detail, error),
-    };
-    let choice = match get_string(&detail, "choice").as_deref() {
-        Some("convert") => Move::Convert,
-        Some("send") => Move::Send,
-        Some("read") => Move::Read,
-        _ => {
-            let error = ErrorDetail::new(ErrorKind::Parse, "tonk-move: no such detail.choice");
-            return install_rejected_promise(&detail, error);
-        }
-    };
-    let url = move_url(space.as_deref(), branch.as_deref(), profile, choice);
-    let promise = future_to_promise(async move {
-        let (status, answer) = http::post_answered(&url, "")
-            .await
-            .map_err(|error| error_to_js(&error))?;
-        // 503 says that it waits for the server now, which the stream says.
-        if status < 400 || status == 503 {
-            return Ok(status.into());
-        }
-        let error = ErrorDetail::new(ErrorKind::Upgrade, refusal(&answer));
-        Err(error_to_js(&error))
-    });
-    let _ = Reflect::set(&detail, &"result".into(), &promise);
-}
-
-/// `tonk-leave` handler: what `detail.events` would post is left with
-/// [`will`].
-fn handle_leave(ev: &CustomEvent) {
-    claim_event(ev);
-    let Ok(detail) = ev.detail().dyn_into::<Object>() else {
-        return;
-    };
-    let Ok((space, branch, profile)) = route_from(&detail, event_origin(ev).as_ref()) else {
-        return;
-    };
-    let Some(key) = get_string(&detail, "key") else {
-        return;
-    };
-    let url = fired_url(space.as_deref(), branch.as_deref(), profile);
-    let events = Reflect::get(&detail, &"events".into()).unwrap_or(JsValue::UNDEFINED);
-    let events = js_sys::Array::from(&events)
-        .into_iter()
-        .filter_map(|event| {
-            let event = js_sys::JSON::stringify(&event).ok()?.as_string()?;
-            Some(http::to_post(&url, event))
-        });
-    will::leave(&key, events.collect());
-}
-
-/// `tonk-subscribe` handler, and that of `tonk-draw`, which differs in
-/// what it asks (`detail.view`) and in what its stream carries.
+/// `tonk-subscribe` handler.
 ///
 /// Resolves the route, inserts an entry in the registry, opens an
 /// upstream SSE, routes each frame to the consumer's
 /// `reset(conclusions, opts)` method (v1 SW emits only `reset`).
 /// Writes `{ cancel }` into `detail.subscription` for caller-side
 /// teardown.
-fn handle_subscribe(ev: &CustomEvent, state: &Rc<RefCell<HostState>>, carries: Carries) {
+fn handle_subscribe(ev: &CustomEvent, state: &Rc<RefCell<HostState>>) {
     claim_event(ev);
     let detail = match ev.detail().dyn_into::<Object>() {
         Ok(o) => o,
@@ -770,13 +595,9 @@ fn handle_subscribe(ev: &CustomEvent, state: &Rc<RefCell<HostState>>, carries: C
         .ok()
         .and_then(|v| v.as_f64())
         .unwrap_or(0.0) as u32;
-    let url = subscribe_url(carries, space.as_deref(), branch.as_deref(), profile, depth);
+    let url = subscribe_url(space.as_deref(), branch.as_deref(), profile, depth);
 
-    let asked = match carries {
-        Carries::Rows => "query",
-        Carries::Drawing => "view",
-    };
-    let query_val = match Reflect::get(&detail, &JsValue::from_str(asked)) {
+    let query_val = match Reflect::get(&detail, &JsValue::from_str("query")) {
         Ok(v) if !v.is_undefined() && !v.is_null() => v,
         _ => return,
     };
@@ -791,7 +612,6 @@ fn handle_subscribe(ev: &CustomEvent, state: &Rc<RefCell<HostState>>, carries: C
             consumer: consumer.clone(),
             space: space.clone(),
             branch: branch.clone(),
-            carries,
             query: query_val.clone(),
             tag: tag_js.clone(),
             depth,
@@ -801,7 +621,7 @@ fn handle_subscribe(ev: &CustomEvent, state: &Rc<RefCell<HostState>>, carries: C
         })
     };
 
-    attach(state, entry_id, 0, carries, url, query_ipld, false);
+    attach(state, entry_id, 0, url, query_ipld, false);
 
     install_subscription_handle(&detail, state.clone(), entry_id);
 }
@@ -880,17 +700,11 @@ async fn refresh_entry(state: &Rc<RefCell<HostState>>, entry_id: crate::registry
     // Snapshot what we need under one borrow.
     let snapshot = {
         let s = state.borrow();
-        s.registry.get(entry_id).map(|e| {
-            (
-                e.consumer.clone(),
-                e.carries,
-                e.query.clone(),
-                e.tag.clone(),
-                e.depth,
-            )
-        })
+        s.registry
+            .get(entry_id)
+            .map(|e| (e.consumer.clone(), e.query.clone(), e.tag.clone(), e.depth))
     };
-    let Some((consumer, carries, query, tag, depth)) = snapshot else {
+    let Some((consumer, query, tag, depth)) = snapshot else {
         return;
     };
     if !consumer.is_connected() {
@@ -928,7 +742,7 @@ async fn refresh_entry(state: &Rc<RefCell<HostState>>, entry_id: crate::registry
     }
     // Abort the existing upstream and clear its handle so the
     // refresh's new subscription is the only live one.
-    let url = subscribe_url(carries, space.as_deref(), branch.as_deref(), profile, depth);
+    let url = subscribe_url(space.as_deref(), branch.as_deref(), profile, depth);
     let attempt = {
         let mut s = state.borrow_mut();
         let Some(e) = s.registry.entries_mut().get_mut(&entry_id) else {
@@ -953,7 +767,7 @@ async fn refresh_entry(state: &Rc<RefCell<HostState>>, entry_id: crate::registry
         Ok(v) => v,
         Err(_) => return,
     };
-    attach(state, entry_id, attempt, carries, url, body_ipld, true);
+    attach(state, entry_id, attempt, url, body_ipld, true);
 }
 
 /// Put `entry_id`'s open `attempt` on the stream for `url` and `body`:
@@ -963,14 +777,11 @@ fn attach(
     state: &Rc<RefCell<HostState>>,
     entry_id: EntryId,
     attempt: u64,
-    carries: Carries,
     url: String,
     body: Ipld,
     reconnect: bool,
 ) {
     let key = match serde_ipld_dagjson::to_vec(&body) {
-        // The worker keeps one drawing for one page, so no two share one.
-        Ok(_) if carries == Carries::Drawing => format!("{url}\n{entry_id:?}"),
         Ok(bytes) => format!("{url}\n{}", String::from_utf8_lossy(&bytes)),
         Err(e) => {
             let error = ErrorDetail::new(ErrorKind::Parse, format!("body dag-json: {e}"));
@@ -1001,9 +812,6 @@ fn attach(
         }
         None => {
             let stream = Stream::open(entry_id, attempt, reconnect);
-            if carries == Carries::Drawing {
-                stream.keep_to_one();
-            }
             state.borrow_mut().streams.insert(key.clone(), &stream);
             spawn_local(open_stream(
                 state.clone(),
@@ -1131,9 +939,9 @@ fn deliver_to(
         s.registry
             .get(entry_id)
             .filter(|entry| entry.attempt == attempt)
-            .map(|entry| (entry.consumer.clone(), entry.tag.clone(), entry.carries))
+            .map(|entry| (entry.consumer.clone(), entry.tag.clone()))
     };
-    let Some((consumer, tag, carries)) = target else {
+    let Some((consumer, tag)) = target else {
         return false;
     };
     if handle_control_frame(state, entry_id, frame, &consumer, tag.as_ref()) {
@@ -1149,9 +957,6 @@ fn deliver_to(
     // `Reflect::get` cannot see. Parsed per consumer, so none shares
     // another's rows.
     match js_sys::JSON::parse(frame) {
-        Ok(frame_js) if carries == Carries::Drawing => {
-            invoke_method_marked(&consumer, "draw", &frame_js, tag.as_ref(), reconnect);
-        }
         Ok(frame_js) => deliver_frame(&consumer, &frame_js, tag.as_ref(), reconnect),
         Err(e) => invoke_method(
             &consumer,
@@ -1280,7 +1085,7 @@ fn invoke_method_marked(
 
 /// `tonk-evaluate` handler.
 ///
-/// Resolves the route, POSTs the raw notation text
+/// Resolves the route, POSTs the raw asserted-notation text
 /// (`detail.document`) to the `/evaluate` endpoint (with
 /// `?transact=false` for a dry run), resolves the parsed response
 /// into `detail.result`.
@@ -1329,16 +1134,6 @@ fn handle_evaluate(ev: &CustomEvent) {
     let _ = Reflect::set(&detail, &JsValue::from_str("result"), &promise);
 }
 
-/// What a person reads of `answer`, the body of a refusal: its message, or
-/// all of it where it is not the worker's.
-fn refusal(answer: &str) -> String {
-    let said = js_sys::JSON::parse(answer).ok();
-    let error = said.and_then(|said| Reflect::get(&said, &"error".into()).ok());
-    let message = error.and_then(|error| Reflect::get(&error, &"message".into()).ok());
-    let message = message.and_then(|message| message.as_string());
-    message.unwrap_or_else(|| answer.to_owned())
-}
-
 #[cfg(all(test, target_arch = "wasm32", target_os = "unknown"))]
 mod tests {
     use super::*;
@@ -1370,7 +1165,7 @@ mod tests {
 
             let calls = Array::new();
             let mut closures = Vec::new();
-            for method in ["reset", "update", "draw", "error"] {
+            for method in ["reset", "update", "error"] {
                 let calls_for_method = calls.clone();
                 let method_name = method.to_owned();
                 let closure = Closure::wrap(Box::new(move |payload: JsValue, opts: JsValue| {
@@ -1529,14 +1324,6 @@ mod tests {
         assert!(done(), "controlled callback did not arrive");
     }
 
-    /// A refused move is said in the worker's words, not in its JSON.
-    #[dialog_common::test]
-    fn it_reads_the_reason_of_a_refusal() {
-        let answer = r#"{"error":{"kind":"internal","message":"a rule does not read"}}"#;
-        assert_eq!(refusal(answer), "a rule does not read");
-        assert_eq!(refusal("no such page"), "no such page");
-    }
-
     #[dialog_common::test]
     async fn it_ignores_an_old_open_that_finishes_after_navigation() {
         let fetch = PendingFetch::new();
@@ -1558,7 +1345,6 @@ mod tests {
             consumer: consumer.element.clone(),
             space: Some("old-space".into()),
             branch: Some("main".into()),
-            carries: Carries::Rows,
             query: Object::new().into(),
             tag: Some("entity".into()),
             depth: 0,
@@ -1900,7 +1686,6 @@ mod tests {
             consumer: consumer.element.clone(),
             space: Some("space".into()),
             branch: Some("main".into()),
-            carries: Carries::Rows,
             query: Object::new().into(),
             tag: Some(tag.into()),
             depth: 0,
@@ -1917,40 +1702,6 @@ mod tests {
 
     const URL: &str = "/api/repository/space/branch/main/query";
 
-    /// The worker keeps a drawing per page, so two consumers of one view have
-    /// a stream each, and what it says comes to `draw` as it was said.
-    #[dialog_common::test]
-    async fn it_opens_a_stream_of_its_own_for_every_drawing() {
-        let fetch = PendingFetch::new();
-        let state = Rc::new(RefCell::new(HostState::new()));
-        let (first, first_id) = subscribed(&state, "view");
-        let (second, second_id) = subscribed(&state, "view");
-        for id in [first_id, second_id] {
-            if let Some(entry) = state.borrow_mut().registry.entries_mut().get_mut(&id) {
-                entry.carries = Carries::Drawing;
-            }
-            let url = subscribe_url(Carries::Drawing, Some("space"), Some("main"), false, 0);
-            assert_eq!(url, "/api/repository/space/branch/main/view?level=0");
-            attach(&state, id, 0, Carries::Drawing, url, query("note"), false);
-        }
-        wait_ms(5).await;
-        assert_eq!(fetch.pending(), 2);
-        fetch.call("open", 0, &JsValue::UNDEFINED);
-        wait_ms(0).await;
-        fetch.call("frame", 0, &r#"{"nonce":"1","from":0,"ops":[]}"#.into());
-        until(|| first.len() == 1).await;
-        assert_eq!(second.len(), 0);
-        let call = first.call(0);
-        assert_eq!(method_of(&call), "draw");
-        let payload: Object = payload_of(&call).dyn_into().unwrap();
-        assert_eq!(field(&payload, "nonce").as_string().as_deref(), Some("1"));
-        for id in [first_id, second_id] {
-            state.borrow_mut().registry.remove(id);
-        }
-        first.element.remove();
-        second.element.remove();
-    }
-
     /// Two consumers asking the same question ride one upstream, and each
     /// gets every frame with its own tag.
     #[dialog_common::test]
@@ -1959,24 +1710,8 @@ mod tests {
         let state = Rc::new(RefCell::new(HostState::new()));
         let (first, first_id) = subscribed(&state, "model");
         let (second, second_id) = subscribed(&state, "model");
-        attach(
-            &state,
-            first_id,
-            0,
-            Carries::Rows,
-            URL.into(),
-            query("note"),
-            false,
-        );
-        attach(
-            &state,
-            second_id,
-            0,
-            Carries::Rows,
-            URL.into(),
-            query("note"),
-            false,
-        );
+        attach(&state, first_id, 0, URL.into(), query("note"), false);
+        attach(&state, second_id, 0, URL.into(), query("note"), false);
         wait_ms(5).await;
         let opened = fetch.pending();
         fetch.call("open", 0, &JsValue::UNDEFINED);
@@ -2019,15 +1754,7 @@ mod tests {
         let fetch = PendingFetch::new();
         let state = Rc::new(RefCell::new(HostState::new()));
         let (early, early_id) = subscribed(&state, "view");
-        attach(
-            &state,
-            early_id,
-            0,
-            Carries::Rows,
-            URL.into(),
-            query("note"),
-            false,
-        );
+        attach(&state, early_id, 0, URL.into(), query("note"), false);
         until(|| fetch.pending() == 1).await;
         fetch.call("open", 0, &JsValue::UNDEFINED);
         wait_ms(0).await;
@@ -2048,15 +1775,7 @@ mod tests {
         );
         until(|| early.len() == 3).await;
         let (late, late_id) = subscribed(&state, "view");
-        attach(
-            &state,
-            late_id,
-            0,
-            Carries::Rows,
-            URL.into(),
-            query("note"),
-            false,
-        );
+        attach(&state, late_id, 0, URL.into(), query("note"), false);
         let before_replay = late.len();
         until(|| late.len() == 2).await;
         fetch.call(
@@ -2098,24 +1817,8 @@ mod tests {
         let state = Rc::new(RefCell::new(HostState::new()));
         let (first, first_id) = subscribed(&state, "name");
         let (second, second_id) = subscribed(&state, "name");
-        attach(
-            &state,
-            first_id,
-            0,
-            Carries::Rows,
-            URL.into(),
-            query("note"),
-            false,
-        );
-        attach(
-            &state,
-            second_id,
-            0,
-            Carries::Rows,
-            URL.into(),
-            query("note"),
-            false,
-        );
+        attach(&state, first_id, 0, URL.into(), query("note"), false);
+        attach(&state, second_id, 0, URL.into(), query("note"), false);
         until(|| fetch.pending() == 1).await;
         fetch.call("open", 0, &JsValue::UNDEFINED);
         wait_ms(0).await;
@@ -2148,29 +1851,12 @@ mod tests {
         let (a, a_id) = subscribed(&state, "entity");
         let (b, b_id) = subscribed(&state, "entity");
         let (c, c_id) = subscribed(&state, "entity");
-        attach(
-            &state,
-            a_id,
-            0,
-            Carries::Rows,
-            URL.into(),
-            query("note"),
-            false,
-        );
-        attach(
-            &state,
-            b_id,
-            0,
-            Carries::Rows,
-            URL.into(),
-            query("task"),
-            false,
-        );
+        attach(&state, a_id, 0, URL.into(), query("note"), false);
+        attach(&state, b_id, 0, URL.into(), query("task"), false);
         attach(
             &state,
             c_id,
             0,
-            Carries::Rows,
             format!("{URL}?depth=1"),
             query("note"),
             false,
@@ -2200,24 +1886,8 @@ mod tests {
                 .set_attribute("with", "main@space")
                 .unwrap();
         }
-        attach(
-            &state,
-            first_id,
-            0,
-            Carries::Rows,
-            URL.into(),
-            query("note"),
-            false,
-        );
-        attach(
-            &state,
-            second_id,
-            0,
-            Carries::Rows,
-            URL.into(),
-            query("note"),
-            false,
-        );
+        attach(&state, first_id, 0, URL.into(), query("note"), false);
+        attach(&state, second_id, 0, URL.into(), query("note"), false);
         until(|| fetch.pending() == 1).await;
         fetch.call("reject", 0, &JsValue::UNDEFINED);
         until(|| first.len() == 1 && second.len() == 1).await;
