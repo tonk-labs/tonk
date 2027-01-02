@@ -114,6 +114,7 @@ function loadServiceWorker({
       navigator: scope.navigator,
       Response,
       Request,
+      AbortController,
       URL,
       Date,
       setTimeout: holdTimers ? callback => {

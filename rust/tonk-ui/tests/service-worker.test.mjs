@@ -2999,11 +2999,11 @@ describe("a worker in two files", () => {
         unregister: async () => { moved.push("unregistered"); },
         update: async () => { moved.push("updated"); },
       },
-      fetchImpl: async (input) => {
+      fetchImpl: async (input, init) => {
         const { pathname } = new URL(input.url ?? input);
         asked.push(pathname);
         if (pathname === "/worker_bg.wasm") return new Response(MAIN);
-        if (pathname === "/worker_rest.wasm") return rest();
+        if (pathname === "/worker_rest.wasm") return rest(init?.signal);
         return new Response("", { status: 404 });
       },
     });
@@ -3028,7 +3028,7 @@ describe("a worker in two files", () => {
       restHash: (await sha256Hex(REST)).slice(0, 16),
       initSource: glue.initSource,
       activateSource: "async () => ({ onfetch: async event => globalThis.__served(event.request) })",
-      exports: ["rustFetch", "installWorkerRuntime", "healthResponse", "startWorker", "RUNTIME_CACHE"],
+      exports: ["rustFetch", "installWorkerRuntime", "healthResponse", "startWorker", "RUNTIME_CACHE", "retireActiveIncumbent"],
     });
     const send = (path, body) => mod.rustFetch({
       request: new Request(new URL(path, "https://tonk.test"),
@@ -3107,6 +3107,50 @@ describe("a worker in two files", () => {
       assert.equal(await health(), "here");
     });
   }
+
+  test("a deploy during the first visit installs without waiting for the second file", async () => {
+    let arrive;
+    const late = new Promise((resolve) => { arrive = resolve; });
+    const { mod, env, asked, served, loaded } = await visit({
+      databases: [{ name: "tonk" }], rest: () => late,
+    });
+    env.self.registration.active = {};
+    await mod.installWorkerRuntime();
+    assert.deepEqual(asked, ["/worker_bg.wasm"]);
+    const reading = loaded();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(served.length, 0, "a page with data was read by a worker without all of its code");
+    arrive(new Response(REST));
+    assert.equal((await reading).status, 200);
+    assert.deepEqual(served.map(([, complete]) => complete), [true]);
+  });
+
+  test("an installed successor ends the wait for the second file, and the edit is refused", async () => {
+    let download;
+    const { mod, env, served, send, loaded } = await visit({
+      rest: (signal) => { download = signal; return new Promise(() => {}); },
+    });
+    await mod.installWorkerRuntime();
+    await loaded();
+    const pressed = send(EDIT, PRESS);
+    env.self.registration.active = env.self.serviceWorker = {};
+    void mod.retireActiveIncumbent("a newer worker installed successfully").catch(() => {});
+    const refused = await pressed;
+    assert.ok(download.aborted, "the download still takes its share of the line");
+    assert.equal((await refused.json()).error.kind, "worker-incomplete");
+    assert.equal(served.length, 1);
+  });
+
+  test("a successor whose second file is gone asks for the build that came", async () => {
+    const { mod, env, moved, served, loaded } = await visit({
+      databases: [{ name: "tonk" }], rest: () => new Response("", { status: 404 }),
+    });
+    env.self.registration.active = {};
+    await mod.installWorkerRuntime();
+    await assert.rejects(loaded());
+    assert.equal(served.length, 0);
+    assert.deepEqual(moved, ["updated"]);
+  });
 
   test("code missing from the first file opens the page again with both, and answers no edit", async () => {
     const { mod, env, moved, served, send, loaded } = await visit();
