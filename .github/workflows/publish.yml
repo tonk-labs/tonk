@@ -405,7 +405,8 @@ jobs:
             # access service sends under the names of the files. Packed in
             # this copy only: the release check serves the build as it is.
             node ../tonk-ui/scripts/pack-wasm.mjs \
-              "$0/worker_bg.wasm" "$0/view-peer/tonk_view_peer_bg.wasm" \
+              "$0/worker_bg.wasm" "$0/worker_rest.wasm" \
+              "$0/view-peer/tonk_view_peer_bg.wasm" \
               "$0"/ui-*_bg.wasm "$0"/guest/guest_bg-*.wasm
           ' "$assets"
           {

@@ -203,6 +203,17 @@
             '';
           };
 
+        # Takes the service worker's wasm apart, by what a browser runs for a
+        # first page. Chromium is built for Linux only; elsewhere the worker
+        # stays one file, which works the same and is slower to arrive.
+        splitWorker = pkgs.lib.optionalString pkgs.stdenv.isLinux ''
+          CHROME=${pkgs.chromium}/bin/chromium \
+          FONTCONFIG_FILE=${pkgs.makeFontsConf { fontDirectories = [ pkgs.liberation_ttf ]; }} \
+          WASM_OPT_BIN=${pkgs.binaryen}/bin/wasm-opt \
+          WASM_SPLIT_BIN=${pkgs.binaryen}/bin/wasm-split \
+          ${pkgs.nodejs}/bin/node ${./rust/tonk-ui/scripts}/split-worker.mjs "$out"
+        '';
+
         # `package`, said to be a release (rust/dialog-reactor/src/trial.rs).
         # Its dependencies are built once for both.
         asRelease = package: package.overrideAttrs { TONK_BUILD = "release"; };
@@ -840,7 +851,7 @@
               '';
               TONK_POSTHOG_KEY = posthogKey;
               TONK_COMMIT_TIME = commitTime;
-              postFixup = ''
+              postFixup = splitWorker + ''
                 ${./rust/tonk-ui/scripts/stamp-service-worker.sh} "$out"
               '';
             }).overrideAttrs

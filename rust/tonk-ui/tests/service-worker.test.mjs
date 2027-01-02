@@ -2997,6 +2997,7 @@ describe("a worker in two files", () => {
       registration: {
         active: null, waiting: null, installing: null, addEventListener() {},
         unregister: async () => { moved.push("unregistered"); },
+        update: async () => { moved.push("updated"); },
       },
       fetchImpl: async (input) => {
         const { pathname } = new URL(input.url ?? input);
@@ -3084,12 +3085,13 @@ describe("a worker in two files", () => {
     assert.ok(pinned, "the next start would download it again");
   });
 
-  test("a second file of another build is refused", async () => {
-    const { mod, served, send, loaded } = await visit({ rest: () => new Response("another build") });
+  test("a second file of another build is refused, and that build asked for", async () => {
+    const { mod, moved, served, send, loaded } = await visit({ rest: () => new Response("another build") });
     await mod.installWorkerRuntime();
     await loaded();
     assert.equal((await send(EDIT, PRESS)).status, 503);
     assert.equal(served.length, 1);
+    assert.deepEqual(moved, ["updated"]);
   });
 
   for (const [name, options] of [
@@ -3113,7 +3115,7 @@ describe("a worker in two files", () => {
     globalThis.__missing(7);
     assert.equal((await send(EDIT, PRESS)).status, 503);
     assert.equal(served.length, 1, "an edit reached a worker that is given up");
-    assert.deepEqual(moved, ["unregistered", FRONT.url]);
+    assert.deepEqual(moved.slice(0, 2), ["unregistered", FRONT.url]);
     assert.ok(await env.caches.match(
       "https://tonk.test/worker_rest.wasm", { cacheName: mod.RUNTIME_CACHE }));
   });

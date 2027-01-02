@@ -1085,6 +1085,9 @@ function completeWorker() {
         log("The rest of the worker is here");
     })().catch(error => {
         restResolves = null;
+        // A deploy between the two downloads takes this build's second file
+        // away. The build that came instead is what gets the page out.
+        void self.registration.update?.().catch(() => {});
         throw error;
     });
     return restResolves;
@@ -1093,12 +1096,26 @@ function completeWorker() {
 /// Open the page again on a worker that has both files. Without the
 /// registration the next load installs this same build as a new worker, from
 /// the files pinned here.
+let madeWay = false;
 async function startOver() {
     log(`Starting over: ${missingCode.length} calls of code that was not here`);
-    await pinWorkerFile(WORKER_REST);
+    try {
+        await pinWorkerFile(WORKER_REST);
+    } catch (error) {
+        // A deploy took the file away: the page opens on the build that came.
+        // Without a network there is nothing to open it on, so it stays.
+        if (!(await fetch(self.location.href, { cache: "no-store" })).ok) throw error;
+    }
     const pages = (await self.clients.matchAll({ type: "window", includeUncontrolled: true }))
         .filter(client => client.frameType === "top-level");
-    await self.registration.unregister();
+    if (self.registration.installing || self.registration.waiting) {
+        // A successor needs no new registration, only the end of the streams
+        // this worker can't close by itself. Loading the page again does that.
+        if (madeWay) return;
+        madeWay = true;
+    } else {
+        await self.registration.unregister();
+    }
     await Promise.allSettled(pages.map(page => page.navigate(page.url)));
 }
 
@@ -1445,7 +1462,9 @@ async function retire(reason) {
             // The announcement drops any earlier snapshot, so the one this
             // retirement writes must follow it.
             await overlayAnnouncement?.catch(() => {});
-            const worker = await activateWorker();
+            // Not `activateWorker`: a second file that never comes must not keep
+            // the successor, which has its own, from taking over.
+            const worker = await startWorker();
             // Stop the sync loop and release long-lived streams so this
             // instance winds down. Serving can overlap briefly with successor
             // activation while the browser settles in-flight work, which storage
@@ -1453,7 +1472,13 @@ async function retire(reason) {
             // blocks; transaction settling is race-armed). Nothing here may
             // couple the successor's startup to this worker's death: worker
             // lifecycles belong to the browser.
-            await worker.onupdatefound?.();
+            // A worker that lacks code for this cannot be asked: `startOver`
+            // ends its streams instead.
+            await Promise.race([codeMissed, (async () => {
+                if (missingCode.length === 0) await worker.onupdatefound?.();
+            })().catch(error => {
+                if (missingCode.length === 0) throw error;
+            })]);
             // Publish the one-way latch only after release succeeds. A failed
             // worker boot or hook must remain retryable on the next fetch.
             retired = true;
@@ -1846,7 +1871,12 @@ self.tonkBundledAsset = async path => {
 };
 
 async function rustFetch(event) {
-    const worker = await startWorker();
+    // A worker that lacked code is given up: a request it never answers would
+    // keep it alive, and its successor waiting.
+    const worker = await Promise.race([startWorker(), codeMissed]);
+    if (missingCode.length > 0) {
+        return incompleteWorkerResponse(await completeWorker().catch(error => error));
+    }
     if (workerRest === "waiting" && !(await drawsFirstPage(event.request))) {
         if (event.request.method !== "GET" && !isKeepalive(event.request)) fetchRest();
         try {
@@ -1855,7 +1885,10 @@ async function rustFetch(event) {
             return incompleteWorkerResponse(error);
         }
     }
-    return worker.onfetch(event);
+    return Promise.race([
+        worker.onfetch(event),
+        codeMissed.then(() => incompleteWorkerResponse("code it needs is missing")),
+    ]);
 }
 
 // A registered guest's subresource may have the same URL as a top-level
