@@ -994,6 +994,17 @@ test("eviction recovery exposes retry without destructive fallback", async () =>
   }
 });
 
+test("eviction recovery's retry reloads when the successor took over after the failure", async () => {
+  const result = await evictionRecoveryHarness({ mode: "timeout" });
+  result.fireTimeouts();
+  result.registration.installing = null;
+  result.registration.active = result.successor;
+  result.serviceWorkers.controller = result.successor;
+  await result.retry.dispatch("click");
+  assert.equal(result.reloads(), 1);
+  assert.equal(result.storage.has("tonk:sw-eviction-reload"), false);
+});
+
 test("eviction recovery resets its stall timeout while install progress arrives", async () => {
   const result = await evictionRecoveryHarness({ mode: "timeout" });
   const before = result.timerIds();
