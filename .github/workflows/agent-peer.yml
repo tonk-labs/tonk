@@ -12,7 +12,7 @@ name: 'Agent peer'
 
 # Builds the local peer that the Tonk agent plugin launches on every pull
 # request and every merge to `main`, and drives each build over MCP stdio.
-# A merge also refreshes the rolling `tonk-agent-peer-dev` prerelease, which the
+# Where `nightlies.yml` says so, a merge also refreshes the rolling `tonk-agent-peer-dev` prerelease, which the
 # plugin's `dev` channel installs. Releases build, sign and publish it from their
 # tag in `release.yml`. Each pull request also gets a `tonk-agent-peer-pr-N`
 # prerelease and a comment with a one-line install of the plugin pinned to it.
@@ -123,7 +123,7 @@ jobs:
   # launcher verifies it against this release's checksums.txt.
   dev-release:
     name: 'Publish rolling dev build'
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.nightlies.outputs.publish == 'true'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.nightlies.outputs.peer == 'true'
     needs: ['nightlies', 'build-peer', 'plugin', 'guest-runtime']
     runs-on: ubuntu-latest
     permissions:
