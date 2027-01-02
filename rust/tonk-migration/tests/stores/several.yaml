@@ -1,0 +1,23 @@
+concept!: &person
+  description: "A person, and whose friend they are"
+  with:
+    name: { description: "What they are called", the: app.several.person/name, as: text }
+    friend: { description: "Whose friend", the: app.several.person/friend, as: entity }
+
+concept!: &known
+  description: "Who is known"
+  with:
+    name: { description: "What they are called", the: app.several.known/name, as: text }
+
+command!: &introduce
+  description: "Tell a person the names of their friends"
+  with:
+    person: { description: "Whom", the: app.several.introduce/person, as: entity }
+
+rule!:
+  assert!: known
+  when:
+    - assert: introduce
+      where: { person: ?this }
+    - assert: person
+      where: { this: ?other, friend: ?this, name: ?name }

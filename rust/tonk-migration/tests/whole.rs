@@ -18,7 +18,7 @@ use dialog_corpus::{
 };
 use dialog_effects::storage::{Directory, Location};
 use dialog_notation::phase::Claim;
-use dialog_notation::{Analyzer, Syntax, answer, apply, check_on, parse};
+use dialog_notation::{Analyzer, Error, Syntax, answer, apply, check_on, parse};
 use dialog_peer::helpers::{test_grant, test_state, test_system};
 use dialog_peer::{OpenCredential, Peer, Session};
 use dialog_repository::helpers::{Counting, Order};
@@ -38,6 +38,10 @@ const GARDEN: &[u8] = include_bytes!("stores/garden.json.zst");
 /// The space `stores/ranked.yaml` and `stores/ranked-facts.yaml` make: a
 /// field for each `pick` of 0.5, and lists of values.
 const RANKED: &[u8] = include_bytes!("stores/ranked.json.zst");
+
+/// A space whose own rule saves several values under a field of one
+/// (`several.sh`).
+const SEVERAL: &[u8] = include_bytes!("stores/several.json.zst");
 
 /// The space `stores/earlier.yaml` makes: a rule of tonk's library in the words
 /// of an earlier release, and a page with an address of a person's own.
@@ -3284,6 +3288,42 @@ async fn it_keeps_what_a_later_rule_needs_of_what_was_removed() -> Result<()> {
         assert_eq!(seen, [r#"(plant:1 :my/seen "yes")"#], "{name}");
         assert!(!needed(device, session).await?, "{name}");
     }
+    Ok(())
+}
+
+/// A rule of a person's that saves several values under a field of one goes on
+/// saving each of them, as it did on 0.5. Written anew it is refused, which
+/// says to put a star after the name.
+#[tokio::test]
+async fn it_keeps_a_rule_that_saves_several_under_one_name() -> Result<()> {
+    let garden = Garden::of(SEVERAL).await?;
+    let main = garden.branch("main").await?;
+    let report = garden.migrate(&main, LIBRARY).await?.context("a report")?;
+    assert!(kept(&report).is_empty(), "{:?}", kept(&report));
+    assert!(
+        garden
+            .facts(&main, "app.several.known/name")
+            .await?
+            .is_empty()
+    );
+    garden
+        .says(&main, "(:several/introduce! {:person p:1})")
+        .await?;
+    let known = garden.facts(&main, "app.several.known/name").await?;
+    assert_eq!(known.len(), 2, "{known:?}");
+    for name in ["Bob", "Cyd"] {
+        assert!(known.iter().any(|fact| fact.contains(name)), "{known:?}");
+    }
+
+    let text = "(rule (_ :several/introduce! {:person ?this})
+                  (_ :several/person {:friend ?this :name ?name})
+                  (assert (?this :several/known {:name ?name})))";
+    let checked = check_on(&fresh()?, &main, text, &garden.session).await?;
+    let refused = checked.refusals().next().context("a refusal")?;
+    assert!(
+        matches!(refused.refusal, Some(Error::SeveralWritten(..))),
+        "{refused:?}"
+    );
     Ok(())
 }
 

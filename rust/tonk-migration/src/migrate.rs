@@ -932,7 +932,7 @@ async fn attempt<E: MigrateEnv + Reader>(
     env: &E,
     rewrite: bool,
 ) -> Result<Attempt, MigrationError> {
-    let mut analyzer = analyzer.clone();
+    let mut analyzer = analyzer.clone().for_migration();
     let Migration { batch, rules, .. } = begun;
     let old = &held.library;
     let (withdrawn, mut rules): (Vec<StoredRule>, Vec<StoredRule>) = rules
