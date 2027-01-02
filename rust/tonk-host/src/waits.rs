@@ -143,9 +143,8 @@ pub const EARLIER_RELEASE: Waits = Waits {
               the space. People who still use the earlier version have to update Tonk to go on \
               with it. What they change before that is kept on their device, and sent once they \
               have updated. If you don't want that now, you can read the space as it is.",
-    reading: "You can read this space. What others change shows here after a moment, unless this \
-              device has changes it has not sent. To change it, it has to be migrated. That is for \
-              good, and for everyone who shares it.",
+    reading: "You can read this space. What others change shows here after a moment. To \
+              change it, it has to be migrated. That is for good, and for everyone who shares it.",
     choices: &[
         (MIGRATE, Some(Move::Convert)),
         ("Only read it for now", Some(Move::Read)),
