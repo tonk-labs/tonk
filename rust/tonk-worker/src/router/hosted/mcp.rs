@@ -1427,10 +1427,17 @@ impl<W: Writers> McpEndpoint<'_, W> {
             } else {
                 call.end(Outcome::Error, "access");
             }
+            let body = String::from_utf8_lossy(&body);
+            if let Some(waits) = own_space_waits(&body) {
+                let origin = self.origin.trim_end_matches('/');
+                return Err(format!(
+                    "{waits} It is at {origin}/space/{}",
+                    verified.agent()
+                ));
+            }
             return Err(format!(
-                "Could not read this agent's spaces from its own space ({status}): {}. Try \
-                 again; if it persists, ask the user to reconnect.",
-                String::from_utf8_lossy(&body)
+                "Could not read this agent's spaces from its own space ({status}): {body}. Try \
+                 again; if it persists, ask the user to reconnect."
             ));
         }
         serde_json::from_slice(&body).map_err(|error| {
@@ -1586,6 +1593,19 @@ fn list_spaces(access: &AgentAccess) -> Vec<Value> {
 const HOSTED: &str = include_str!("mcp/guide-hosted.md");
 
 /// The server instructions: the hosted manual, naming where Tonk is open.
+/// What an agent says whose own space an earlier release wrote, by the `body`
+/// its writer refused with. What the agent was given is kept there, so it can
+/// do nothing in any space until its person has migrated that one.
+pub(super) fn own_space_waits(body: &str) -> Option<&'static str> {
+    body.contains("EARLIER_RELEASE").then_some(
+        "This agent's own space was made with an earlier Tonk and has to be migrated. Until \
+         then the agent can read and change nothing, in no space. Nothing is lost, and \
+         connecting again doesn't help. Ask the person to open the agent's own space in Tonk, \
+         it has the name of this connection in their list of spaces, and to press \"Migrate \
+         this space\".",
+    )
+}
+
 fn instructions(origin: &str) -> String {
     HOSTED.replace("{origin}", origin.trim_end_matches('/'))
 }

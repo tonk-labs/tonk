@@ -739,10 +739,13 @@ async fn answer<T: serde::de::DeserializeOwned>(response: Response<Body>) -> Res
         .map(|body| body.to_bytes())
         .unwrap_or_default();
     if !status.is_success() {
+        let body = String::from_utf8_lossy(&body);
+        if let Some(waits) = super::mcp::own_space_waits(&body) {
+            return Err(waits.to_owned());
+        }
         return Err(format!(
-            "Could not read this agent's grants from its own space ({status}): {}. Try again; \
-             if it persists, ask the user to reconnect.",
-            String::from_utf8_lossy(&body)
+            "Could not read this agent's grants from its own space ({status}): {body}. Try again; \
+             if it persists, ask the user to reconnect."
         ));
     }
     serde_json::from_slice(&body)

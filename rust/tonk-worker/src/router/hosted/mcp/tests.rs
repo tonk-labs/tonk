@@ -2728,6 +2728,51 @@ impl Writers for Revoked {
     }
 }
 
+/// Writers whose every answer is that an earlier release wrote the space, as
+/// the writer of an agent's own space answers until its person migrates it.
+struct Earlier;
+
+impl Writers for Earlier {
+    async fn call(
+        &self,
+        _verified: &Verified,
+        _bearer: &str,
+        _mcp_session: &str,
+        _space: &Did,
+        _request: Request<Body>,
+    ) -> Response<Body> {
+        let refused = r#"{"error":{"kind":"upstream","code":"EARLIER_RELEASE"}}"#;
+        rpc(
+            StatusCode::BAD_GATEWAY,
+            json!({ "error": format!("Internal error: pull: 409 Conflict: {refused}") }),
+        )
+    }
+}
+
+/// An agent whose own space waits to be migrated can use none. It says so, and
+/// where its person does it, and doesn't send them to connect it again.
+#[dialog_common::test]
+async fn an_agent_whose_own_space_waits_says_where_to_migrate_it() {
+    let agent = Ed25519Signer::generate().await.unwrap();
+    let granted = Ed25519Signer::generate().await.unwrap().did().to_string();
+    let events = Events::default();
+    let sink = events.sink();
+    let key = SessionKey::derive("test");
+    let tickets = crate::router::hosted::view::TicketKey::derive("test");
+    let bearer = token(&agent, &home()).await;
+    let endpoint = recording(&key, &tickets, &Earlier, &sink);
+    let session = connect(&endpoint, &bearer).await;
+    let write = json!({ "space": granted, "document": "(assert (x:1 :x/x 1))" });
+    for (tool, asked) in [("tonk_list_spaces", json!({})), ("tonk_evaluate", write)] {
+        let (said, error) = call_tool(&endpoint, &bearer, &session, tool, asked).await;
+        assert!(error, "{tool}: {said}");
+        assert!(said.contains("Migrate this space"), "{tool}: {said}");
+        let at = format!("/space/{}", agent.did());
+        assert!(said.contains(&at), "{tool}: {said}");
+        assert!(!said.contains("reconnect"), "{tool}: {said}");
+    }
+}
+
 #[dialog_common::test]
 async fn a_revoked_grant_is_recorded_as_a_refusal_not_a_failure() {
     let agent = Ed25519Signer::generate().await.unwrap();
