@@ -2053,8 +2053,8 @@ async fn it_syncs_nothing_that_waits_for_its_person() -> Result<()> {
 /// A device of the earlier release goes on writing to a space nobody asked to
 /// have moved. Who opened it here, and may only read it perhaps, gets that: the
 /// head is taken up as it is, the space waits as before, and is read from a
-/// branch of the new head. What was written here keeps the next from coming,
-/// which is refused as before.
+/// branch of the new head. What was written here keeps the next from being
+/// taken up, which is refused as before, and is shown joined with it.
 #[tokio::test]
 async fn it_follows_a_space_that_waits_for_its_person() -> Result<()> {
     let names = "xyz.pets.pet/name";
@@ -2088,7 +2088,7 @@ async fn it_follows_a_space_that_waits_for_its_person() -> Result<()> {
     assert_eq!(garden.branch("main").await?.revision(), brought);
     assert!(waits().await, "it is as unmoved as before");
     let (after, pets) = reads().await?;
-    assert_ne!(before, after);
+    assert_eq!(before, after, "what is taken up was shown already");
     let far = garden.branch("far").await?;
     assert_eq!(pets, garden.facts(&far, names).await?);
 
@@ -2106,6 +2106,30 @@ async fn it_follows_a_space_that_waits_for_its_person() -> Result<()> {
         matches!(pulled, Err(ReactorError::Held { .. })),
         "{pulled:?}"
     );
+    assert!(matches!(
+        opened().migrate_once(env).await,
+        Err(ReactorError::Held { .. })
+    ));
+    let shown = async || -> Result<_> {
+        let aside = opened().read_aside(env).await?.context("it can be read")?;
+        let read = garden.branch(&aside).await?;
+        Ok((aside, garden.facts(&read, names).await?))
+    };
+    let (joined, pets) = shown().await?;
+    assert_ne!(joined, after);
+    for name in ["Far", "Near", "Farther"] {
+        let is_shown = pets.iter().any(|(_, pet)| pet == name);
+        assert!(is_shown, "{name} is not in {pets:?}");
+    }
+    // The same again is no other, also for a tonk started anew.
+    let again = opened().pull(Download::MinimalRanges).perform(env).await;
+    assert!(matches!(again, Err(ReactorError::Held { .. })));
+    assert_eq!(shown().await?.0, joined);
+    let reactor = garden.reactor_with(Arc::new(Unasked)).await?;
+    let opened = || reactor.repository("garden").branch("main");
+    assert!(opened().migrate_once(env).await.is_err());
+    let aside = opened().read_aside(env).await?;
+    assert_eq!(aside, Some(joined));
     assert_eq!(heads().await?, stood);
     Ok(())
 }

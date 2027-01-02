@@ -604,6 +604,11 @@ impl<'a> BranchReference<'a> {
     /// upstream and takes no commit, and this branch stays as it was: what it
     /// has not sent is moved and sent with it once it can be.
     ///
+    /// What others wrote meanwhile is in it, joined there with what this
+    /// device wrote: this branch takes up only what needs no merge
+    /// ([`Pull`]), and one commit of its own, which its person may have no
+    /// right to send, would keep everything else from being seen.
+    ///
     /// What this device never read is fetched first where the server gives it.
     /// Where it doesn't, the move needs only the parts of the tree it writes
     /// to, so a device that holds a part is shown that part, unless one of
@@ -635,12 +640,43 @@ impl<'a> BranchReference<'a> {
         let Some(head) = state.branch.revision() else {
             return Ok(None);
         };
+        if fetches && !self.repository.is_profile() {
+            if state.joined(&head).is_none() {
+                // Of what the server was last known to hold: it is not asked.
+                let pull = state.branch.pull(Download::MinimalRanges);
+                match pull.assuming_upstream().prepare(env).await {
+                    Ok(prepared) => state.join(&head, &prepared),
+                    Err(error) => dialog_common::log!(
+                        "'{}' is shown without what others wrote: {error}",
+                        state.branch.name()
+                    ),
+                }
+            }
+            if let Some((upstream, revision)) = state.joined(&head).flatten() {
+                // Where nothing was written here, this head is taken up next.
+                let name = match revision == upstream {
+                    true => moving::aside(&upstream),
+                    false => moving::aside(&(&head, &upstream)),
+                };
+                match self.make_aside(state, name, &revision, fetches, env).await {
+                    Ok(name) => return Ok(Some(name)),
+                    Err(error) => {
+                        dialog_common::log!(
+                            "'{}' is shown without what others wrote: {error}",
+                            state.branch.name()
+                        );
+                        state.miss_joined(&head);
+                    }
+                }
+            }
+        }
         if let Some((missed, reason)) = state.missed_aside()
             && missed == head
         {
             return Err(ReactorError::Upgrade { reason });
         }
-        let made = self.make_aside(state, &head, fetches, env).await;
+        let name = moving::aside(&head);
+        let made = self.make_aside(state, name, &head, fetches, env).await;
         if let Err(error) = &made {
             state.miss_aside(Some((head, error.to_string())));
         }
@@ -685,6 +721,7 @@ impl<'a> BranchReference<'a> {
     async fn make_aside<Env>(
         &self,
         state: &BranchState,
+        name: String,
         head: &Revision,
         fetches: bool,
         env: &Env,
@@ -692,7 +729,6 @@ impl<'a> BranchReference<'a> {
     where
         Env: LoadProvider + BranchOpenProvider + MoveProvider,
     {
-        let name = moving::aside(head);
         let repository = self.repository.acquire(env).await?;
         let open = repository.repository().branch(name.as_str()).open();
         let aside = open
@@ -706,6 +742,7 @@ impl<'a> BranchReference<'a> {
             && let Err(error) = state
                 .branch
                 .download(Download::Everything)
+                .of(head.clone())
                 .perform(env)
                 .await
         {
@@ -714,11 +751,14 @@ impl<'a> BranchReference<'a> {
                 state.branch.name()
             );
         }
-        aside
-            .reset(head.clone())
-            .perform(env)
-            .await
-            .map_err(moving::failed)?;
+        // One that was stopped halfway has the head it was given.
+        if aside.revision().is_none() {
+            aside
+                .reset(head.clone())
+                .perform(env)
+                .await
+                .map_err(moving::failed)?;
+        }
         // It is on this device alone, so nobody is asked for it.
         let libraries = Converting(self.reactor().libraries());
         moving::relocate(&aside, &libraries, env).await?;

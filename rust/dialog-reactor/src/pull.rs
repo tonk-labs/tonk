@@ -149,6 +149,10 @@ impl<'a> Pull<'a> {
                 Some(head) == prepared.upstream() && head.format.await_migration()
             });
             if !follows {
+                // It is shown joined, and stays as it is.
+                if let Some(head) = cached.handle().revision() {
+                    cached.state.join(&head, &prepared);
+                }
                 return Err(held);
             }
             let revision = prepared.revision().cloned();
