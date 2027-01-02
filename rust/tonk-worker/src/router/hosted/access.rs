@@ -370,24 +370,10 @@ pub async fn adopt_agent_access(
         .perform(&tonk.operator)
         .await
         .map_err(|error| internal(&error))?;
-    let adopted =
-        tonk_account::delegations::adopt_account_upstream(&access, upstream, &tonk.operator).await;
-    let Err(error) = adopted else {
-        return Ok(());
-    };
-    // A device of 0.6 migrated the agent space: its grants are those that were
-    // kept there from before.
-    if tonk_account::before::goes_back()
-        && tonk_account::peer::follow_kept(&access, &tonk.operator).await
-    {
-        access
-            .pull(dialog_repository::Download::Operational)
-            .perform(&tonk.operator)
-            .await
-            .map_err(|error| internal(&format!("pull the grants from before 0.6: {error}")))?;
-        return Ok(());
-    }
-    Err(internal(&format!("pull the agent space's grants: {error}")))
+    tonk_account::delegations::adopt_account_upstream(&access, upstream, &tonk.operator)
+        .await
+        .map_err(|error| internal(&format!("pull the agent space's grants: {error}")))?;
+    Ok(())
 }
 
 /// One granted space's directory entry in the agent space.
