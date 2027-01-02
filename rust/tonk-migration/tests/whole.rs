@@ -3315,8 +3315,11 @@ async fn it_keeps_a_rule_that_saves_several_under_one_name() -> Result<()> {
         assert!(known.iter().any(|fact| fact.contains(name)), "{known:?}");
     }
 
-    let text = "(rule (_ :several/introduce! {:person ?this})
-                  (_ :several/person {:friend ?this :name ?name})
+    let text = "(concept :t/friend :the app.several.person/friend :as entity)
+                (concept :t/name :the app.several.person/name :as text)
+                (rule (_ :several/introduce! {:person ?this})
+                  (?friend :t/friend ?this)
+                  (?friend :t/name ?name)
                   (assert (?this :several/known {:name ?name})))";
     let checked = check_on(&fresh()?, &main, text, &garden.session).await?;
     let refused = checked.refusals().next().context("a refusal")?;
