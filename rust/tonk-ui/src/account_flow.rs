@@ -6798,10 +6798,8 @@ pub(crate) mod tests {
         Ok(())
     }
 
-    /// Press `selector` the way a person does, with `redraw` run while the
-    /// button is held down. The pointer is down and up in two steps, so what
-    /// the browser makes of them is its own.
-    async fn press_over_a_redraw(driver: &WebDriver, selector: &str, redraw: &str) -> Result<()> {
+    /// Put the pointer down on `selector` and leave it down.
+    async fn hold(driver: &WebDriver, selector: &str) -> Result<()> {
         let target = wait_for_displayed(driver, selector).await?;
         driver
             .execute(
@@ -6821,6 +6819,30 @@ pub(crate) mod tests {
             .click_and_hold()
             .perform()
             .await?;
+        Ok(())
+    }
+
+    /// Press `selector` the way a person does, with `redraw` run while the
+    /// button is held down. The pointer is down and up in two steps, so what
+    /// the browser makes of them is its own.
+    async fn press_over_a_redraw(driver: &WebDriver, selector: &str, redraw: &str) -> Result<()> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            // The row may be drawn again between finding the button and
+            // pressing it: then nothing was pressed, and it is found again.
+            match hold(driver, selector).await {
+                Ok(()) => break,
+                Err(error)
+                    if error
+                        .downcast_ref::<thirtyfour::error::WebDriverError>()
+                        .is_some_and(|error| retryable_element_read_error(error.as_inner()))
+                        && tokio::time::Instant::now() < deadline =>
+                {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                Err(error) => return Err(error).with_context(|| format!("pressing `{selector}`")),
+            }
+        }
         driver.execute(redraw, Vec::new()).await?;
         driver.action_chain().release().perform().await?;
         Ok(())
