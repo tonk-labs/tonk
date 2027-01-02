@@ -35,6 +35,12 @@ pub fn goes_back() -> bool {
     cfg!(target_arch = "wasm32") || std::env::var_os(GO_BACK).is_some_and(|value| value == "1")
 }
 
+/// The branch that 0.6 keeps on a server of what `branch` there was before it
+/// migrated it: one for every device.
+pub fn kept_there(branch: &str) -> String {
+    format!("{branch}-before-0.6")
+}
+
 /// The cell `name` of `branch` in the space `home`.
 fn cell(home: &Did, branch: &str, name: &str) -> CellScope {
     let space = format!("branch/{branch}");

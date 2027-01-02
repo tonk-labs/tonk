@@ -6,12 +6,13 @@
 //! their profiles the same way, so the steps live here once.
 
 use crate::before;
-use dialog_capability::{Provider, Subject, did};
+use dialog_capability::{Fork, Provider, Subject, did};
 use dialog_common::ConditionalSync;
 use dialog_credentials::{Credential, SignerCredential};
 use dialog_did_web::Discover;
 use dialog_effects::authority::{Identify, OperatorExt as _};
 use dialog_effects::credential::{self as credential_fx, CredentialError, prelude::*};
+use dialog_effects::memory::Resolve;
 use dialog_effects::peer::RemoveAddress;
 use dialog_effects::storage::{self as storage_fx, Directory, Location, LocationExt as _};
 use dialog_peer::{
@@ -20,7 +21,7 @@ use dialog_peer::{
 use dialog_remote_ucan::UcanAddress;
 use dialog_repository::{
     ACCESS_BRANCH, AddAddressError, Branch, ConnectError, ConnectedBranch, ConnectedReplica,
-    HeldCaches, PeersEnv, Repository, ResolveEnv, SiteAddress, Upstream, contact,
+    HeldCaches, PeersEnv, RemoteSite, Repository, ResolveEnv, SiteAddress, Upstream, contact,
 };
 use dialog_storage::provider::storage::{CredentialStore, Storage};
 use dialog_storage::resource::Resource;
@@ -1523,11 +1524,23 @@ mod tests {
 /// Make `target` what `branch` pulls from and pushes to, in place of any
 /// branch at a peer it tracked before: an account whose link moved is
 /// followed at its new place, and the old one is no longer synced with.
+///
+/// A branch that follows what 0.6 kept of `target` before it migrated it
+/// ([`before::kept_there`]) stays with that one, where this goes back to it.
 pub async fn repoint_upstream<Env: ResolveEnv>(
     branch: &Branch,
     target: &ConnectedBranch,
     env: &Env,
 ) -> Result<(), RepointError> {
+    let kept = before::kept_there(target.name());
+    if before::goes_back()
+        && branch.pulls().iter().any(|upstream| {
+            matches!(upstream, Upstream::Remote { remote, branch, .. }
+                if remote.same(target.repository()) && *branch == kept)
+        })
+    {
+        return Ok(());
+    }
     for upstream in branch.upstreams().iter() {
         let Upstream::Remote {
             remote,
@@ -1545,6 +1558,28 @@ pub async fn repoint_upstream<Env: ResolveEnv>(
     }
     branch.set_upstream(target).perform(env).await?;
     Ok(())
+}
+
+/// Have `branch` follow what tonk 0.6 kept on the server of the branch that it
+/// follows there, since a device of 0.6 migrated that one. Whether there is such
+/// a one: where not, or where the server doesn't say, `branch` stays as it is.
+pub async fn follow_kept<Env>(branch: &Branch, env: &Env) -> bool
+where
+    Env: ResolveEnv + Provider<Fork<RemoteSite, Resolve>> + ConditionalSync,
+{
+    let upstreams = branch.pulls();
+    let Some((remote, followed)) = upstreams.iter().find_map(|upstream| match upstream {
+        Upstream::Remote { remote, branch, .. } => Some((remote, branch)),
+        _ => None,
+    }) else {
+        return false;
+    };
+    let kept = remote.branch(before::kept_there(followed)).open();
+    let Ok(kept) = kept.perform(env).await else {
+        return false;
+    };
+    matches!(kept.fetch().perform(env).await, Ok(Some(_)))
+        && repoint_upstream(branch, &kept, env).await.is_ok()
 }
 
 /// Why [`repoint_upstream`] could not repoint a branch.

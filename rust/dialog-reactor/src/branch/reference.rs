@@ -292,7 +292,7 @@ impl<'a> BranchReference<'a> {
             let there = contact(&peer).connect();
             let there = there.repository(upstream.subject.0.to_string().parse::<Did>()?);
             let there = there.open().perform(env).await?;
-            let there = there.branch(format!("{}-before-0.6", upstream.name.0));
+            let there = there.branch(before::kept_there(&upstream.name.0));
             let there = there.open().perform(env).await?;
             kept.set_upstream(&there).perform(env).await?;
         }

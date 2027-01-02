@@ -2539,6 +2539,11 @@ async fn watch_repo(
                 state.read().await.sync_queue.moved(repo, current_millis());
             }
             Ok(Observation::Stale) => {}
+            // The next pull follows what that one was before instead.
+            Err(error) if is_newer_format(&error) && tonk_account::before::goes_back() => {
+                state.read().await.sync_queue.moved(repo, current_millis());
+                return;
+            }
             Err(error) if is_newer_format(&error) => {
                 log!("{repo} is no longer watched: a newer version of tonk moved it");
                 let tonk = state.read().await.clone();

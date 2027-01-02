@@ -13,6 +13,7 @@ use dialog_repository::{
     Branch, FetchError, PullError, PushError, Revision, TreeReference, Upstream,
 };
 use thiserror::Error;
+use tonk_account::before;
 use tonk_schema::SyncState;
 use tonk_worker_api::{compare_heads, is_newer_format, says_newer_format};
 
@@ -233,6 +234,13 @@ fn authorization<'a>(error: &'a (dyn std::error::Error + 'static)) -> Option<&'a
 /// `outcome.advanced` to learn whether anything actually went
 /// over the wire.
 pub async fn push(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
+    match push_once(site).await {
+        Err(SyncError::NewerFormat) if follows_kept(site).await => push_once(site).await,
+        done => done,
+    }
+}
+
+async fn push_once(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
     let session = site
         .branch()
         .await
@@ -318,6 +326,13 @@ async fn refresh(site: &TonkSite, branch: &Branch) -> Result<(), SyncError> {
 /// one the merge was made on, and when a writer moved it in between, the
 /// pull is prepared again over the head that writer left.
 pub async fn pull(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
+    match pull_once(site).await {
+        Err(SyncError::NewerFormat) if follows_kept(site).await => pull_once(site).await,
+        done => done,
+    }
+}
+
+async fn pull_once(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
     let session = site
         .branch()
         .await
@@ -423,6 +438,15 @@ pub async fn status(site: &TonkSite) -> Result<SyncState, SyncError> {
 
 /// Classify the site's sync state and retain its current local tree hash.
 pub async fn status_with_hash(site: &TonkSite) -> Result<SyncStatus, SyncError> {
+    match status_with_hash_once(site).await {
+        Err(SyncError::NewerFormat) if follows_kept(site).await => {
+            status_with_hash_once(site).await
+        }
+        done => done,
+    }
+}
+
+async fn status_with_hash_once(site: &TonkSite) -> Result<SyncStatus, SyncError> {
     let session = site
         .branch()
         .await
@@ -548,6 +572,19 @@ pub async fn status_offline(site: &TonkSite) -> Result<crate::context::SyncConte
         tonk_account::peer::upstream(branch).is_some(),
         hash,
     ))
+}
+
+/// Have the site's branch follow what tonk 0.6 kept on the server, where it
+/// migrated the branch there and this goes back to what was before
+/// ([`before`]). Whether it does now and did not before.
+async fn follows_kept(site: &TonkSite) -> bool {
+    if !before::goes_back() {
+        return false;
+    }
+    match site.branch().await {
+        Ok(session) => tonk_account::peer::follow_kept(session.handle(), &site.operator).await,
+        Err(_) => false,
+    }
 }
 
 fn map_fetch_error(error: FetchError) -> SyncError {

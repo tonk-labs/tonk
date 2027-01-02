@@ -7,6 +7,9 @@ use dialog_common::{Blake3Hash, ConditionalSync};
 use dialog_corpus::DialogCorpusError;
 use dialog_effects::archive::Load;
 use dialog_repository::{Branch, Download, PullError, Revision};
+use tonk_account::before;
+use tonk_account::peer::follow_kept;
+use tonk_worker_api::is_newer_format;
 
 use super::BranchReference;
 use super::env::{BranchOpenProvider, LoadProvider, PullProvider, SelectProvider, SettleProvider};
@@ -100,22 +103,31 @@ impl<'a> Pull<'a> {
         // Fetch + rebase + persist blocks — no cell writes, no lock.
         // The download runs in `prepare`, between the merge and any cell
         // write.
-        let pull = cached.handle().pull(download);
-        let pull = if self.confirm_upstream {
-            pull
-        } else {
-            pull.assuming_upstream()
+        let prepare = async || {
+            let pull = cached.handle().pull(download.clone());
+            let pull = if self.confirm_upstream {
+                pull
+            } else {
+                pull.assuming_upstream()
+            };
+            pull.prepare(env).await
         };
-        let prepared = match pull.prepare(env).await {
-            Ok(prepared) => prepared,
-            // Since dialog 0.4.0-rc.4 preparing a pull reads the upstream
-            // head's tree through the env (its context region, to order
-            // the two heads), so a head whose blocks this replica can no
-            // longer fetch fails here, before `hold_root` would refuse it.
-            // It is the same refusal: nothing was adopted and the head
-            // stays where it was.
-            Err(error) => return Err(refused(self.branch.name, error)),
-        };
+        let mut prepared = prepare().await;
+        // A device of tonk 0.6 migrated the branch that this one follows. The
+        // devices that go back follow what that one was, as 0.6 kept it there.
+        if before::goes_back()
+            && prepared.as_ref().is_err_and(|error| is_newer_format(error))
+            && follow_kept(cached.handle(), env).await
+        {
+            prepared = prepare().await;
+        }
+        // Since dialog 0.4.0-rc.4 preparing a pull reads the upstream
+        // head's tree through the env (its context region, to order
+        // the two heads), so a head whose blocks this replica can no
+        // longer fetch fails here, before `hold_root` would refuse it.
+        // It is the same refusal: nothing was adopted and the head
+        // stays where it was.
+        let prepared = prepared.map_err(|error| refused(self.branch.name, error))?;
 
         // Hold the root of what the advance would adopt before adopting
         // it. A fast-forward adopts by reference and never reads the root,
