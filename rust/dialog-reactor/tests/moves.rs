@@ -1381,6 +1381,45 @@ async fn it_fetches_what_it_shows_once_its_server_is_gone() -> Result<()> {
     Ok(())
 }
 
+/// A device that knows a space and holds nothing of it, not even what says that
+/// it has to be moved, waits for its server as one that holds a part does. It
+/// fails with no error of its own.
+#[tokio::test]
+async fn it_waits_for_a_server_that_holds_even_what_says_it_has_to_move() -> Result<()> {
+    let garden = Garden::open().await?;
+    let server = UcanServer::start(1 << 24).await?;
+    let gate = Gate::before(&server).await?;
+    let main = garden.serve("main", &gate.endpoint).await?;
+    let head = main.revision().context("a head")?;
+    let archive = Subject::from(garden.peer.did()).writer().archive();
+    let index = archive.catalog("index");
+    let root = *head.tree.hash();
+    let mut taken = 0;
+    for (path, held) in garden.stored()? {
+        if blake3::hash(&held).as_bytes() == &root {
+            fs::remove_file(&path)?;
+            index.clone().put(held).perform(&server.store).await?;
+            taken += 1;
+        }
+    }
+    assert_eq!(taken, 1, "the root of the tree is a block of its own");
+
+    gate.is(Gate::CLOSED);
+    let here = Garden::opened(garden.root.clone()).await?;
+    let reactor = here.reactor().await?;
+    let opened = reactor.repository("garden").branch("main");
+    for _ in 0..2 {
+        let refused = opened.migrate_once(&here.session).await;
+        assert!(
+            matches!(refused, Err(ReactorError::Waits { refused: false, .. })),
+            "{refused:?}"
+        );
+    }
+    gate.is(Gate::OPEN);
+    assert!(opened.migrate_once(&here.session).await?.is_some());
+    Ok(())
+}
+
 /// The branches of `garden` that keep what it was, with the facts of `the` in
 /// each.
 async fn kept(garden: &Garden, the: &str) -> Result<BTreeMap<String, BTreeSet<(String, String)>>> {

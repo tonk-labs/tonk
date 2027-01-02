@@ -172,7 +172,8 @@ impl<'a> BranchReference<'a> {
             .perform(env)
             .await
             .map_err(|error| ReactorError::unopened(self.repository.name(), name, error))?;
-        let stack = branch.stack().perform(env).await?;
+        let stack = branch.stack().perform(env).await;
+        let stack = stack.map_err(|error| moving::unreached(&branch, error.into()))?;
 
         let state = {
             let mut branches = repository.branches().write();
@@ -223,7 +224,12 @@ impl<'a> BranchReference<'a> {
         }
         // Without the lock first: a branch with nothing to move is the common
         // case, and a read that only asks must not wait for a writer.
-        if state.migration_claimed() || !moving::is_shut(&state.branch, env).await? {
+        // What says so may be on its server only, and is then waited for.
+        let is_shut = async || {
+            let shut = moving::is_shut(&state.branch, env).await;
+            shut.map_err(|error| moving::unreached(&state.branch, error))
+        };
+        if state.migration_claimed() || !is_shut().await? {
             return Ok(None);
         }
         let _moving = state.moving().lock().await;
@@ -244,7 +250,7 @@ impl<'a> BranchReference<'a> {
             }
             state.retry_migration();
         }
-        if !moving::is_shut(&state.branch, env).await? {
+        if !is_shut().await? {
             return Ok(None);
         }
         state.set_migrating(true);
