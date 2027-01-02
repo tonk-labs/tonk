@@ -1104,3 +1104,113 @@ async fn it_finds_an_issue_a_table_and_a_notebook_by_name() {
         assert!(names::declares(&stack, &relation, &env).await.unwrap());
     }
 }
+
+/// `view` of `model` on `of`, with the facts of `said`, as the page is sent it.
+async fn account_view(text: &str, (model, view): (&str, &str), of: &str, said: &[&str]) -> String {
+    let (stack, env) = holding(text).await;
+    for fact in said {
+        run(&stack, fact, &env).await.expect("the fact lands");
+    }
+    let shown = Shown {
+        model: model.into(),
+        view: view.into(),
+        entity: Some(of.into()),
+        relation: None,
+    };
+    let mut drawing = Drawing::new(stack, &shown).unwrap();
+    let drawn = drawing.step(&env).await.unwrap().expect("a frame");
+    assert_eq!(drawn.state, State::Ready, "{said:?}");
+    serde_json::to_string(&drawn).unwrap()
+}
+
+const ACCOUNT: &str = "did:key:zAccount";
+const REGISTERED: &str = r#"(assert (did:key:zAccount :account/registered-at 1 :account/customer-email "a@tonk.test" :account/provider-address "https://tonk.test"))"#;
+
+/// A part of the settings that has nothing to show takes no other with it.
+#[dialog_common::test]
+async fn it_draws_the_settings_without_any_one_part() {
+    let text = library(tonk_library::PROFILE).await;
+    let facts = [
+        (
+            r#"(assert (did:key:zAccount :account/display-name "Alice"))"#,
+            "data-settings-name",
+        ),
+        (
+            r#"(assert (did:key:zPasskey :recovery/created-on "Safari" :recovery/created-at 2))"#,
+            "data-settings-passkey-device",
+        ),
+        (
+            r#"(assert (did:key:zPhrase :phrase/created-at 3))"#,
+            "data-recovery-phrase-row",
+        ),
+        (
+            r#"(assert (did:key:zAccount :account/activated-at 2))"#,
+            "data-recovery-setup",
+        ),
+    ];
+    let settings = ("xyz.tonk.account/registered", "settings");
+    for missing in 0..=facts.len() {
+        let rest = facts.iter().enumerate().filter(|(at, _)| *at != missing);
+        let mut said = vec![REGISTERED];
+        said.extend(rest.map(|(_, (fact, _))| *fact));
+        let page = account_view(&text, settings, ACCOUNT, &said).await;
+        assert!(page.contains("data-settings-email"));
+        for (at, (_, mark)) in facts.iter().enumerate() {
+            assert_eq!(page.contains(mark), at != missing, "{mark} at {missing}");
+        }
+    }
+    let none = account_view(&text, settings, ACCOUNT, &[REGISTERED]).await;
+    assert!(none.contains("data-settings-email"));
+}
+
+#[dialog_common::test]
+async fn it_draws_the_deletion_and_the_label_with_and_without_what_they_hold() {
+    let text = library(tonk_library::PROFILE).await;
+    let owned = r#"(assert (did:key:zSpace :space/owner did:key:zAccount))"#;
+    let linked = r#"(assert (state:link :link/account did:key:zAccount :in :session))"#;
+    let named = r#"(assert (did:key:zAccount :account/display-name "Alice"))"#;
+    let other = r#"(assert (did:key:zOther :account/display-name "Bob"))"#;
+    let deletion = ("xyz.tonk.account/registered", "deletion");
+    let label = ("xyz.tonk.account/link", "label");
+    for (view, of, base, more, always, mark) in [
+        (
+            deletion,
+            ACCOUNT,
+            vec![REGISTERED],
+            owned,
+            "data-delete-account-open",
+            "data-owned-space",
+        ),
+        (
+            label,
+            "state:link",
+            vec![linked, other],
+            named,
+            "data-account-linked",
+            "Alice",
+        ),
+    ] {
+        for with in [false, true] {
+            let mut said = base.clone();
+            said.extend(with.then_some(more));
+            let page = account_view(&text, view, of, &said).await;
+            assert!(page.contains(always), "{said:?}");
+            assert_eq!(page.contains(mark), with, "{said:?}");
+            assert!(!page.contains("Bob"));
+        }
+    }
+}
+
+/// A view that somebody rewrote is the one the settings place.
+#[dialog_common::test]
+async fn it_draws_a_persons_view_in_the_settings() {
+    let text = library(tonk_library::PROFILE).await;
+    let passkey =
+        r#"(assert (did:key:zPasskey :recovery/created-on "Safari" :recovery/created-at 2))"#;
+    let theirs = r#"(view/html (?this :account-passkey-view/directory ?view)
+  (?this :account/passkey {:created-on ?created-on})
+  (?view = [:b {:data-mine ""} ?created-on]))"#;
+    let settings = ("xyz.tonk.account/registered", "settings");
+    let page = account_view(&text, settings, ACCOUNT, &[theirs, REGISTERED, passkey]).await;
+    assert!(page.contains("data-mine"));
+}
