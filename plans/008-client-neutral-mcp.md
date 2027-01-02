@@ -210,7 +210,7 @@ Keep the same deployment URLs for every client:
 | Channel | MCP URL | Tonk provider |
 | --- | --- | --- |
 | Development | https://tonk-mcp-dev.tonk.workers.dev/mcp | https://tonk.foundation |
-| Staging | https://tonk-mcp-staging.tonk.workers.dev/mcp | https://staging.tonk.xyz |
+| Staging | https://tonk-mcp-staging.tonk.workers.dev/mcp | https://tonk.spot |
 | Stable | https://tonk-mcp.tonk.workers.dev/mcp | https://tonk.network |
 | PR N | https://tonk-mcp-pr-N.tonk.workers.dev/mcp | matching Tonk PR preview |
 

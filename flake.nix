@@ -660,6 +660,12 @@
               touch $out
             '';
 
+            retired-hosts = runCommand "retired-hosts" { nativeBuildInputs = [ ripgrep ]; } ''
+              cd ${self}
+              bash scripts/check-retired-hosts.sh .
+              touch $out
+            '';
+
           });
 
         devShells = with pkgs; {

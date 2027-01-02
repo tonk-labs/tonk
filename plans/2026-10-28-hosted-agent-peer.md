@@ -120,7 +120,7 @@ flowchart LR
   writer -- "/ucan/, reads and writes" --> access
 ```
 
-- The channel comes from the host: `tonk.foundation` is main, `staging.tonk.xyz`
+- The channel comes from the host: `tonk.foundation` is main, `tonk.spot`
   staging, `tonk.network` stable, each PR preview its own. Authorization server
   and resource server are the same origin.
 - `tonk-access-service` forwards `/mcp` to the MCP Worker over a service binding.
@@ -420,7 +420,7 @@ New concepts go in the YAML library first (`schema-first`).
 | Channel | MCP |
 | --- | --- |
 | main | `https://tonk.foundation/mcp` |
-| staging | `https://staging.tonk.xyz/mcp` |
+| staging | `https://tonk.spot/mcp` |
 | stable | `https://tonk.network/mcp` |
 | PR N | preview origin `/mcp` |
 
