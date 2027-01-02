@@ -646,6 +646,9 @@ impl<'a> BranchReference<'a> {
             return Err(ReactorError::Upgrade { reason });
         }
         let made = self.make_aside(state, &head, fetches, env).await;
+        if let Ok(name) = &made {
+            self.acquire_aside(name, env).await?;
+        }
         match &made {
             // Of what the server was last known to hold: it is not asked.
             Ok(name) if fetches => self.try_bring(state, name, env).await,
@@ -670,7 +673,7 @@ impl<'a> BranchReference<'a> {
                 return Ok(());
             };
             let name = moving::aside(&head);
-            let aside = self.repository.branch(&name).acquire(env).await?;
+            let aside = self.acquire_aside(&name, env).await?;
             let aside = &aside.state.branch;
             if aside.revision().is_none() || moving::is_shut(aside, env).await? {
                 return Ok(());
@@ -684,6 +687,19 @@ impl<'a> BranchReference<'a> {
         if let Err(error) = follows.await {
             dialog_common::log!("'{}' is read as it was: {error}", self.name);
         }
+    }
+
+    /// The branch `name`, which this one is read from, as it stands in the
+    /// store: it is made by another handle, and may have been held open here
+    /// before, without a head.
+    async fn acquire_aside<Env>(&self, name: &str, env: &Env) -> Result<BranchSession, ReactorError>
+    where
+        Env: LoadProvider + BranchOpenProvider + MoveProvider,
+    {
+        let session = self.repository.branch(name).acquire(env).await?;
+        let refreshed = session.state.branch.refresh(env).await;
+        refreshed.map_err(|error| ReactorError::unopened(self.repository.name(), name, error))?;
+        Ok(session)
     }
 
     /// [`bring`](Self::bring), or say why not: what is there stays readable.
@@ -707,7 +723,7 @@ impl<'a> BranchReference<'a> {
     where
         Env: LoadProvider + BranchOpenProvider + MoveProvider,
     {
-        let session = self.repository.branch(name).acquire(env).await?;
+        let session = self.acquire_aside(name, env).await?;
         let aside = &session.state.branch;
         let source = match tonk_account::peer::upstream(&state.branch) {
             Some(Upstream::Local { branch, .. }) => {
@@ -721,6 +737,9 @@ impl<'a> BranchReference<'a> {
             }
             Some(Upstream::Unreachable { .. }) | None => return Ok(()),
         };
+        // Until what came is converted the branch can't be read: who reads it
+        // waits for this lock.
+        let _moving = session.state.moving().lock().await;
         let _transacting = session.state.transactor().lock().await;
         let pull = aside.pull(Download::Everything).from(source);
         if pull.assuming_upstream().perform(env).await?.is_none() {
@@ -799,11 +818,15 @@ impl<'a> BranchReference<'a> {
                 state.branch.name()
             );
         }
-        aside
-            .reset(head.clone())
-            .perform(env)
-            .await
-            .map_err(moving::failed)?;
+        // One that was stopped before all it holds was converted is converted
+        // from where it stands.
+        if aside.revision().is_none() {
+            aside
+                .reset(head.clone())
+                .perform(env)
+                .await
+                .map_err(moving::failed)?;
+        }
         // It is on this device alone, so nobody is asked for it.
         let libraries = Converting(self.reactor().libraries());
         moving::relocate(&aside, &libraries, env).await?;

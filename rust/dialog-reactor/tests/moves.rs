@@ -2073,6 +2073,9 @@ async fn it_follows_a_space_that_waits_for_its_person() -> Result<()> {
     let opened = || reactor.repository("garden").branch("main");
     let held = opened().migrate_once(env).await;
     assert!(matches!(held, Err(ReactorError::Held { .. })), "{held:?}");
+    // The background sync may pull before anyone reads it.
+    let early = opened().pull(Download::MinimalRanges).perform(env).await;
+    assert!(matches!(early, Err(ReactorError::Held { .. })), "{early:?}");
     let first = opened().read_aside(env).await?.context("it can be read")?;
     let lacks = async |wanted: &[&str]| -> Result<Vec<String>> {
         let pets = garden.facts(&garden.branch(&first).await?, names).await?;
@@ -2110,6 +2113,20 @@ async fn it_follows_a_space_that_waits_for_its_person() -> Result<()> {
             .await?
             .is_empty()
     );
+
+    // Tonk ended between taking it in and converting it.
+    write_earlier(&garden, &garden.branch("far").await?, "Halfway").await?;
+    let far = garden.branch("far").await?;
+    let halfway = garden.branch(&first).await?;
+    let pull = halfway.pull(Download::MinimalRanges).from(&far);
+    pull.perform(env).await?;
+    assert!(halfway.needs_migration(env).await?, "it can't be read so");
+    let reactor = garden.reactor_with(Arc::new(Unasked)).await?;
+    let opened = || reactor.repository("garden").branch("main");
+    assert!(opened().migrate_once(env).await.is_err());
+    assert_eq!(opened().read_aside(env).await?.as_ref(), Some(&first));
+    assert!(!garden.branch(&first).await?.needs_migration(env).await?);
+    assert!(lacks(&["Near", "Away", "Halfway"]).await?.is_empty());
     assert_eq!(garden.branch("main").await?.revision(), stood);
     Ok(())
 }
