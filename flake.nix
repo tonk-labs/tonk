@@ -883,7 +883,7 @@
 
           tonk-cloudflare-artifacts = cloudflareArtifacts tonk-ui;
 
-          # What tonk.network, staging.tonk.xyz and tonk.foundation serve.
+          # What tonk.network, tonk.spot and tonk.foundation serve.
           tonk-cloudflare-release-artifacts = cloudflareArtifacts tonk-ui-release;
 
           # Same output as `tonk-cloudflare-artifacts`, for the same reason as

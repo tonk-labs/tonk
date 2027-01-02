@@ -65,7 +65,7 @@ mod tests {
 
     const HOSTS: [&str; 6] = [
         "https://tonk.network/",
-        "https://staging.tonk.xyz/",
+        "https://tonk.spot/",
         "https://tonk.foundation/",
         "https://tonk-access-service-pr-7.example.workers.dev/",
         "https://tonk.network.example/",
@@ -75,7 +75,7 @@ mod tests {
     const OTHERS: [&str; 5] = [
         "https://tonk.network/ucan/",
         "https://tonk.foundation/ucan/",
-        "https://staging.tonk.xyz/ucan/",
+        "https://tonk.spot/ucan/",
         "https://accounts.tonk.xyz/",
         "https://tonk-access-service-pr-8.example.workers.dev/ucan/",
     ];
