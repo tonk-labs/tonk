@@ -91,8 +91,8 @@ async function loadServiceWorker({ fetchImpl, registration } = {}) {
 
   // Strip the wasm-glue import; everything under test is below it.
   const body = source.replace(
-    /^import init, \{ activate \} from "\.\/worker\.js";$/m,
-    "const init = async () => {}; const activate = async () => ({});",
+    /^import init, \* as glue from "\.\/worker\.js";$/m,
+    "const init = async () => {}; const glue = { activate: async () => ({}) };",
   );
   // Expose the internals under test without altering the shipped file.
   const instrumented =
@@ -153,6 +153,7 @@ let loadSerial = 0;
 async function loadWith({
   buildId = "testbuild",
   wasmHash = "0000000000000000",
+  restHash = "none",
   assetManifestHash = "dev",
   assetPaths = ["/", "/ui-abc.js"],
   activateSource = "async () => ({})",
@@ -170,6 +171,7 @@ async function loadWith({
   const body = patched
     .replace(/^const BUILD_ID = .*$/m, `const BUILD_ID = "${buildId}";`)
     .replace(/^const WORKER_WASM_HASH = .*$/m, `const WORKER_WASM_HASH = "${wasmHash}";`)
+    .replace(/^const WORKER_REST_HASH = .*$/m, `const WORKER_REST_HASH = "${restHash}";`)
     .replace(
       /^const ASSET_MANIFEST_HASH = .*$/m,
       `const ASSET_MANIFEST_HASH = "${assetManifestHash}";`,
@@ -179,8 +181,8 @@ async function loadWith({
       `const ASSET_PATHS = ${JSON.stringify(assetPaths)};`,
     )
     .replace(
-      /^import init, \{ activate \} from "\.\/worker\.js";$/m,
-      `const init = ${initSource}; const activate = ${activateSource};`,
+      /^import init, \* as glue from "\.\/worker\.js";$/m,
+      `const init = ${initSource}; const glue = { activate: ${activateSource}, ...globalThis.__restGlue };`,
     );
   const withExports =
     body +
@@ -2976,5 +2978,219 @@ describe("navigation before the offline copy is adopted", () => {
     const entries = await (await loadWith(options)).fetchVerifiedAssetManifest();
     assert.equal(requests, 2);
     assert.equal(entries.length, 2);
+  });
+});
+
+describe("a worker in two files", () => {
+  const MAIN = utf8("the code of a first page");
+  const REST = utf8("the rest of the code");
+  const FRONT = { url: "https://tonk.test/", frameType: "top-level" };
+
+  /** A browser's first visit to `url`; `databases` is what it held before. */
+  async function visit({ url = FRONT.url, databases = [], rest = () => new Response(REST) } = {}) {
+    const asked = [];
+    const moved = [];
+    const served = [];
+    const glue = wasmGlue(MAIN);
+    let complete = false;
+    const env = withGlobals({
+      registration: {
+        active: null, waiting: null, installing: null, addEventListener() {},
+        unregister: async () => { moved.push("unregistered"); },
+        update: async () => { moved.push("updated"); },
+      },
+      fetchImpl: async (input, init) => {
+        // As a browser does, refuse options that are of no use to a fetch.
+        const { pathname } = new URL(new Request(input, init).url);
+        asked.push(pathname);
+        if (pathname === "/worker_bg.wasm") return new Response(MAIN);
+        if (pathname === "/worker_rest.wasm") return rest(init?.signal);
+        return new Response("", { status: 404 });
+      },
+    });
+    const page = { ...FRONT, url, navigate: async (to) => { moved.push(to); } };
+    env.self.clients.matchAll = async () => [page];
+    globalThis.indexedDB = { databases: async () => databases };
+    globalThis.__restGlue = {
+      onMissingCode: (report) => { globalThis.__missing = report; },
+      completeWith: async (source) => {
+        const bytes = source instanceof Response ? await source.arrayBuffer() : source;
+        assert.deepEqual(Buffer.from(bytes), Buffer.from(REST));
+        complete = true;
+      },
+    };
+    globalThis.__served = (request) => {
+      served.push([new URL(request.url).pathname, complete]);
+      return new Response("served");
+    };
+    const mod = await loadWith({
+      buildId: "two",
+      wasmHash: (await sha256Hex(MAIN)).slice(0, 16),
+      restHash: (await sha256Hex(REST)).slice(0, 16),
+      initSource: glue.initSource,
+      activateSource: "async () => ({ onfetch: async event => globalThis.__served(event.request) })",
+      exports: ["rustFetch", "installWorkerRuntime", "healthResponse", "startWorker", "RUNTIME_CACHE", "retireActiveIncumbent"],
+    });
+    const send = (path, body) => mod.rustFetch({
+      request: new Request(new URL(path, "https://tonk.test"),
+        body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
+    });
+    const loaded = () => send("/api/repository/profile:tonk/branch/main/query", {});
+    const health = async () => (await mod.healthResponse().json()).rest;
+    return { mod, env, asked, moved, served, send, loaded, health };
+  }
+  const EDIT = "/api/repository/profile:tonk/branch/main/transact";
+  const PRESS = { invoke: { command: ":tonk/create-space", record: { name: "First" } } };
+  const LOAD = { invoke: { command: ":tonk/load", record: { path: "/" }, this: "site:1" } };
+
+  test("a first visit to the front page starts on the first file", async () => {
+    const { mod, asked, served, send, loaded, health } = await visit();
+    await mod.installWorkerRuntime();
+    await loaded();
+    await send(EDIT, LOAD);
+    assert.deepEqual(asked, ["/worker_bg.wasm"]);
+    assert.deepEqual(served.map(([, complete]) => complete), [false, false]);
+    assert.equal(await health(), "waiting");
+  });
+
+  test("an edit waits for the second file and then runs", async () => {
+    let arrive;
+    const late = new Promise((resolve) => { arrive = resolve; });
+    const { mod, served, send, loaded, health } = await visit({ rest: () => late });
+    await mod.installWorkerRuntime();
+    await loaded();
+    const pressed = send(EDIT, PRESS);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(served.length, 1, "the edit reached a worker without all of its code");
+    arrive(new Response(REST));
+    assert.equal((await pressed).status, 200);
+    assert.deepEqual(served.at(-1), [EDIT, true]);
+    assert.equal(await health(), "here");
+  });
+
+  test("an edit says that nothing was changed when the second file fails, and runs when asked again", async () => {
+    let down = true;
+    const { mod, env, served, send, loaded } = await visit({
+      rest: () => down ? new Response("", { status: 503 }) : new Response(REST),
+    });
+    await mod.installWorkerRuntime();
+    await loaded();
+    const refused = await send(EDIT, PRESS);
+    assert.equal(refused.status, 503);
+    assert.equal((await refused.json()).error.kind, "worker-incomplete");
+    assert.equal(served.length, 1);
+    down = false;
+    assert.equal((await send(EDIT, PRESS)).status, 200);
+    const pinned = await env.caches.match(
+      "https://tonk.test/worker_rest.wasm", { cacheName: mod.RUNTIME_CACHE });
+    assert.ok(pinned, "the next start would download it again");
+  });
+
+  test("a second file of another build is refused, and that build asked for", async () => {
+    const { mod, moved, served, send, loaded } = await visit({ rest: () => new Response("another build") });
+    await mod.installWorkerRuntime();
+    await loaded();
+    assert.equal((await send(EDIT, PRESS)).status, 503);
+    assert.equal(served.length, 1);
+    assert.deepEqual(moved, ["updated"]);
+  });
+
+  for (const [name, options] of [
+    ["a browser that holds something", { databases: [{ name: "tonk" }] }],
+    ["a page other than the front page", { url: "https://tonk.test/join#secret" }],
+  ]) {
+    test(`${name} gets both files before anything is answered`, async () => {
+      const { mod, asked, served, loaded, health } = await visit(options);
+      await mod.installWorkerRuntime();
+      assert.deepEqual(asked.sort(), ["/worker_bg.wasm", "/worker_rest.wasm"]);
+      await loaded();
+      assert.deepEqual(served.map(([, complete]) => complete), [true]);
+      assert.equal(await health(), "here");
+    });
+  }
+
+  test("a deploy during the first visit installs without waiting for the second file", async () => {
+    let arrive;
+    const late = new Promise((resolve) => { arrive = resolve; });
+    const { mod, env, asked, served, loaded } = await visit({
+      databases: [{ name: "tonk" }], rest: () => late,
+    });
+    env.self.registration.active = {};
+    await mod.installWorkerRuntime();
+    assert.deepEqual(asked, ["/worker_bg.wasm"]);
+    const reading = loaded();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(served.length, 0, "a page with data was read by a worker without all of its code");
+    arrive(new Response(REST));
+    assert.equal((await reading).status, 200);
+    assert.deepEqual(served.map(([, complete]) => complete), [true]);
+  });
+
+  test("an installed successor ends the wait for the second file, and the edit is refused", async () => {
+    let download;
+    const { mod, env, served, send, loaded } = await visit({
+      rest: (signal) => { download = signal; return new Promise(() => {}); },
+    });
+    await mod.installWorkerRuntime();
+    await loaded();
+    const pressed = send(EDIT, PRESS);
+    env.self.registration.active = env.self.serviceWorker = {};
+    void mod.retireActiveIncumbent("a newer worker installed successfully").catch(() => {});
+    const refused = await pressed;
+    assert.ok(download.aborted, "the download still takes its share of the line");
+    assert.equal((await refused.json()).error.kind, "worker-incomplete");
+    assert.equal(served.length, 1);
+  });
+
+  test("a worker that lacks code makes way for an installed successor without the second file", async () => {
+    const { mod, env, moved, loaded } = await visit({ rest: () => new Promise(() => {}) });
+    await mod.installWorkerRuntime();
+    await loaded();
+    globalThis.__missing(7);
+    const { registration } = env.self;
+    registration.active = env.self.serviceWorker = {};
+    registration.waiting = {};
+    await mod.retireActiveIncumbent("a newer worker installed successfully").catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(moved.filter((to) => to !== "updated"), [FRONT.url]);
+  });
+
+  test("work that stops for missing code does not hold its event", async () => {
+    const { mod } = await visit();
+    await mod.installWorkerRuntime();
+    globalThis.__served = () => new Response("served");
+    const held = [];
+    const event = {
+      request: new Request("https://tonk.test/api/identify"),
+      waitUntil: (work) => held.push(work),
+    };
+    await mod.rustFetch(event);
+    event.waitUntil(new Promise(() => {}));
+    globalThis.__missing(7);
+    await held[0];
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+
+  test("a successor whose second file is gone asks for the build that came", async () => {
+    const { mod, env, moved, served, loaded } = await visit({
+      databases: [{ name: "tonk" }], rest: () => new Response("", { status: 404 }),
+    });
+    env.self.registration.active = {};
+    await mod.installWorkerRuntime();
+    await assert.rejects(loaded());
+    assert.equal(served.length, 0);
+    assert.deepEqual(moved, ["updated"]);
+  });
+
+  test("code missing from the first file opens the page again with both, and answers no edit", async () => {
+    const { mod, env, moved, served, send, loaded } = await visit();
+    await mod.installWorkerRuntime();
+    await loaded();
+    globalThis.__missing(7);
+    assert.equal((await send(EDIT, PRESS)).status, 503);
+    assert.equal(served.length, 1, "an edit reached a worker that is given up");
+    assert.deepEqual(moved.slice(0, 2), ["unregistered", FRONT.url]);
+    assert.ok(await env.caches.match(
+      "https://tonk.test/worker_rest.wasm", { cacheName: mod.RUNTIME_CACHE }));
   });
 });

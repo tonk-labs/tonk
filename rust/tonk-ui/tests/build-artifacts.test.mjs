@@ -241,6 +241,34 @@ test("tonk-code source identity changes when its TypeScript configuration change
   }
 });
 
+test("a worker in two files is stamped with both, and the page is never given the second", () => {
+  const dist = fixtureDist();
+  const stamped = () => {
+    const result = spawnSync("sh", [STAMP, dist], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const worker = readFileSync(join(dist, "service_worker.js"), "utf8");
+    return {
+      ...JSON.parse(readFileSync(join(dist, "version.json"), "utf8")),
+      inWorker: worker.match(/^const WORKER_REST_HASH = "(.*)";$/m)[1],
+    };
+  };
+  try {
+    const whole = stamped();
+    assert.equal(whole.workerRest, "none");
+    assert.equal(whole.inWorker, "none");
+
+    writeFileSync(join(dist, "worker_rest.wasm"), "the rest of the worker\n");
+    const split = stamped();
+    assert.equal(split.workerRest, sha256(join(dist, "worker_rest.wasm")).slice(0, 16));
+    assert.equal(split.inWorker, split.workerRest);
+    assert.notEqual(split.build, whole.build, "a changed second file is a new build");
+    const { assets } = JSON.parse(readFileSync(join(dist, "asset-manifest.json"), "utf8"));
+    assert.ok(!("/worker_rest.wasm" in assets));
+  } finally {
+    rmSync(dist, { recursive: true, force: true });
+  }
+});
+
 test("the built document and worker carry the same immutable build id", () => {
   const dist = fixtureDist();
   try {

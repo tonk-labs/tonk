@@ -89,8 +89,8 @@ function loadServiceWorker({
     },
   });
   const source = readFileSync(SERVICE_WORKER, "utf8").replace(
-    /^import init, \{ activate \} from "\.\/worker\.js";$/m,
-    "const init = async () => {}; const activate = async () => ({ onactivate: async () => {}, onupdatefound: async () => recordRetirement(), onfetch: async () => recordDataFetch() });",
+    /^import init, \* as glue from "\.\/worker\.js";$/m,
+    "const init = async () => {}; const glue = { activate: async () => ({ onactivate: async () => {}, onupdatefound: async () => recordRetirement(), onfetch: async () => recordDataFetch() }) };",
   );
   const cacheStorage = new FakeCacheStorage();
   const quietConsole = {
@@ -114,6 +114,7 @@ function loadServiceWorker({
       navigator: scope.navigator,
       Response,
       Request,
+      AbortController,
       URL,
       Date,
       setTimeout: holdTimers ? callback => {

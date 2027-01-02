@@ -32,10 +32,17 @@ pub struct Packed {
 /// For a file whose name changes with its content.
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 
-const FILES: [Packed; 4] = [
+const FILES: [Packed; 5] = [
     // The service worker's own, which it checks against a hash and keeps.
     Packed {
         path: "/worker_bg.wasm",
+        after_hash: None,
+        cache_control: "no-store",
+        any_origin: false,
+    },
+    // The rest of it, where the build took it apart.
+    Packed {
+        path: "/worker_rest.wasm",
         after_hash: None,
         cache_control: "no-store",
         any_origin: false,
@@ -216,6 +223,7 @@ mod tests {
     #[dialog_common::test]
     fn it_serves_the_packed_files_and_no_other() {
         assert!(Packed::at("/worker_bg.wasm").is_some());
+        assert!(Packed::at("/worker_rest.wasm").is_some());
         assert!(Packed::at("/view-peer/tonk_view_peer_bg.wasm").is_some());
         assert!(Packed::at("/ui-24b0f53d8d176ad0_bg.wasm").is_some());
         assert!(Packed::at("/guest/guest_bg-9a1c31010a8bedfa.wasm").is_some());
