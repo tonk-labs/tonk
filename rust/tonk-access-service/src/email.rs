@@ -363,10 +363,7 @@ mod tests {
 
     #[test]
     fn activation_email_preserves_long_links_and_matches_its_plain_text() {
-        let link = format!(
-            "https://staging.tonk.xyz/activate?ucan={}&x=1",
-            "a".repeat(1900)
-        );
+        let link = format!("https://tonk.spot/activate?ucan={}&x=1", "a".repeat(1900));
         let html = activation_email_html("sam@example.test", &link, 90);
         let text = activation_email_text("sam@example.test", &link, 90);
         assert_eq!(html.matches("<a ").count(), 1);

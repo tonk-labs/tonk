@@ -109,7 +109,7 @@ remotes where one fails to decode resolves the other implicitly.
 
 **Analytics classified CLI invitees as `dev`.**
 `rust/tonk-analytics/src/web.rs` knew only the old production host and
-`staging.tonk.xyz`. It now maps the production origin `tonk.network` too.
+the staging host. It now maps the production origin `tonk.network` too.
 
 **Stale command names.** `tonk concepts` → `tonk concept ls` in
 `.claude/skills/tonk-bug/SKILL.md` (agent-facing, so a live footgun)
