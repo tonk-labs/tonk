@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use dialog_notation::read as read_forms;
+use dialog_query::formula::arguments::arguments;
 use serde_json::{Map, Value};
 
 use crate::names::{Claim, Names, Pick, Picture, Place, Record, body, kind, many, stored};
@@ -908,8 +909,8 @@ fn names_in(term: &Value, names: &mut BTreeSet<String>) {
     }
 }
 
-/// The formulas of 0.5 whose answer is `is`. `math/sum` is `math-sum` now,
-/// and takes the same.
+/// The formulas of 0.5 whose answer is `is`. `math/sum` is `math-sum` now, and
+/// takes its two as a list, `[?a ?b]`, as [`arguments`] has it.
 const FORMULAS: [&str; 19] = [
     "math/sum",
     "math/difference",
@@ -962,6 +963,12 @@ fn applied(
         "dialog/position" => "position".into(),
         formula => formula.replace('/', "-"),
     };
+    if let Some(written) = arguments(formula) {
+        let [first, second] = written.cells();
+        let first = term(first, variables)?;
+        let given = written.spelled(&first, &term(second, variables)?);
+        return Ok(format!("({given} {name} {})", term("is", variables)?));
+    }
     let mut given = Vec::new();
     for key in terms.keys().filter(|key| *key != "is") {
         given.push((key, term(key, variables)?));

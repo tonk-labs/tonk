@@ -1,5 +1,6 @@
 //! The words dialog has itself: its forms, its types, and what it computes.
 
+use dialog_query::formula::arguments::{Arguments, arguments};
 use dialog_query::formula::name::short_of;
 use dialog_query::{FormulaQuery, ResolverQuery, Schema};
 
@@ -133,8 +134,8 @@ pub(crate) const CONSTRAINTS: &[(&str, &str, &str)] = &[
     (">=", "The first is not less than the second.", "(?x >= ?y)"),
     (
         "coalesce",
-        "`:source` where it has a value, and `:fallback` where it has none.",
-        "({:source ?x :fallback false} coalesce ?y)",
+        "`:value` where it has one, and `:default` where it has none.",
+        "({:value ?x :default false} coalesce ?y)",
     ),
 ];
 
@@ -151,8 +152,10 @@ pub(crate) struct Formula {
     pub name: String,
     /// `formula`, or `resolver` for one that reads the tree a store keeps.
     pub kind: &'static str,
-    /// What it reads.
+    /// What it reads, in the order it is written.
     pub inputs: Vec<Cell>,
+    /// Whether it takes them as a list, `[?a ?b]`, and not by name.
+    pub listed: bool,
     /// What it gives. One called `is` is the value itself.
     pub outputs: Vec<Cell>,
 }
@@ -168,15 +171,27 @@ impl Formula {
             name: name.clone(),
             description: field.description().to_string(),
         };
+        let mut inputs: Vec<Cell> = inputs.into_iter().map(cell).collect();
+        let written = arguments(engine);
+        if let Some(written) = &written {
+            let places = written.cells();
+            inputs.sort_by_key(|cell| places.iter().position(|place| *place == cell.name));
+            for cell in &mut inputs {
+                if let Some(name) = written.name(&cell.name) {
+                    cell.name = name.into();
+                }
+            }
+        }
         Formula {
             name: short_of(engine),
             kind,
-            inputs: inputs.into_iter().map(cell).collect(),
+            inputs,
+            listed: matches!(written, Some(Arguments::Listed(_))),
             outputs: outputs.into_iter().map(cell).collect(),
         }
     }
 
-    /// How it is written: `({:of ?of :with ?with} math-sum ?is)`.
+    /// How it is written: `([?of ?with] math-sum ?is)`.
     pub fn usage(&self) -> String {
         let record = |cells: &[Cell]| match cells {
             [one] if one.name == "is" || one.name == "of" => format!("?{}", one.name),
@@ -189,6 +204,7 @@ impl Formula {
             // What the entity is made from, under names of the rule's own.
             _ if self.name == "entity-from" => "{:of ?of}".into(),
             [one] => format!("?{}", one.name),
+            [first, second] if self.listed => format!("[?{} ?{}]", first.name, second.name),
             inputs => record(inputs),
         };
         format!("({input} {} {})", self.name, record(&self.outputs))

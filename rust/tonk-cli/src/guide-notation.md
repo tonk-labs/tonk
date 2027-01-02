@@ -202,7 +202,7 @@ The exclamation mark invokes the command. Its record carries the item to change.
 (concept :counter/increment :the demo.counter/increment :as {:subject entity})
 (rule (_ :counter/increment! {:subject ?this})
   (?this :counter/count ?old)
-  ({:of ?old :with 1} math-sum ?next)
+  ([?old 1] math-sum ?next)
   (assert (?this :counter/count ?next)))
 (assert (counter:desk :counter/count 0))
 (:counter/increment! {:subject counter:desk})

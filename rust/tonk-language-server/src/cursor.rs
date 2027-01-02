@@ -28,7 +28,7 @@ pub(crate) struct Cursor<'a> {
     /// The whole word.
     pub word: &'a str,
     /// The first thing after the innermost frame closes: the formula of
-    /// `({:of ?x} math-sum ?y)`, from inside its record.
+    /// `({:text ?x} text-suffix ?y)`, from inside its record.
     pub follows: Option<&'a str>,
     start: usize,
     at: usize,

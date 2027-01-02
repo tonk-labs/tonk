@@ -403,11 +403,11 @@ async fn it_offers_what_dialog_computes() {
     }
     assert_eq!(
         labels(
-            "(select [?t ?y] (?t :todo/title ?x) ({:|} math-sum ?y))",
+            "(select [?t ?y] (?t :todo/title ?x) ({:|} text-suffix ?y))",
             &env
         )
         .await,
-        [":of", ":with"]
+        [":length", ":text"]
     );
     let cells = labels(
         "(select [?t ?x] (?t :todo/title ?x) (?t tree-node {:|}))",
@@ -568,7 +568,7 @@ async fn it_shows_each_formula_as_dialog_calls_it() {
     let mut refused = Vec::new();
     for call in formulas().iter().map(|f| f.usage()).chain(constraints) {
         let mut bound: Vec<&str> = call
-            .split(|c: char| c.is_whitespace() || "(){}".contains(c))
+            .split(|c: char| c.is_whitespace() || "(){}[]".contains(c))
             .filter(|word| word.starts_with('?'))
             .collect();
         bound.sort_unstable();
