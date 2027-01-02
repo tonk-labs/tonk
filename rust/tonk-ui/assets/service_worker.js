@@ -151,6 +151,7 @@ const ASSET_MANIFEST_URL = new URL("./asset-manifest.json", self.location.href).
 const FINAL_SHELL_CACHE_RE = /^TONK_SHELL_([0-9a-f]{16})$/;
 const FINAL_WORKER_CACHE_RE = /^TONK_WORKER_([0-9a-f]{16})$/;
 const RUNTIME_CACHE_RE = /^TONK_RUNTIME_([0-9a-f]{16})$/;
+const DOWNLOAD_CACHE_RE = /^TONK_DOWNLOAD_([0-9a-f]{16})_[0-9a-f]{64}$/;
 const GENERATION_CACHE_RE = /^TONK_GENERATION_([0-9a-f]{16})$/;
 const SHELL_STAGE_CACHE_RE = /^TONK_SHELL_STAGE_([0-9a-f]{16})_([0-9a-f]{32})$/;
 const WORKER_STAGE_CACHE_RE = /^TONK_WORKER_STAGE_([0-9a-f]{16})_([0-9a-f]{32})$/;
@@ -169,6 +170,10 @@ function parseFinalWorkerGeneration(name) {
 
 function parseRuntimeGeneration(name) {
     return parsedBuild(name, RUNTIME_CACHE_RE);
+}
+
+function parseDownloadGeneration(name) {
+    return parsedBuild(name, DOWNLOAD_CACHE_RE);
 }
 
 function parseGenerationMarkerCache(name) {
@@ -839,7 +844,7 @@ async function installGeneration() {
 function lifecycleCacheBuild(name) {
     return parseFinalShellGeneration(name) ??
         parseFinalWorkerGeneration(name) ??
-        parsedBuild(name, /^TONK_DOWNLOAD_([0-9a-f]{16})_[0-9a-f]{64}$/) ??
+        parseDownloadGeneration(name) ??
         parseRuntimeGeneration(name) ??
         parseGenerationMarkerCache(name) ??
         parseShellStageGeneration(name) ??
@@ -1063,6 +1068,8 @@ async function activateWorker() {
 /// offline graph. True on a first install, and also when replacing an
 /// incumbent that itself only pinned a bootstrap runtime (its offline
 /// generation never finished, so it has no offline-safe shell to preserve).
+/// An incumbent that already downloaded its page is preserved too: it opens
+/// offline, which a successor holding only its runtime would not.
 async function shouldBootstrapInstall() {
     if (self.registration.active == null) return true;
     try {
@@ -1077,6 +1084,11 @@ async function shouldBootstrapInstall() {
         if (shellBuild != null && shellBuild !== BUILD_ID) return false;
         const runtimeBuild = parseRuntimeGeneration(name);
         if (runtimeBuild != null && runtimeBuild !== BUILD_ID) hasOtherRuntime = true;
+        const downloadBuild = parseDownloadGeneration(name);
+        if (
+            downloadBuild != null && downloadBuild !== BUILD_ID &&
+            await caches.match("/", { cacheName: name })
+        ) return false;
     }
     return hasOtherRuntime;
 }
