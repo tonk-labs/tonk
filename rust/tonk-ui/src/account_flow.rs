@@ -6852,7 +6852,12 @@ pub(crate) mod tests {
         // Make a passlink: the form opens, keeps what was chosen in it and
         // where the focus is, and is sent once.
         press_over_a_redraw(&driver, &format!("{row} [data-link-new]"), &redraw).await?;
-        click(&driver, &format!("{row} .hub-linkform input[value=read]")).await?;
+        // The radio lies under its words, which a person presses.
+        click(
+            &driver,
+            &format!("{row} .hub-linkform .hub-opt:has([value=read]) span"),
+        )
+        .await?;
         let kept = driver
             .execute(
                 &format!(
