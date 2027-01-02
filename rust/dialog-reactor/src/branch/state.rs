@@ -8,9 +8,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use dialog_corpus::{Entity, Statement};
 use dialog_query::ConceptQuery;
-use dialog_repository::{
-    Branch, CommitError, Ephemeral, PreparedPull, Revision, Stack, session_layer,
-};
+use dialog_repository::{Branch, CommitError, Ephemeral, Revision, Stack, session_layer};
 use parking_lot::Mutex;
 use tokio::sync::mpsc;
 
@@ -90,14 +88,6 @@ pub enum Step {
     Sending,
 }
 
-/// A branch's head joined with its upstream's, which the branch has not taken
-/// up.
-struct Joined {
-    head: Revision,
-    upstream: Option<Revision>,
-    revision: Option<Revision>,
-}
-
 /// Cached branch handle plus the subscriptions registered
 /// against it. Held inside the reactor's cache as
 /// `Arc<BranchState>` so callers can hand the state around
@@ -174,9 +164,6 @@ pub struct BranchState {
     ///
     /// [`BranchReference::read_aside`]: crate::BranchReference::read_aside
     missed_aside: Mutex<Option<(Revision, String)>>,
-    /// What is here joined with what others wrote, for a branch to read from
-    /// while this one waits.
-    joined: Mutex<Option<Joined>>,
     /// How often something was brought to this branch, by which what an
     /// earlier release wrote can have come late.
     arrivals: std::sync::atomic::AtomicU64,
@@ -240,7 +227,6 @@ impl BranchState {
             waiting: Mutex::new(None),
             sends_paused: std::sync::atomic::AtomicBool::new(false),
             missed_aside: Mutex::new(None),
-            joined: Mutex::new(None),
             arrivals: std::sync::atomic::AtomicU64::new(1),
             looked: std::sync::atomic::AtomicU64::new(0),
             keeps_late: std::sync::atomic::AtomicBool::new(false),
@@ -340,41 +326,6 @@ impl BranchState {
     /// again.
     pub(crate) fn miss_aside(&self, missed: Option<(Revision, String)>) {
         *self.missed_aside.lock() = missed;
-    }
-
-    /// The upstream's head and `head` joined with it, as last found: the inner
-    /// `None` where there is nothing to join, or no branch to read from could
-    /// be made of it, and the outer where nobody has looked for this `head`.
-    pub(crate) fn joined(&self, head: &Revision) -> Option<Option<(Revision, Revision)>> {
-        let joined = self.joined.lock();
-        let joined = joined.as_ref().filter(|joined| joined.head == *head)?;
-        Some(joined.upstream.clone().zip(joined.revision.clone()))
-    }
-
-    /// Keep what `prepared` joins `head` with. The same two joined again are
-    /// what they were, so the first is kept, as is that it could not be shown.
-    pub(crate) fn join(&self, head: &Revision, prepared: &PreparedPull<'_>) {
-        let upstream = prepared.upstream().cloned();
-        let mut joined = self.joined.lock();
-        let is_kept = joined
-            .as_ref()
-            .is_some_and(|joined| joined.head == *head && joined.upstream == upstream);
-        if !is_kept {
-            *joined = Some(Joined {
-                head: head.clone(),
-                upstream,
-                revision: prepared.revision().cloned(),
-            });
-        }
-    }
-
-    /// Keep that what was joined with `head` can't be shown.
-    pub(crate) fn miss_joined(&self, head: &Revision) {
-        if let Some(joined) = self.joined.lock().as_mut()
-            && joined.head == *head
-        {
-            joined.revision = None;
-        }
     }
 
     /// What the move waited for the last time it was tried, until it is made.

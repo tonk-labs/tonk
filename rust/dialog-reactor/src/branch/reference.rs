@@ -12,7 +12,7 @@ use dialog_query::ConceptQuery;
 use dialog_capability::Principal as _;
 use dialog_common::ConditionalSend;
 use dialog_corpus::Exporter;
-use dialog_repository::{Branch, Download, Importer, Revision};
+use dialog_repository::{Branch, Download, Importer, Revision, Upstream, UpstreamBranch};
 
 use crate::env::{BranchOpenProvider, LoadProvider, SettleProvider};
 use crate::error::ReactorError;
@@ -604,10 +604,10 @@ impl<'a> BranchReference<'a> {
     /// upstream and takes no commit, and this branch stays as it was: what it
     /// has not sent is moved and sent with it once it can be.
     ///
-    /// What others wrote meanwhile is in it, joined there with what this
-    /// device wrote: this branch takes up only what needs no merge
-    /// ([`Pull`]), and one commit of its own, which its person may have no
-    /// right to send, would keep everything else from being seen.
+    /// What others wrote since is brought to it from the same upstream, and
+    /// only that is converted, so one branch serves until this one is moved.
+    /// This one takes up none of it: with what this device has not sent, that
+    /// would be a merge, which an earlier release can't open.
     ///
     /// What this device never read is fetched first where the server gives it.
     /// Where it doesn't, the move needs only the parts of the tree it writes
@@ -640,47 +640,96 @@ impl<'a> BranchReference<'a> {
         let Some(head) = state.branch.revision() else {
             return Ok(None);
         };
-        if fetches && !self.repository.is_profile() {
-            if state.joined(&head).is_none() {
-                // Of what the server was last known to hold: it is not asked.
-                let pull = state.branch.pull(Download::MinimalRanges);
-                match pull.assuming_upstream().prepare(env).await {
-                    Ok(prepared) => state.join(&head, &prepared),
-                    Err(error) => dialog_common::log!(
-                        "'{}' is shown without what others wrote: {error}",
-                        state.branch.name()
-                    ),
-                }
-            }
-            if let Some((upstream, revision)) = state.joined(&head).flatten() {
-                // Where nothing was written here, this head is taken up next.
-                let name = match revision == upstream {
-                    true => moving::aside(&upstream),
-                    false => moving::aside(&(&head, &upstream)),
-                };
-                match self.make_aside(state, name, &revision, fetches, env).await {
-                    Ok(name) => return Ok(Some(name)),
-                    Err(error) => {
-                        dialog_common::log!(
-                            "'{}' is shown without what others wrote: {error}",
-                            state.branch.name()
-                        );
-                        state.miss_joined(&head);
-                    }
-                }
-            }
-        }
         if let Some((missed, reason)) = state.missed_aside()
             && missed == head
         {
             return Err(ReactorError::Upgrade { reason });
         }
-        let name = moving::aside(&head);
-        let made = self.make_aside(state, name, &head, fetches, env).await;
-        if let Err(error) = &made {
-            state.miss_aside(Some((head, error.to_string())));
+        let made = self.make_aside(state, &head, fetches, env).await;
+        match &made {
+            // Of what the server was last known to hold: it is not asked.
+            Ok(name) if fetches => self.try_bring(state, name, env).await,
+            Ok(_) => {}
+            Err(error) => state.miss_aside(Some((head, error.to_string()))),
         }
         made.map(Some)
+    }
+
+    /// Bring what others wrote to the branch this one is read from while it
+    /// waits ([`read_aside`](Self::read_aside)), if there is one. Unless
+    /// `confirm`, its server is not asked where it stands.
+    pub(crate) async fn follow_aside<Env>(&self, confirm: bool, env: &Env)
+    where
+        Env: LoadProvider + BranchOpenProvider + MoveProvider,
+    {
+        let follows = async {
+            let session = self.acquire(env).await?;
+            let state = &session.state;
+            let _making = state.aside().lock().await;
+            let Some(head) = state.branch.revision() else {
+                return Ok(());
+            };
+            let name = moving::aside(&head);
+            let aside = self.repository.branch(&name).acquire(env).await?;
+            let aside = &aside.state.branch;
+            if aside.revision().is_none() || moving::is_shut(aside, env).await? {
+                return Ok(());
+            }
+            if confirm && !moving::ask_upstream(&state.branch, env).await? {
+                return Ok(());
+            }
+            self.try_bring(state, &name, env).await;
+            Ok::<_, ReactorError>(())
+        };
+        if let Err(error) = follows.await {
+            dialog_common::log!("'{}' is read as it was: {error}", self.name);
+        }
+    }
+
+    /// [`bring`](Self::bring), or say why not: what is there stays readable.
+    async fn try_bring<Env>(&self, state: &BranchState, name: &str, env: &Env)
+    where
+        Env: LoadProvider + BranchOpenProvider + MoveProvider,
+    {
+        if let Err(error) = self.bring(state, name, env).await {
+            dialog_common::log!("'{}' is read as it was: {error}", self.name);
+        }
+    }
+
+    /// Merge the last known head of this branch's upstream into the branch
+    /// `name`, which this one is read from, and convert what is new.
+    async fn bring<Env>(
+        &self,
+        state: &BranchState,
+        name: &str,
+        env: &Env,
+    ) -> Result<(), ReactorError>
+    where
+        Env: LoadProvider + BranchOpenProvider + MoveProvider,
+    {
+        let session = self.repository.branch(name).acquire(env).await?;
+        let aside = &session.state.branch;
+        let source = match tonk_account::peer::upstream(&state.branch) {
+            Some(Upstream::Local { branch, .. }) => {
+                let repository = self.repository.acquire(env).await?;
+                let open = repository.repository().branch(branch).open();
+                UpstreamBranch::from(open.perform(env).await.map_err(moving::failed)?)
+            }
+            Some(Upstream::Remote { remote, branch, .. }) => {
+                let open = remote.branch(branch).open();
+                UpstreamBranch::from(open.perform(env).await.map_err(moving::failed)?)
+            }
+            Some(Upstream::Unreachable { .. }) | None => return Ok(()),
+        };
+        let _transacting = session.state.transactor().lock().await;
+        let pull = aside.pull(Download::Everything).from(source);
+        if pull.assuming_upstream().perform(env).await?.is_none() {
+            return Ok(());
+        }
+        let libraries = Converting(self.reactor().libraries());
+        let converted = moving::relocate(aside, &libraries, env).await;
+        self.reactor().schedule_poll(Arc::clone(&session.state));
+        converted.map(|_| ())
     }
 
     /// Fetch whole what this device holds in part of a branch that has still
@@ -721,7 +770,6 @@ impl<'a> BranchReference<'a> {
     async fn make_aside<Env>(
         &self,
         state: &BranchState,
-        name: String,
         head: &Revision,
         fetches: bool,
         env: &Env,
@@ -729,6 +777,7 @@ impl<'a> BranchReference<'a> {
     where
         Env: LoadProvider + BranchOpenProvider + MoveProvider,
     {
+        let name = moving::aside(head);
         let repository = self.repository.acquire(env).await?;
         let open = repository.repository().branch(name.as_str()).open();
         let aside = open
@@ -742,7 +791,6 @@ impl<'a> BranchReference<'a> {
             && let Err(error) = state
                 .branch
                 .download(Download::Everything)
-                .of(head.clone())
                 .perform(env)
                 .await
         {
@@ -751,14 +799,11 @@ impl<'a> BranchReference<'a> {
                 state.branch.name()
             );
         }
-        // One that was stopped halfway has the head it was given.
-        if aside.revision().is_none() {
-            aside
-                .reset(head.clone())
-                .perform(env)
-                .await
-                .map_err(moving::failed)?;
-        }
+        aside
+            .reset(head.clone())
+            .perform(env)
+            .await
+            .map_err(moving::failed)?;
         // It is on this device alone, so nobody is asked for it.
         let libraries = Converting(self.reactor().libraries());
         moving::relocate(&aside, &libraries, env).await?;
