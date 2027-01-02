@@ -68,6 +68,7 @@
 (assert (tonk:element/hub-discover :element/method {"watch-list" "@include ./profile/hub-discover/watch-list.js"}))
 (assert (tonk:element/hub-discover :element/method {"styled" "@include ./profile/hub-discover/styled.js"}))
 (assert (tonk:element/hub-discover :element/method {"connected" "@include ./profile/hub-discover/connected.js"}))
+(assert (tonk:element/hub-discover :element/method {"after-press" "@include ./profile/after-press.js"}))
 
 (assert (id:space-create :name/referent tonk:element/space-create))
 (assert (tonk:element/space-create :element/description "Opens and validates a named space creation dialog."))
@@ -124,6 +125,7 @@
 (assert (tonk:element/space-line :element/method {"disconnected" "@include ./profile/space-line/disconnected.js"}))
 (assert (tonk:element/space-line :element/method {"attribute-changed" "@include ./profile/space-line/attribute-changed.js"}))
 (assert (tonk:element/space-line :element/method {"address-of" "@include ./profile/address-of.js"}))
+(assert (tonk:element/space-line :element/method {"after-press" "@include ./profile/after-press.js"}))
 
 (assert (id:tab-title :name/referent tonk:element/tab-title))
 (assert (tonk:element/tab-title :element/description "Names the browser tab from its `text` attribute, through the host page."))
@@ -204,6 +206,7 @@
 (assert (tonk:element/space-access :element/method {"act" "@include ./profile/space-access/act.js"}))
 (assert (tonk:element/space-access :element/method {"directory" "@include ./profile/space-access/directory.js"}))
 (assert (tonk:element/space-access :element/method {"draw" "@include ./profile/space-access/draw.js"}))
+(assert (tonk:element/space-access :element/method {"after-press" "@include ./profile/after-press.js"}))
 
 (assert (id:personal-link :name/referent tonk:element/personal-link))
 (assert (tonk:element/personal-link :element/description "One reusable request link per inviter and space."))
@@ -214,6 +217,7 @@
 (assert (tonk:element/personal-link :element/method {"update-link" "@include ./profile/personal-link/update-link.js"}))
 (assert (tonk:element/personal-link :element/method {"schedule" "@include ./profile/personal-link/schedule.js"}))
 (assert (tonk:element/personal-link :element/method {"paint" "@include ./profile/personal-link/paint.js"}))
+(assert (tonk:element/personal-link :element/method {"after-press" "@include ./profile/after-press.js"}))
 
 (assert (id:space-links :name/referent tonk:element/space-links))
 (assert (tonk:element/space-links :element/description "Lists, copies, resets and removes a space's links in its open hub row."))
@@ -243,6 +247,7 @@
 (assert (tonk:element/space-links :element/method {"opened" "@include ./profile/space-links/opened.js"}))
 (assert (tonk:element/space-links :element/method {"connected" "@include ./profile/space-links/connected.js"}))
 (assert (tonk:element/space-links :element/method {"address-of" "@include ./profile/address-of.js"}))
+(assert (tonk:element/space-links :element/method {"after-press" "@include ./profile/after-press.js"}))
 
 (assert (id:space-remove :name/referent tonk:element/space-remove))
 (assert (tonk:element/space-remove :element/description "Names delete or leave for a Hub row and opens its confirmation."))
@@ -346,6 +351,7 @@
 (assert (tonk:element/account-settings :element/method {"connected" "@include ./profile/account-settings/connected.js"}))
 (assert (tonk:element/account-settings :element/method {"disconnected" "@include ./profile/account-settings/disconnected.js"}))
 (assert (tonk:element/account-settings :element/method {"released" "@include ./profile/account-settings/released.js"}))
+(assert (tonk:element/account-settings :element/method {"after-press" "@include ./profile/after-press.js"}))
 
 (assert (id:command-palette :name/referent tonk:element/command-palette))
 (assert (tonk:element/command-palette :element/description "The space tab's command line, over the palette verbs and nouns of the space and profile."))
@@ -365,3 +371,4 @@
 (assert (tonk:element/command-palette :element/method {"follow" "@include ./profile/command-palette/follow.js"}))
 (assert (tonk:element/command-palette :element/method {"report" "@include ./profile/command-palette/report.js"}))
 (assert (tonk:element/command-palette :element/method {"clear" "@include ./profile/command-palette/clear.js"}))
+(assert (tonk:element/command-palette :element/method {"after-press" "@include ./profile/after-press.js"}))

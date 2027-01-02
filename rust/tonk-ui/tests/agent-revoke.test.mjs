@@ -22,6 +22,7 @@ function fixture(answers) {
     isConnected: true,
     querySelector: () => null,
     agents: async () => {},
+    afterPress: draw => draw(),
   };
   for (const name of ['agents-revoke', 'agents-watch', 'agents-render']) {
     self[name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())] = (...args) => method(name)(self, ...args);

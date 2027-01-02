@@ -30,6 +30,9 @@
     event.preventDefault();
     const button = event.target.querySelector('[data-link-submit]');
     if (button.disabled || self._busy) return;
+    // The links were read during the press, and this kind of link went with
+    // the access to share: the form says so once it is redrawn.
+    if (button.dataset.linkSubmit !== self._linkKind) return;
     if (self._linkKind === 'view') self.copyView(button);
     else self.make(button);
   });

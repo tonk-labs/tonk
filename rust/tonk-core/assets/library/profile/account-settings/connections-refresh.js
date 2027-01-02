@@ -5,7 +5,7 @@
   self.setAttribute('data-connections-generation', generation);
   const current = () => self.isConnected && self.getAttribute('data-connections-generation') === generation;
   const list = self.querySelector('[data-connections-list]');
-  if (list) list.textContent = '';
+  if (list) self.afterPress(() => { list.textContent = ''; }, list);
   self.agentConnections = [];
   self.connectionsStatus('');
   self.api('/api/account/connections').then((groups) => {

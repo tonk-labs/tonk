@@ -37,17 +37,15 @@ async (self, action) => {
       if (data.state === 'error') throw Object.assign(new Error(), {status:data.status});
       const changed = JSON.stringify(state.data) !== JSON.stringify(data);
       state.data = data;
-      if (!background || changed) self.paint();
-      if (action.rotate) self.notice('Link replaced. Copy the new link to share it.');
-      else if (action.create) self.notice('Your link is ready.');
+      if (!background || changed) self.paint(action.rotate ? 'Link replaced. Copy the new link to share it.' :
+        action.create ? 'Your link is ready.' : '');
       return;
     }
     throw new Error();
   } catch (error) {
     if (self._state !== state) return;
     state.data = null;
-    self.paint();
-    self.notice(error.status === 403 ? 'This account can’t manage this link.' :
+    self.paint(error.status === 403 ? 'This account can’t manage this link.' :
       'Couldn’t confirm link status. Check again before sharing.');
   } finally {
     state.busy = false;

@@ -189,9 +189,14 @@ async (self) => {
     }
     readings = readings.slice(0, 5);
   }
-  self.__proposals = readings;
-  self.__note = '';
-  self.__index = 0;
-  self.suggest();
-  self.render();
+  // A press on a row means the reading it shows: the rows and what they
+  // stand for change together, after it.
+  self.afterPress(() => {
+    if (self.__asked !== asked) return;
+    self.__proposals = readings;
+    self.__note = '';
+    self.__index = 0;
+    self.suggest();
+    self.render();
+  }, self.__list);
 }

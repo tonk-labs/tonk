@@ -1,4 +1,5 @@
-(self) => {
+(self, said = '') => self.afterPress(() => {
+  if (!self._state) return;
   const {data,panel} = self._state;
   const button = (key,name,main=false) => '<button type="button" class="hub-btn'+(main?' hub-btn--main':'')+'" data-personal="'+key+'">'+name+'</button>';
   let detail = 'Anyone with your link can request access. Keep Sharing open to let people in automatically.';
@@ -26,4 +27,5 @@
   self.innerHTML = '<div class="access-row"><strong>Your invite link</strong><div>'+actions+'</div></div>'+
     '<p class="hub-note" data-personal-detail></p><p class="hub-note" role="status"></p>';
   self.querySelector('[data-personal-detail]').textContent = detail;
-}
+  self.notice(said);
+})
