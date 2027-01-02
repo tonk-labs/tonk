@@ -19,9 +19,9 @@ base64 = "0.22"
 blake3 = "1.5"
 bytes = "1"
 console_error_panic_hook = "0.1"
-dialog-ucan-core = { git = "https://github.com/dialog-db/dialog-db.git", rev = "3e2617c8a3715c0290bb9a3e945f30b6ea9539e1", version = "0.5.0" }
-dialog-credentials = { git = "https://github.com/dialog-db/dialog-db.git", rev = "3e2617c8a3715c0290bb9a3e945f30b6ea9539e1", version = "0.5.0" }
-dialog-varsig = { git = "https://github.com/dialog-db/dialog-db.git", rev = "3e2617c8a3715c0290bb9a3e945f30b6ea9539e1", version = "0.5.0" }
+dialog-ucan-core = { git = "https://github.com/dialog-db/dialog-db.git", rev = "e75089498e11db2d4e2fe9674673b743620465b4", version = "0.5.0" }
+dialog-credentials = { git = "https://github.com/dialog-db/dialog-db.git", rev = "e75089498e11db2d4e2fe9674673b743620465b4", version = "0.5.0" }
+dialog-varsig = { git = "https://github.com/dialog-db/dialog-db.git", rev = "e75089498e11db2d4e2fe9674673b743620465b4", version = "0.5.0" }
 futures-util = "0.3"
 http = "1"
 http-body-util = "0.1"
