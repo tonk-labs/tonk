@@ -35,7 +35,7 @@ for (const r of results) {
 const read = await fetch(`http://127.0.0.1:8788/${space}/api/query`, {
   method: "POST",
   headers,
-  body: `(select (?note :note/tag "concurrent-${run}"))`,
+  body: `(?note :note/tag "concurrent-${run}")`,
 });
 const body = await read.json();
 const found = JSON.stringify(body.matches_after ?? body).match(/urn:spike:concurrent:/g)?.length ?? 0;

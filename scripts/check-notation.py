@@ -24,7 +24,7 @@ DOCS = ("rust/tonk-cli/src/guide*.md", "rust/tonk-cli/README.md", "rust/tonk-sch
 
 SWIFT = re.compile(r'"""\n(?P<block>.*?)\n *"""|"(?P<line>(?:\\.|[^"\\\n])*)"', re.S)
 INLINE = re.compile(r"tonk eval -c '([^']*)'")
-FORM = re.compile(r"\((?:select|assert|retract|rule|induce|concept|view/html)\s")
+FORM = re.compile(r"\((?:query|assert|retract|rule|induce|concept|view/html)\s")
 OLD = re.compile(r"(?:\b(?:concept|attribute|command|view|rule|event|route)!:|`this:|`concept:)")
 
 

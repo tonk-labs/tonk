@@ -5,7 +5,7 @@ set -euo pipefail
 TONK="${TONK:?}"
 
 "$TONK" eval -c '(concept :habit/name :the bench.habit/name :as text)
-(select (?habit :habit/name "Inbox zero"))'
+(?habit :habit/name "Inbox zero")'
 
 "$TONK" eval -c '(concept :habit/name :the bench.habit/name :as text)
 (assert (id:inbox :habit/name "Inbox Zero — daily"))'

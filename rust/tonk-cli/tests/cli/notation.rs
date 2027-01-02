@@ -44,10 +44,10 @@ mod when_evaluating_a_document {
         assert_eq!(
             found(
                 &test,
-                "(query (deduce (my:row :my/row* [?t ?title])) (?t :task/title ?title) (?t :task/done true))"
+                "(query (deduce (?t :my/finished ?title)) (?t :task/title ?title) (?t :task/done true))"
             )
             .await?,
-            [r#"[task:tea "Make tea"]"#]
+            [r#"(task:tea :my/finished "Make tea")"#]
         );
         Ok(())
     }
@@ -155,7 +155,7 @@ mod when_reporting_errors {
     #[dialog_common::test]
     async fn it_says_where_a_document_does_not_read() -> Result<()> {
         let test = TestSite::new().await?;
-        let error = test.eval_inline("\n  (select (?x").await.unwrap_err();
+        let error = test.eval_inline("\n  (query (?x").await.unwrap_err();
         assert!(matches!(error, EvalError::Parse(_)), "{error:?}");
         assert_eq!(error.exit_code(), ExitCode::ParseError);
         assert!(error.to_string().contains("<inline>:2:"), "{error}");

@@ -53,7 +53,7 @@ test('a guest passlink belongs only to its connection and chat until Leave', asy
   const call = (client, chat, name, args) => client.callTool({
     name, arguments: args, ...(chat && { _meta: { 'openai/session': chat } })
   });
-  const read = { space, document: '(concept :guest/title :the guest.test/title :as text)\n(select (?it :guest/title ?title))\n' };
+  const read = { space, document: '(concept :guest/title :the guest.test/title :as text)\n(?it :guest/title ?title)\n' };
   const edit = { space, document: '(concept :guest/title :the guest.test/title :as text)\n(assert (id:guest :guest/title "Guest title"))\n' };
   const link = await invite('write');
   const joined = await call(first, 'chat-a', 'tonk_join_space', { link });

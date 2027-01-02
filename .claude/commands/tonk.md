@@ -130,7 +130,7 @@ Multi-file eval is idempotent over unchanged facts, so notation kept in git can
 be re-run on every change; a rejected file commits nothing.
 
 Notation reminders (details: `tonk help notation`, `views`, `events`):
-- `(select (?task :task/title ?title))` asks, `(assert (task:1 :task/title "Milk"))`
+- `(?task :task/title ?title)` asks, `(assert (task:1 :task/title "Milk"))`
   writes. Discover the schema with `tonk show --notation`.
 - A name such as `:task/title` has to be declared, in the document or already in
   the space: `(concept :task/title :the demo.task/title :as text)`.

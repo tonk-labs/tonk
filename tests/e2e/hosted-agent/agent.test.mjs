@@ -58,9 +58,9 @@ const NEW_BROWSER_APPROVAL_UPLOADS = 180;
 const NOTE = '(concept :e2e/note :the e2e.note/label :as text)\n';
 const note = (label) =>
   `${NOTE}(assert (urn:e2e:${label.replaceAll(' ', ':')} :e2e/note "${label}"))\n`;
-const NOTES = `${NOTE}(select (?note :e2e/note ?label))\n`;
+const NOTES = `${NOTE}(?note :e2e/note ?label)\n`;
 // Every space has the library, so every space answers this with rows.
-const READ = '(concept :library/component :the xyz.tonk.library/component :as {:name text})\n(select (?it :library/component {:name ?name}))\n';
+const READ = '(concept :library/component :the xyz.tonk.library/component :as {:name text})\n(?it :library/component {:name ?name})\n';
 // How long a write the agent makes may take to reach an open view: the
 // provider's `live.rs` tells the view's peer, which pulls.
 const LIVE = 30_000;
@@ -439,7 +439,7 @@ test('the hosted agent connects, is approved, and reads and writes spaces', asyn
         document: '(:library/install! {:component tonk:library/notebook :time 1.0})\n',
       });
       const scratch = await call(await connect(), 'tonk_query', {
-        space: subject, document: '(concept :notebook/title :the xyz.tonk.notebook/title :as text)\n(select (id:notebook/scratch :notebook/title ?title))\n',
+        space: subject, document: '(concept :notebook/title :the xyz.tonk.notebook/title :as text)\n(id:notebook/scratch :notebook/title ?title)\n',
       });
       assert.match(JSON.stringify(scratch.structuredContent), /Scratch/);
       await revoke(person.page, { agent, space: subject });
@@ -708,7 +708,7 @@ test('the hosted agent connects, is approved, and reads and writes spaces', asyn
         const view = await showView({ client, result, resource, frames: false });
         const taskExists = async () => {
           const answer = await call(client, 'tonk_query', {
-            space, document: '(concept :garden/task :the garden.task/title :as text)\n(select (id:test-seedlings :garden/task ?title))\n',
+            space, document: '(concept :garden/task :the garden.task/title :as text)\n(id:test-seedlings :garden/task ?title)\n',
           });
           return answer.structuredContent.page.rows > 0;
         };
