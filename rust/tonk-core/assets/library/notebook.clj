@@ -568,7 +568,7 @@ A `dialog` fence is a live cell: it evaluates against this branch and renders it
   (?n :notebook/title _)
   (?n :notebook/at* {?k ?b})
   (?order = [:div {:class "notebook-order"}
-              ... {?k [:span {:class "notebook-order__item" :data-block ?b :data-key ?k}]}]))
+              ... (list [:span {:class "notebook-order__item" :data-block ?b :data-key ?k}] :by ?k)]))
 
 
 (concept :notebook/block-row @description "One block's row, its source on it." :the xyz.tonk.notebook.view/block-row :as {:html any})

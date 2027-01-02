@@ -73,7 +73,7 @@ the key and row in a map after the spread.
 (concept :task/due :the demo.task/due :as text)
 (concept :task/by-title :the demo.task.title.view/by-title :as {:html any})
 (view/html (app:tasks :task/by-title
-            [:ul ... {?title [:li ?title (option [:small ?due])]}])
+            [:ul ... (list [:li ?title (option [:small ?due])] :by ?title)])
   (?item :task/title ?title :task/due (option ?due)))
 ```
 
