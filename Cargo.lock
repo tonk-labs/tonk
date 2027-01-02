@@ -1387,6 +1387,7 @@ dependencies = [
  "tonk-intent",
  "tonk-lingo",
  "tonk-schema",
+ "tonk-worker-api",
  "wasm-bindgen-test",
  "web-sys",
  "web-time",

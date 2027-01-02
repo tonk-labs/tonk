@@ -320,6 +320,16 @@ forward!(dialog_effects::blob::Import);
 forward!(dialog_effects::blob::Size);
 forward!(dialog_effects::credential::Load<dialog_effects::credential::Secret>);
 forward!(dialog_effects::credential::Save<dialog_effects::credential::Secret>);
+/// Whether the cell holds the head of a branch to check out. The list of the
+/// branches is none, and going back from tonk 0.6 takes up an earlier head of
+/// it, after which it has a second revision of the same version.
+fn is_head(space: &str, cell: &str) -> bool {
+    cell == "revision"
+        && space
+            .strip_prefix("branch/")
+            .is_some_and(|branch| branch != dialog_repository::REGISTRY)
+}
+
 // Keep complete signed heads as they are observed or published. Dialog's
 // in-tree log deliberately omits their tree roots; native checkout needs them.
 #[dialog_capability::provider]
@@ -331,7 +341,7 @@ impl Provider<dialog_effects::memory::Resolve> for AccountBoundOperator {
     {
         use dialog_effects::memory::prelude::ResolveExt as _;
         let subject = Subject::from(input.subject().clone());
-        let head = input.space().starts_with("branch/") && input.cell() == "revision";
+        let head = is_head(input.space(), input.cell());
         let result = input.perform(&self.inner).await?;
         if head && let Some(edition) = &result {
             self.remember_head(subject, &edition.content).await;
@@ -348,7 +358,7 @@ impl Provider<dialog_effects::memory::Publish> for AccountBoundOperator {
     ) -> Result<dialog_effects::memory::Version, dialog_effects::memory::MemoryError> {
         use dialog_effects::memory::prelude::PublishExt as _;
         let subject = Subject::from(input.subject().clone());
-        let head = input.space().starts_with("branch/") && input.cell() == "revision";
+        let head = is_head(input.space(), input.cell());
         let bytes = head.then(|| input.content().to_vec());
         let version = input.perform(&self.inner).await?;
         if let Some(bytes) = bytes {

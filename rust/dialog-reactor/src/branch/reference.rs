@@ -5,13 +5,19 @@
 //! until `.acquire(&env)` is called or a leaf effect is
 //! `.perform(&env)`d.
 
+use std::error::Error;
 use std::sync::Arc;
 
-use dialog_query::ConceptQuery;
+use dialog_capability::Did;
+use dialog_effects::authority::{Identify, OperatorExt as _};
+use dialog_query::{ConceptQuery, Output as _, Query, Term};
 
 use dialog_common::ConditionalSend;
 use dialog_corpus::Exporter;
-use dialog_repository::Importer;
+use dialog_repository::schema::{PullUpstream, Replica};
+use dialog_repository::{Branch, Importer, RepositoryMemoryExt as _, contact};
+
+use tonk_account::before;
 
 use crate::env::{BranchOpenProvider, CommitProvider, LoadProvider};
 use crate::error::ReactorError;
@@ -23,7 +29,7 @@ use crate::push::Push;
 use crate::query::QueryEffect;
 use crate::subscribe::Subscribe;
 use crate::transaction::TransactionBuilder;
-use crate::{BranchSession, BranchState, RepositoryReference};
+use crate::{BranchSession, BranchState, RepositoryReference, RepositoryState};
 
 /// Names a branch within a repository. Acquire the underlying
 /// handle with [`Self::acquire`] or chain to a leaf effect.
@@ -200,7 +206,16 @@ impl<'a> BranchReference<'a> {
             .open()
             .perform(env)
             .await
-            .map_err(|error| ReactorError::unopened(self.repository.name(), name, error))?;
+            .map_err(|error| ReactorError::unopened(self.repository.name(), name, error));
+        let branch = match branch {
+            // Tonk 0.6 migrated it, which this release can't read. What it was
+            // before is a branch of its own, here and on the server, and that
+            // one is read, written and synced under this name instead.
+            Err(ReactorError::NewerFormat { .. }) if before::goes_back() => {
+                self.open_kept(&repository, branch, env).await?
+            }
+            branch => branch?,
+        };
         let stack = branch.stack().perform(env).await?;
 
         let state = {
@@ -213,6 +228,75 @@ impl<'a> BranchReference<'a> {
 
         adopt_waiting(self, &state, name);
         Ok(BranchSession { state })
+    }
+
+    /// The branch that 0.6 kept of what this one was before it migrated it;
+    /// `refused`, the answer of this one, where it kept none.
+    async fn open_kept<Env>(
+        &self,
+        repository: &RepositoryState,
+        refused: Result<Branch, ReactorError>,
+        env: &Env,
+    ) -> Result<Branch, ReactorError>
+    where
+        Env: LoadProvider + BranchOpenProvider,
+    {
+        let home = repository.repository().did();
+        let Ok(Some((kept, _))) = before::kept(&home, self.name, env).await else {
+            return refused;
+        };
+        let opened = repository.repository().branch(kept.as_str()).open();
+        let opened = opened.perform(env).await;
+        let opened =
+            opened.map_err(|error| ReactorError::unopened(self.repository.name(), &kept, error))?;
+        // It opens without an upstream too, and then says that it has none.
+        let _ = self.follow_kept(&opened, env).await;
+        Ok(opened)
+    }
+
+    /// Have `kept` follow what 0.6 kept on the server of the branch that this
+    /// one follows: `main-before-0.6`, the same one for every device. The list
+    /// of branches that was put back says what this one follows, and need not
+    /// name the kept one.
+    async fn follow_kept<Env>(&self, kept: &Branch, env: &Env) -> Result<(), Box<dyn Error>>
+    where
+        Env: LoadProvider + BranchOpenProvider,
+    {
+        let operator = Identify.perform(env).await?;
+        let local = Replica::new(operator.profile().clone(), kept.of().clone());
+        let registry = kept.subject().registry().open().perform(env).await?;
+        let followed = async |name: &str| {
+            registry
+                .query()
+                .select(Query::<PullUpstream> {
+                    this: local.branch(name).this.into(),
+                    upstream: Term::var("upstream"),
+                    name: Term::var("name"),
+                    subject: Term::var("subject"),
+                    peer: Term::var("peer"),
+                })
+                .perform(env)
+                .try_vec()
+                .await
+        };
+        // Asked of the list and not of the branch, which still holds what it
+        // followed when 0.6 kept it, until the first sync.
+        if !followed(kept.name()).await?.is_empty() {
+            return Ok(());
+        }
+        for upstream in followed(self.name).await? {
+            let peer: Did = upstream.peer.0.to_string().parse()?;
+            if peer == *operator.profile() {
+                continue;
+            }
+            let there = contact(&peer).connect();
+            let there = there.repository(upstream.subject.0.to_string().parse::<Did>()?);
+            let there = there.open().perform(env).await?;
+            let there = there.branch(before::kept_there(&upstream.name.0));
+            let there = there.open().perform(env).await?;
+            kept.set_upstream(&there).perform(env).await?;
+        }
+        Ok(())
     }
 
     /// Move what an earlier release stored to the shape this one reads

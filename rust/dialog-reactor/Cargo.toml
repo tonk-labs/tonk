@@ -33,6 +33,7 @@ tonk-account = { workspace = true }
 tonk-evaluator = { workspace = true }
 tonk-intent = { workspace = true }
 tonk-schema = { workspace = true }
+tonk-worker-api = { workspace = true }
 web-time = { workspace = true }
 
 # `dialog_common::log!` expands to `web_sys::console::log_1` on wasm,
