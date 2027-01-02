@@ -1,4 +1,6 @@
-import init, { activate } from "./worker.js";
+import init, * as glue from "./worker.js";
+
+const { activate } = glue;
 
 // ---- Build identity --------------------------------------------------
 //
@@ -19,6 +21,10 @@ import init, { activate } from "./worker.js";
 // still complete that graph behind the incumbent before replacing it.
 const BUILD_ID = "dev";
 const WORKER_WASM_HASH = "dev";
+// The sha256 prefix of `worker_rest.wasm`, or "none" where the worker is one
+// file. `scripts/split-worker.mjs` takes the worker apart: `worker_bg.wasm`
+// keeps the code a browser's first page runs, this file has the rest.
+const WORKER_REST_HASH = "none";
 const ASSET_MANIFEST_HASH = "dev";
 // Replaced with the exact publisher-produced resource graph. The dev sentinel
 // preserves Trunk's live-file behavior; a stamped worker serves only members
@@ -89,6 +95,11 @@ function healthResponse() {
             page: PAGE_BUILD,
             worker: workerHealth.state,
             workerWasm: workerHealth.workerWasm,
+            // "none" where the worker is one file, "waiting" until the second
+            // one is here, "here" after that.
+            rest: workerRest,
+            // The functions asked for before it was here, by number.
+            missing: missingCode,
             error: workerHealth.error,
             attempts: workerHealth.attempts,
             lastAttemptAt: workerHealth.lastAttemptAt,
@@ -146,6 +157,12 @@ const GENERATION_MARKER_URL = new URL(
 const SHELL_STAGE_PREFIX = `TONK_SHELL_STAGE_${BUILD_ID}_`;
 const WORKER_STAGE_PREFIX = `TONK_WORKER_STAGE_${BUILD_ID}_`;
 const WORKER_WASM_URL = new URL("./worker_bg.wasm", self.location.href).href;
+const WORKER_REST_URL = new URL("./worker_rest.wasm", self.location.href).href;
+const WORKER_MAIN = { url: WORKER_WASM_URL, hash: WORKER_WASM_HASH, label: "worker wasm" };
+const WORKER_REST = WORKER_REST_HASH === "none" ? null :
+    { url: WORKER_REST_URL, hash: WORKER_REST_HASH, label: "the rest of the worker wasm" };
+/// Every file this worker's wasm is in, the one it starts with first.
+const WORKER_FILES = WORKER_REST ? [WORKER_MAIN, WORKER_REST] : [WORKER_MAIN];
 const ASSET_MANIFEST_URL = new URL("./asset-manifest.json", self.location.href).href;
 
 const FINAL_SHELL_CACHE_RE = /^TONK_SHELL_([0-9a-f]{16})$/;
@@ -315,18 +332,14 @@ async function browserCopy(url, expectedHash, label, onChunk) {
     }
 }
 
-async function fetchVerifiedWorkerWasm(cacheNames = []) {
-    const cached = await verifiedGenerationResponse(
-        cacheNames,
-        WORKER_WASM_URL,
-        WORKER_WASM_HASH,
-    );
+async function fetchVerifiedWorkerWasm(cacheNames = [], file = WORKER_MAIN) {
+    const cached = await verifiedGenerationResponse(cacheNames, file.url, file.hash);
     if (cached) return cached.arrayBuffer();
     let firstChunk = true;
     return (await fetchVerified(
-        WORKER_WASM_URL,
-        WORKER_WASM_HASH,
-        "worker wasm",
+        file.url,
+        file.hash,
+        file.label,
         received => {
             const force = firstChunk;
             firstChunk = false;
@@ -562,29 +575,36 @@ async function verifiedGenerationResponse(cacheNames, key, expectedHash) {
 /// Pin the one generated artifact that must match this service-worker glue
 /// before the worker can safely control a page. Fetch and verify before opening
 /// the cache so a bad deployment cannot leave a new partial runtime behind.
+///
+/// A browser's first visit pins the file its first page runs on and no more:
+/// `completeWorker` brings the other one once the page is drawn. Every other
+/// install pins both, as the worker it makes does not start without them.
 async function installWorkerRuntime() {
-    if (await verifiedGenerationResponse(
-        [RUNTIME_CACHE],
-        WORKER_WASM_URL,
-        WORKER_WASM_HASH,
-    )) return;
+    const files = await isFirstVisit() ? [WORKER_MAIN] : WORKER_FILES;
+    await Promise.all(files.map(pinWorkerFile));
+}
+
+async function pinWorkerFile(file) {
+    if (await verifiedGenerationResponse([RUNTIME_CACHE], file.url, file.hash)) return;
 
     const names = await caches.keys();
     const reusable = names.filter(name => {
         const build = parseFinalWorkerGeneration(name) ?? parseRuntimeGeneration(name);
         return build != null && build !== BUILD_ID;
     });
-    const bytes = await fetchVerifiedWorkerWasm(reusable);
+    const bytes = await fetchVerifiedWorkerWasm(reusable, file);
     const runtimeExisted = names.includes(RUNTIME_CACHE);
     try {
         const runtime = await caches.open(RUNTIME_CACHE);
-        await runtime.put(WORKER_WASM_URL, new Response(bytes, {
-            headers: { "content-type": "application/wasm" },
-        }));
+        await runtime.put(file.url, wasmResponse(bytes));
     } catch (error) {
         if (!runtimeExisted) await caches.delete(RUNTIME_CACHE);
         throw error;
     }
+}
+
+function wasmResponse(bytes) {
+    return new Response(bytes, { headers: { "content-type": "application/wasm" } });
 }
 
 async function fetchVerifiedAssets(entries, cacheNames = []) {
@@ -629,12 +649,12 @@ async function existingGenerationIsComplete(
     // CacheStorage.match is deliberately read-only. Storage pressure can evict
     // a retained cache after the names inventory; opening it here would
     // silently recreate an empty old-generation cache during verification.
-    const wasm = await caches.match(WORKER_WASM_URL, { cacheName: workerCache });
-    if (!wasm) return false;
-    if (WORKER_WASM_HASH !== "dev") {
-        const actual = await digestOf(await wasm.arrayBuffer());
-        if (actual.slice(0, WORKER_WASM_HASH.length) !== WORKER_WASM_HASH) {
-            return false;
+    for (const file of WORKER_FILES) {
+        const wasm = await caches.match(file.url, { cacheName: workerCache });
+        if (!wasm) return false;
+        if (file.hash !== "dev") {
+            const actual = await digestOf(await wasm.arrayBuffer());
+            if (actual.slice(0, file.hash.length) !== file.hash) return false;
         }
     }
     for (const [path, hash] of entries) {
@@ -766,9 +786,10 @@ async function installGeneration() {
         const build = parseFinalWorkerGeneration(name);
         return build != null && build !== BUILD_ID;
     });
-    const [assets, wasmBytes] = await Promise.all([
+    const [assets, ...wasmBytes] = await Promise.all([
         fetchVerifiedAssets(entries, reusableShellCaches),
-        fetchVerifiedWorkerWasm([RUNTIME_CACHE, ...reusableWorkerCaches]),
+        ...WORKER_FILES.map(file =>
+            fetchVerifiedWorkerWasm([RUNTIME_CACHE, ...reusableWorkerCaches], file)),
     ]);
 
     const nonce = freshStageNonce();
@@ -788,12 +809,9 @@ async function installGeneration() {
             staged += 1;
             await reportInstallProgress("stage", staged, assets.length);
         }
-        await workerStage.put(
-            WORKER_WASM_URL,
-            new Response(wasmBytes, {
-                headers: { "content-type": "application/wasm" },
-            }),
-        );
+        for (const [index, file] of WORKER_FILES.entries()) {
+            await workerStage.put(file.url, wasmResponse(wasmBytes[index]));
+        }
         if (!(await existingGenerationIsComplete(entries, marker.shellStage, marker.workerStage))) {
             throw new Error("staged generation cache is incomplete");
         }
@@ -811,12 +829,9 @@ async function installGeneration() {
             published += 1;
             await reportInstallProgress("publish", published, assets.length);
         }
-        await worker.put(
-            WORKER_WASM_URL,
-            new Response(wasmBytes, {
-                headers: { "content-type": "application/wasm" },
-            }),
-        );
+        for (const [index, file] of WORKER_FILES.entries()) {
+            await worker.put(file.url, wasmResponse(wasmBytes[index]));
+        }
         if (!(await existingGenerationIsComplete(entries))) {
             throw new Error("published generation cache is incomplete");
         }
@@ -884,6 +899,8 @@ function ensureOfflineGeneration() {
     if (offlineFillSuperseded()) return Promise.resolve();
     if (offlineGenerationResolves == null) {
         offlineGenerationResolves = (async () => {
+            // Edits wait for the second file, so nothing competes with it.
+            await completeWorker();
             const marker = await readGenerationMarker();
             if (offlineFillSuperseded()) return;
             if (marker?.state !== "adopted") await installGeneration();
@@ -952,44 +969,32 @@ function extendOfflineGeneration(event) {
     event.waitUntil(offlineFillScheduled);
 }
 
-/// The stored copy of this worker's wasm in `cacheName`, as a response, or
-/// null where there is none.
-async function storedWorkerWasm(cacheName) {
-    return await caches.match(WORKER_WASM_URL, { cacheName }) ?? null;
-}
-
-/// Whether the stored copy is the file this glue was stamped with. A
+/// Whether the stored copy of `file` is the one this glue was stamped with. A
 /// development build stamps no hash, so there is nothing to tell it by.
-async function storedWorkerWasmIsSound(cacheName) {
-    if (WORKER_WASM_HASH === "dev") return true;
-    return await verifiedGenerationResponse(
-        [cacheName],
-        WORKER_WASM_URL,
-        WORKER_WASM_HASH,
-    ) != null;
+async function storedWorkerFileIsSound(cacheName, file) {
+    if (file.hash === "dev") return true;
+    return await verifiedGenerationResponse([cacheName], file.url, file.hash) != null;
 }
 
-/// Put a verified copy in place of the damaged ones. It goes into the runtime
-/// cache, which a start asks second: a retained generation is never written to,
-/// it only loses the entry that is of no use to it. A start does not depend on
+/// Put a verified copy in the runtime cache, which a start asks second, and
+/// take the damaged ones away. A retained generation is never written to, it
+/// only loses the entry that is of no use to it. A start does not depend on
 /// this: where storage refuses, the next one downloads again.
-async function replaceDamagedWorkerWasm(damaged, bytes) {
+async function keepWorkerFile(file, bytes, damaged = []) {
     try {
         const runtime = await caches.open(RUNTIME_CACHE);
-        await runtime.put(WORKER_WASM_URL, new Response(bytes, {
-            headers: { "content-type": "application/wasm" },
-        }));
+        await runtime.put(file.url, wasmResponse(bytes));
         for (const cacheName of damaged) {
             if (cacheName === RUNTIME_CACHE) continue;
-            await (await caches.open(cacheName)).delete(WORKER_WASM_URL);
+            await (await caches.open(cacheName)).delete(file.url);
         }
     } catch (error) {
-        log("Unable to replace the damaged worker wasm:", error);
+        log(`Unable to keep ${file.label}:`, error);
     }
 }
 
-/// Start the wasm this glue was built with: from the complete offline
-/// generation, then from the first-install runtime pin.
+/// Load one file of the wasm this glue was built with: from the complete
+/// offline generation, then from the first-install runtime pin.
 ///
 /// The browser gets the stored response as it is. It compiles while it reads,
 /// and may keep the compiled code beside the response for the next start. Every
@@ -1001,29 +1006,177 @@ async function replaceDamagedWorkerWasm(damaged, bytes) {
 /// If storage pressure evicts both entries, recover only by fetching with
 /// `no-store` and verifying against this glue's stamp. Those bytes may boot this
 /// instance but must not backfill the retained cache.
-async function startWorkerWasm() {
+async function loadWorkerFile(file, load, keep = false) {
     const damaged = [];
     for (const cacheName of [WORKER_CACHE, RUNTIME_CACHE]) {
-        const module_or_path = await storedWorkerWasm(cacheName);
-        if (!module_or_path) continue;
+        const stored = await caches.match(file.url, { cacheName });
+        if (!stored) continue;
         try {
-            await init({ module_or_path });
-            workerHealth.workerWasm = WORKER_WASM_HASH;
+            await load(stored);
             return;
         } catch (error) {
-            if (await storedWorkerWasmIsSound(cacheName)) throw error;
-            log(`Worker wasm in ${cacheName} is damaged — refetching:`, error);
+            if (await storedWorkerFileIsSound(cacheName, file)) throw error;
+            log(`${file.label} in ${cacheName} is damaged — refetching:`, error);
             damaged.push(cacheName);
         }
     }
-    if (damaged.length === 0) log("Worker wasm missing from cache — refetching");
-    const bytes = await fetchVerifiedWorkerWasm();
-    await init({ module_or_path: bytes });
-    workerHealth.workerWasm = WORKER_WASM_HASH;
-    if (damaged.length > 0) await replaceDamagedWorkerWasm(damaged, bytes);
+    if (damaged.length === 0 && !keep) log(`${file.label} missing from cache — refetching`);
+    const bytes = await fetchVerifiedWorkerWasm([], file);
+    await load(bytes);
+    if (keep || damaged.length > 0) await keepWorkerFile(file, bytes, damaged);
 }
 
+// ---- The worker in two files ----------------------------------------
+//
+// A browser that never had Tonk draws its first page on `worker_bg.wasm`
+// alone. Until `worker_rest.wasm` is here only the requests that page is drawn
+// with reach the worker (`drawsFirstPage`), and everything else, every edit
+// included, waits for it. A worker that starts at any other time loads both
+// files before it answers anything.
+//
+// Code the first page turns out to need and the first file lacks cannot be
+// waited for, as wasm calls it and expects its answer. What called it is left
+// half done, so this worker is given up: `startOver` opens the page again on a
+// new one. Nothing a person did can be in it, for the reason above.
+let workerRest = WORKER_REST ? "waiting" : "none";
+let missingCode = [];
+let restResolves = null;
+let reportMissing;
+const codeMissed = new Promise(resolve => { reportMissing = resolve; });
+
+function codeIsMissing(number) {
+    if (missingCode.length === 0) log(`Function ${number} is in the file still to come`);
+    if (missingCode.length < 100) missingCode.push(number);
+    reportMissing();
+    fetchRest();
+    void completeWorker().catch(() => {});
+}
+
+async function loadWorkerRest() {
+    // A complete offline generation is read, never added to.
+    const keep = !(await caches.keys()).includes(WORKER_CACHE);
+    await loadWorkerFile(WORKER_REST, source => glue.completeWith(source), keep);
+    workerRest = "here";
+}
+
+// The download competes with the first page for the line, so what only waits
+// for it leaves it until the page is drawn. What a person waits for does not.
+const REST_MAX_DELAY_MS = 20_000;
+let fetchRest;
+const restIsDue = new Promise(resolve => { fetchRest = resolve; });
+
+/// Bring the second file, once. A failed download is asked for again by the
+/// next thing that needs it.
+function completeWorker() {
+    if (workerRest !== "waiting" && missingCode.length === 0) return Promise.resolve();
+    restResolves ??= (async () => {
+        // What was waiting for missing code never settles, a start included.
+        await Promise.race([startWorker(), codeMissed]);
+        if (workerRest === "waiting" && missingCode.length === 0) {
+            const timer = setTimeout(fetchRest, REST_MAX_DELAY_MS);
+            await restIsDue;
+            clearTimeout(timer);
+            if (missingCode.length === 0) await loadWorkerRest();
+        }
+        if (missingCode.length > 0) {
+            await startOver();
+            throw new Error("Tonk starts again with all of its code");
+        }
+        log("The rest of the worker is here");
+    })().catch(error => {
+        restResolves = null;
+        throw error;
+    });
+    return restResolves;
+}
+
+/// Open the page again on a worker that has both files. Without the
+/// registration the next load installs this same build as a new worker, from
+/// the files pinned here.
+async function startOver() {
+    log(`Starting over: ${missingCode.length} calls of code that was not here`);
+    await pinWorkerFile(WORKER_REST);
+    const pages = (await self.clients.matchAll({ type: "window", includeUncontrolled: true }))
+        .filter(client => client.frameType === "top-level");
+    await self.registration.unregister();
+    await Promise.allSettled(pages.map(page => page.navigate(page.url)));
+}
+
+/// Whether this browser holds nothing of Tonk's and is opening the front page.
+/// A browser that cannot list its databases is taken to hold something.
+async function isFirstVisit() {
+    if (!WORKER_REST) return false;
+    try {
+        if ((await indexedDB.databases()).length > 0) return false;
+        const pages = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+        return pages.length > 0 && pages.every(page => {
+            const { pathname, search, hash } = new URL(page.url);
+            return page.frameType !== "top-level" ||
+                (pathname === "/" && search === "" && hash === "");
+        });
+    } catch {
+        return false;
+    }
+}
+
+const FIRST_PAGE_READS = /^\/api\/repository\/profile:tonk\/branch\/(main|meta)\/(query|view)$/;
+const FIRST_PAGE_COMMAND = "/api/repository/profile:tonk/branch/main/transact";
+
+/// Whether `request` is one the front page is drawn with, and only reads.
+async function drawsFirstPage(request) {
+    const path = decodeURIComponent(new URL(request.url).pathname);
+    if (request.method === "GET") return path === "/api/identify";
+    if (request.method !== "POST") return false;
+    if (path === "/api/site" || FIRST_PAGE_READS.test(path)) return true;
+    if (path !== FIRST_PAGE_COMMAND) return false;
+    try {
+        const { invoke, ...others } = await request.clone().json();
+        return Object.keys(others).length === 0 &&
+            invoke?.command === ":tonk/load" && invoke.record?.path === "/";
+    } catch {
+        return false;
+    }
+}
+
+/// Whether `request` is the page's own, which no person waits for.
+function isKeepalive(request) {
+    return new URL(request.url).pathname === "/api/sync";
+}
+
+function incompleteWorkerResponse(error) {
+    log("The rest of the worker is not here:", error);
+    return new Response(
+        JSON.stringify({ error: {
+            kind: "worker-incomplete",
+            message: "Tonk is not fully downloaded yet, and nothing was changed. " +
+                "Check your connection and try again.",
+        } }),
+        { status: 503, headers: {
+            "content-type": "application/json",
+            "access-control-allow-origin": "*",
+        } },
+    );
+}
+
+async function startWorkerWasm() {
+    const early = await isFirstVisit() &&
+        !(await caches.match(WORKER_REST_URL, { cacheName: RUNTIME_CACHE }));
+    await loadWorkerFile(WORKER_MAIN, source => init({ module_or_path: source }));
+    workerHealth.workerWasm = WORKER_WASM_HASH;
+    if (!WORKER_REST) return;
+    glue.onMissingCode(codeIsMissing);
+    if (!early) await loadWorkerRest();
+}
+
+/// The worker with all of its code.
 async function activateWorker() {
+    const worker = await startWorker();
+    await completeWorker();
+    return worker;
+}
+
+/// The worker as soon as it can draw a first page.
+async function startWorker() {
     if (tonkServiceWorkerResolves == null) {
         const now = Date.now();
         // What a trial found is still there at the next try, which could fail
@@ -1693,7 +1846,16 @@ self.tonkBundledAsset = async path => {
 };
 
 async function rustFetch(event) {
-    return (await activateWorker()).onfetch(event);
+    const worker = await startWorker();
+    if (workerRest === "waiting" && !(await drawsFirstPage(event.request))) {
+        if (event.request.method !== "GET" && !isKeepalive(event.request)) fetchRest();
+        try {
+            await completeWorker();
+        } catch (error) {
+            return incompleteWorkerResponse(error);
+        }
+    }
+    return worker.onfetch(event);
 }
 
 // A registered guest's subresource may have the same URL as a top-level
@@ -1909,7 +2071,7 @@ self.onfetch = event => {
             // paces it) and answer with what came of it: "Try again" is a
             // reload, and has to open the page once the cause has healed.
             event.respondWith(
-                activateWorker().then(() => routeFetch(event, path), () => failurePage()),
+                startWorker().then(() => routeFetch(event, path), () => failurePage()),
             );
             return;
         }
@@ -2007,6 +2169,8 @@ self.onmessage = event => {
     }
     if (event.data?.type === "content-ready") {
         contentReady = true;
+        fetchRest();
+        if (workerRest === "waiting") event.waitUntil?.(completeWorker().catch(() => {}));
         extendOfflineGeneration(event);
         return;
     }

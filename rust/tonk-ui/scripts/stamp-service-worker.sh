@@ -10,6 +10,7 @@ fi
 DIST=$1
 SW="$DIST/service_worker.js"
 WORKER_WASM="$DIST/worker_bg.wasm"
+WORKER_REST="$DIST/worker_rest.wasm"
 WORKER_GLUE="$DIST/worker.js"
 INDEX="$DIST/index.html"
 VERSION="$DIST/version.json"
@@ -154,6 +155,10 @@ grep -q '^const WORKER_WASM_HASH = ' "$SW" || {
     echo "stamp-service-worker: $SW has no WORKER_WASM_HASH declaration" >&2
     exit 1
 }
+grep -q '^const WORKER_REST_HASH = ' "$SW" || {
+    echo "stamp-service-worker: $SW has no WORKER_REST_HASH declaration" >&2
+    exit 1
+}
 grep -q '^const ASSET_MANIFEST_HASH = ' "$SW" || {
     echo "stamp-service-worker: $SW has no ASSET_MANIFEST_HASH declaration" >&2
     exit 1
@@ -187,7 +192,7 @@ LC_ALL=C sort "$ASSET_FILES_UNSORTED" > "$ASSET_FILES"
 while IFS= read -r FILE; do
     REL=${FILE#"$DIST"/}
     case "$REL" in
-        *.map | service_worker.js | worker.js | worker_bg.wasm | version.json | asset-manifest.json | _headers | \
+        *.map | service_worker.js | worker.js | worker_bg.wasm | worker_rest.wasm | version.json | asset-manifest.json | _headers | \
             .tonk-stamp.lock | .tonk-stamp.lock/* | *.tmp.* | *.stamp-backup.*)
             continue
             ;;
@@ -242,6 +247,9 @@ while IFS='|' read -r ROUTE REL; do
 done < "$ASSET_LIST" > "$ASSET_GRAPH"
 
 WASM_HASH=$(hash_file "$WORKER_WASM")
+# `split-worker.mjs` leaves a second file; a worker that is one file has none.
+REST_HASH=none
+[ ! -f "$WORKER_REST" ] || REST_HASH=$(hash_file "$WORKER_REST")
 GLUE_HASH=$(hash_file "$WORKER_GLUE")
 ASSET_GRAPH_HASH=$(hash_file "$ASSET_GRAPH")
 # The page identity covers everything the top-level document runs or reads by
@@ -270,12 +278,13 @@ ASSET_PATHS_SED=$(printf '%s' "$ASSET_PATHS_DECL" | sed 's/[&]/\\&/g')
 # produces a new immutable generation while restamping stays deterministic.
 sed -e 's|^const BUILD_ID = .*|const BUILD_ID = "dev";|' \
     -e 's|^const WORKER_WASM_HASH = .*|const WORKER_WASM_HASH = "dev";|' \
+    -e 's|^const WORKER_REST_HASH = .*|const WORKER_REST_HASH = "none";|' \
     -e 's|^const ASSET_MANIFEST_HASH = .*|const ASSET_MANIFEST_HASH = "dev";|' \
     -e 's|^const ASSET_PATHS = .*|const ASSET_PATHS = ["dev"];|' \
     -e 's|^const PAGE_BUILD = .*|const PAGE_BUILD = "dev";|' \
     "$SW" > "$NORMALIZED_SW"
 SW_HASH=$(hash_file "$NORMALIZED_SW")
-printf '%s\n' "$SW_HASH" "$WASM_HASH" "$GLUE_HASH" "$ASSET_GRAPH_HASH" > "$BUILD_INPUT"
+printf '%s\n' "$SW_HASH" "$WASM_HASH" "$REST_HASH" "$GLUE_HASH" "$ASSET_GRAPH_HASH" > "$BUILD_INPUT"
 BUILD_ID=$(hash_file "$BUILD_INPUT")
 if [ "${#BUILD_ID}" -ne 16 ]; then
     echo "stamp-service-worker: malformed build id '$BUILD_ID'" >&2
@@ -322,6 +331,7 @@ MANIFEST_HASH=$(hash_file_full "$MANIFEST_TMP")
 
 sed -e "s|^const BUILD_ID = .*|const BUILD_ID = \"$BUILD_ID\";|" \
     -e "s|^const WORKER_WASM_HASH = .*|const WORKER_WASM_HASH = \"$WASM_HASH\";|" \
+    -e "s|^const WORKER_REST_HASH = .*|const WORKER_REST_HASH = \"$REST_HASH\";|" \
     -e "s|^const ASSET_MANIFEST_HASH = .*|const ASSET_MANIFEST_HASH = \"$MANIFEST_HASH\";|" \
     -e "s|^const ASSET_PATHS = .*|$ASSET_PATHS_SED|" \
     -e "s|^const PAGE_BUILD = .*|const PAGE_BUILD = \"$PAGE_BUILD\";|" \
@@ -332,6 +342,10 @@ grep -q "^const BUILD_ID = \"$BUILD_ID\";$" "$SW_TMP" || {
 }
 grep -q "^const WORKER_WASM_HASH = \"$WASM_HASH\";$" "$SW_TMP" || {
     echo "stamp-service-worker: WORKER_WASM_HASH verification failed" >&2
+    exit 1
+}
+grep -q "^const WORKER_REST_HASH = \"$REST_HASH\";$" "$SW_TMP" || {
+    echo "stamp-service-worker: WORKER_REST_HASH verification failed" >&2
     exit 1
 }
 grep -q "^const ASSET_MANIFEST_HASH = \"$MANIFEST_HASH\";$" "$SW_TMP" || {
@@ -350,8 +364,8 @@ grep -q "^const PAGE_BUILD = \"$PAGE_BUILD\";$" "$SW_TMP" || {
     exit 1
 }
 
-printf '{ "build": "%s", "page": "%s", "serviceWorker": "%s", "workerWasm": "%s", "assetManifest": "%s" }\n' \
-    "$BUILD_ID" "$PAGE_BUILD" "$SW_HASH" "$WASM_HASH" "$MANIFEST_HASH" > "$VERSION_TMP"
+printf '{ "build": "%s", "page": "%s", "serviceWorker": "%s", "workerWasm": "%s", "workerRest": "%s", "assetManifest": "%s" }\n' \
+    "$BUILD_ID" "$PAGE_BUILD" "$SW_HASH" "$WASM_HASH" "$REST_HASH" "$MANIFEST_HASH" > "$VERSION_TMP"
 
 # All outputs are complete and validated before publication. POSIX cannot
 # rename four files as one operation, so retain originals and roll back every
