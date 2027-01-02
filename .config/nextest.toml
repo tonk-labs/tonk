@@ -1,6 +1,10 @@
 [test-groups]
 serial-integration = { max-threads = 1 }
 
+[profile.default]
+# One failure must not hide what the tests after it would have said.
+fail-fast = false
+
 # NOTE: We run integration tests in serial to avoid building any test
 # environment infrastructure in parallel (which could result in a deadlock)
 [[profile.default.overrides]]

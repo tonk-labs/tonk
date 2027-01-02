@@ -120,13 +120,13 @@ fn command_descriptor() -> ConceptDefinition {
 /// to understand a view structurally: a `show:` template can bind
 /// `on:<name>=<command>`, and resolving those at lowering (rather than
 /// re-querying per name on every refresh) means the analyzer must know
-/// which instances are views and where their templates live. A library
-/// `concept!: &view` shadows a builtin inside its own document, so the
-/// declaration moves here and the libraries keep only `view!:`
-/// instances — the same split `event` already has.
+/// which instances are views and where their templates live. A concept
+/// of a library shadows a builtin inside its own document, so the
+/// declaration moves here and the libraries keep only the views
+/// themselves — the same split `event` already has.
 ///
-/// `bindings` is what lowering writes: the resolved `event!:` and
-/// `command!:` descriptors for every `on:` binding the templates carry,
+/// `bindings` is what lowering writes: the resolved event and
+/// command descriptors for every `on:` binding the templates carry,
 /// as one CBOR artifact. Optional, so a view seeded before this existed
 /// carries none and the display falls back to resolving at runtime.
 ///
@@ -160,8 +160,7 @@ fn view_descriptor() -> ConceptDefinition {
                 // in storage and in a `Value` match. The tag says
                 // "structured", not *which* structure, and it flattens
                 // to plain bytes on every wire projection, so the
-                // payload also names its own format
-                // (`tonk_template::bindings::KIND`).
+                // payload also names its own format.
                 "bindings": {
                     "the": "xyz.tonk.view/bindings",
                     "as": "Record",
@@ -243,7 +242,7 @@ fn view_descriptor() -> ConceptDefinition {
 /// Built-in `event` concept — how a platform event fills a command's
 /// fields.
 ///
-/// A peer of `command`: an `event!:` declaration is schema an author
+/// A peer of `command`: declaring an event is schema an author
 /// writes, so it must resolve on any branch rather than only where the
 /// standard library has been seeded. Its instances (`on/click`, and a
 /// terminal's own set) are ordinary data and stay in the library.

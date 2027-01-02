@@ -95,7 +95,7 @@ while [ "$i" -le "$NOTES" ]; do
   end=$((i + per_batch - 1))
   [ "$end" -gt "$NOTES" ] && end="$NOTES"
   while [ "$i" -le "$end" ]; do
-    printf 'note!: &note-%s\n  title: "Note %s"\n  body: "Body of perf note %s with enough text to be non-trivial."\n' "$i" "$i" "$i" >> "$batch_file"
+    printf '(assert (id:note-%s :note/title "Note %s" :note/body "Body of perf note %s with enough text to be non-trivial."))\n' "$i" "$i" "$i" >> "$batch_file"
     i=$((i + 1))
   done
   "$TONK" eval "$batch_file" >/dev/null

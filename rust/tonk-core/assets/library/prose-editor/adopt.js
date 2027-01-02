@@ -14,6 +14,11 @@
     state.buffered = value;
     return;
   }
+  // An edit still waiting to be told is replaced with the text it was made
+  // in: told now, it would undo this newer write in the store.
+  clearTimeout(state.timer);
+  state.timer = null;
+  state.pending = null;
   // Patches only the span that differs, so the caret stays put.
   state.editor.setMarkdown(value);
 }

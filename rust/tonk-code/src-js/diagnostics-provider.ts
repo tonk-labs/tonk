@@ -4,8 +4,8 @@
 // Mounting:
 //
 //   <tonk-diagnostics-provider language-server="/api/language-server">
-//     <tonk-code language="dialog-yaml" source="tonk-buffer:///cell-1"></tonk-code>
-//     <tonk-code language="dialog-yaml" source="tonk-buffer:///cell-2"></tonk-code>
+//     <tonk-code language="dialog" source="tonk-buffer:///cell-1"></tonk-code>
+//     <tonk-code language="dialog" source="tonk-buffer:///cell-2"></tonk-code>
 //   </tonk-diagnostics-provider>
 //
 // Lifecycle:

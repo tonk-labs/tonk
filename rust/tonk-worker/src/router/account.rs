@@ -177,10 +177,9 @@ async fn linked(state: &crate::worker::TonkState) -> bool {
 /// that links on top of this fixture is then an upgrade — the same account
 /// gaining its descriptor — rather than a second account arriving, which
 /// `persist_link` refuses.
-#[cfg(all(
-    any(test, feature = "helpers"),
-    target_arch = "wasm32",
-    target_os = "unknown"
+#[cfg(any(
+    test,
+    all(feature = "helpers", target_arch = "wasm32", target_os = "unknown")
 ))]
 pub(crate) async fn attach_test_account(
     state: &crate::worker::TonkState,
@@ -346,21 +345,29 @@ pub(crate) async fn persist_link(
 /// only tell a linked branch by this row: asserted while a link exists,
 /// retracted otherwise, and re-published whenever a state boots.
 pub(crate) async fn publish_link(state: &crate::worker::TonkState) {
-    let Some(branch) = write_link_row(state).await else {
+    publish_link_on(state, &state.active_branch).await;
+}
+
+/// [`publish_link`] on the branch `name` of the profile: the active one, or
+/// the one that shows what is here of it while it waits for its server.
+pub(crate) async fn publish_link_on(state: &crate::worker::TonkState, name: &str) {
+    let Some(branch) = write_link_row(state, name).await else {
         return;
     };
     state.reactor.schedule_poll(branch);
     state.reactor.run_scheduled_polls(&state.operator).await;
 }
 
-/// Assert or retract the link row, answering the branch it went on.
+/// Assert or retract the link row on the branch `name` of the profile,
+/// answering that branch.
 ///
 /// Writing the row bumps the branch's overlay epoch, so the poll that
 /// delivers it re-evaluates every subscription on the branch, and some
 /// await the network. [`publish_link`] runs that poll for the views open
-/// now; a caller about to replace the state leaves it.
+/// now.
 async fn write_link_row(
     state: &crate::worker::TonkState,
+    name: &str,
 ) -> Option<std::sync::Arc<dialog_reactor::BranchState>> {
     use tonk_schema::{AccountLink, prelude::DidExt as _};
 
@@ -369,13 +376,13 @@ async fn write_link_row(
     let main = match state
         .reactor
         .profile_repository()
-        .branch(&state.active_branch)
+        .branch(name)
         .acquire(&state.operator)
         .await
     {
         Ok(main) => main,
         Err(error) => {
-            log!("account link row: open the active branch: {error}");
+            log!("account link row: open {name}: {error}");
             return None;
         }
     };
@@ -488,13 +495,11 @@ pub(crate) async fn disconnect(
     // same passkey still short-circuits in place.
     timing.next("update-roster");
     super::profiles::upsert_active_entry(state, None).await;
-    // The row is retracted without the poll that would deliver it: the
-    // caller swaps the state next, which drops this branch's subscribers
-    // and reloads the page, and the state that boots publishes its own
-    // row. On a real account that poll re-evaluated every subscription on
-    // the branch, and held a sign-out for half a minute.
-    timing.next("retract-link-row");
-    let _ = write_link_row(state).await;
+    // The link row stays. Without it the hub offers "add an account" from
+    // the next write to this branch on, while the caller still talks to the
+    // service, and then the reload takes away what a person began there. The
+    // state the caller boots next has a row of its own; a caller that boots
+    // none says so with `publish_link`.
     timing.next("read-status");
     status(state).await
 }
@@ -581,8 +586,17 @@ mod link_row_tests {
         }
         assert_eq!(
             link_rows(&app, &branch).await,
+            1,
+            "the page keeps showing the account until it is reloaded",
+        );
+        {
+            let tonk = state.read().await;
+            super::publish_link(&tonk).await;
+        }
+        assert_eq!(
+            link_rows(&app, &branch).await,
             0,
-            "disconnecting retracts it, whatever account facts the branch keeps",
+            "no row for an account that is gone, whatever facts the branch keeps",
         );
 
         let request = {

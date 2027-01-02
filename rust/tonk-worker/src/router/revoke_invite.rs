@@ -931,7 +931,7 @@ mod tests {
         // service refuses it.
         let declare = |description: &str| {
             format!(
-                "attribute!: &revocation-marker\n  the: xyz.tonk.test/revocation\n  as: text\n  description: {description}\n"
+                "(concept :test/marker :the xyz.tonk.test/marker :as text)\n(assert (id:revocation :test/marker \"{description}\"))"
             )
         };
         {
@@ -1103,7 +1103,7 @@ mod tests {
             .expect("a member reads the space it joined");
         let declare = |description: &str| {
             format!(
-                "attribute!: &revocation-marker\n  the: xyz.tonk.test/revocation\n  as: text\n  description: {description}\n"
+                "(concept :test/marker :the xyz.tonk.test/marker :as text)\n(assert (id:revocation :test/marker \"{description}\"))"
             )
         };
         {

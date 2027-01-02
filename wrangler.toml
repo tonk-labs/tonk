@@ -25,7 +25,7 @@ head_sampling_rate = 1
 invocation_logs = false
 
 [build]
-command = "nix build .#tonk-cloudflare-artifacts"
+command = "nix build --accept-flake-config .#tonk-cloudflare-release-artifacts"
 
 [assets]
 directory = "./result/tonk-ui"
@@ -34,6 +34,12 @@ binding = "ASSETS"
 run_worker_first = [
   "/.well-known/tonk",
   "/.well-known/did.json",
+  # Large wasm. `ASSETS` holds compressed copies of these only, and the
+  # worker sends one of them under the file's name.
+  "/worker_bg.wasm",
+  "/view-peer/tonk_view_peer_bg.wasm",
+  "/ui-*_bg.wasm",
+  "/guest/guest_bg-*.wasm",
   "/@",
   "/@/*",
   "/customer/*",
@@ -153,9 +159,9 @@ service = "tonk-mcp-worker"
 [env.staging]
 routes = [{ pattern = "staging.tonk.xyz", custom_domain = true }]
 
-# Keep Wrangler's rebuild on the invitation-enabled staging artifact.
+# Wrangler rebuilds before deploying, so it must name the release as well.
 [env.staging.build]
-command = "nix build --accept-flake-config .#tonk-cloudflare-preview-artifacts"
+command = "nix build --accept-flake-config .#tonk-cloudflare-release-artifacts"
 
 [env.staging.observability]
 enabled = true
@@ -229,7 +235,7 @@ service = "tonk-mcp-worker-staging"
 routes = [{ pattern = "tonk.foundation", custom_domain = true }]
 
 [env.dev.build]
-command = "nix build --accept-flake-config .#tonk-cloudflare-preview-artifacts"
+command = "nix build --accept-flake-config .#tonk-cloudflare-release-artifacts"
 
 [env.dev.observability]
 enabled = true
@@ -317,7 +323,7 @@ routes = []
 
 # Wrangler rebuilds before deploying, so it must select the preview artifact too.
 [env.preview.build]
-command = "nix build --accept-flake-config .#tonk-cloudflare-preview-artifacts"
+command = "nix build --accept-flake-config .#tonk-cloudflare-release-artifacts"
 
 # Each space's live side: the Durable Object that keeps its sockets,
 # answers what they carry, and tells their watches of each cell write.

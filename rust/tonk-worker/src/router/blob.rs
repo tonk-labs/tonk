@@ -129,12 +129,16 @@ pub struct BlobUploadResponse {
     pub size: usize,
 }
 
-/// The asset media type attribute every writer records (`tonk:asset`).
+/// The asset media type attribute every writer records (`:tonk/asset`).
 const MEDIA_TYPE: &str = "tonk.dialog.asset/media-type";
-/// The asset name attribute every writer records (`tonk:asset`).
+/// The asset name attribute every writer records (`:tonk/asset`).
 const NAME: &str = "tonk.dialog.asset/name";
-/// The media type blobs were described with before `tonk:asset`, which
-/// older blobs and templates writing `tonk:blob` themselves still carry.
+/// The asset's own address as a text: what `<tonk-upload>` says in its event
+/// as `.detail.blob`. A page reads no entity off an event, so a rule finds the
+/// asset that was uploaded by this (`:asset/address`).
+const ADDRESS: &str = "tonk.dialog.asset/address";
+/// The media type blobs were described with before `:tonk/asset`, which
+/// older blobs and templates writing `:tonk/blob` themselves still carry.
 const LEGACY_CONTENT_TYPE: &str = "xyz.tonk.blob/content-type";
 /// The legacy name attribute, read beside [`NAME`] for the same reason.
 const LEGACY_NAME: &str = "xyz.tonk.blob/name";
@@ -176,10 +180,8 @@ async fn first_text(
 /// fact into the branch directly, not through the reactor, and a commit
 /// into a branch an earlier release wrote is refused.
 async fn migrate_once(tonk: &TonkState, repo: &str, branch: &str) -> Result<(), TonkWorkerError> {
-    tonk.reactor
-        .repository(repo)
-        .branch(branch)
-        .migrate_once(&tonk.operator)
+    let branch_of = tonk.reactor.repository(repo).branch(branch);
+    super::query::move_once(tonk, branch_of)
         .await
         .map(|_| ())
         .map_err(|error| {
@@ -190,11 +192,11 @@ async fn migrate_once(tonk: &TonkState, repo: &str, branch: &str) -> Result<(), 
 /// Handler for `POST /api/repository/{repo}/branch/{branch}/blob`.
 ///
 /// Buffers the request body, writes it into the branch's content-addressed
-/// blob store, and asserts the asset's `tonk.dialog.asset/media-type` and
-/// `tonk.dialog.asset/name` facts — the name fact is always asserted, defaulting
+/// blob store, and asserts the asset's `tonk.dialog.asset/address`,
+/// `tonk.dialog.asset/media-type` and `tonk.dialog.asset/name` facts — the name fact is always asserted, defaulting
 /// to an existing fact (on a headerless re-upload) or the entity string when
 /// the `X-Tonk-Blob-Name` header is absent — so the read route (`serve`, above) and
-/// `<tonk-display model=tonk:blob>` work immediately. Idempotent by content
+/// `<tonk-display model=xyz.tonk/blob>` work immediately. Idempotent by content
 /// address: re-uploading the same bytes returns the same entity and
 /// re-asserts the same (cardinality-one) facts.
 ///
@@ -274,11 +276,14 @@ pub async fn upload(
     let name_attr: Relation = NAME
         .parse()
         .map_err(|e| TonkWorkerError::Internal(format!("bad attribute: {e}")))?;
+    let address_attr: Relation = ADDRESS
+        .parse()
+        .map_err(|e| TonkWorkerError::Internal(format!("bad attribute: {e}")))?;
 
     // Effective name: an explicit header wins; otherwise an already-
     // asserted name fact is preserved, current or legacy (a raw re-upload
     // must not clobber a good name with the hash default); otherwise the
-    // entity string. The name fact must always land — the `tonk:asset`
+    // entity string. The name fact must always land — the `:tonk/asset`
     // concept query matches only rows with every field present, so a
     // nameless asset would never reach the seeded media view.
     let name = match name {
@@ -300,13 +305,19 @@ pub async fn upload(
             the: media_type_attr,
             of: entity.clone(),
             is: Value::String(content_type.clone()),
-            policy: dialog_corpus::Pick::Last,
+            policy: dialog_corpus::Cardinality::One,
         })
         .assert(RawClaim {
             the: name_attr,
             of: entity.clone(),
             is: Value::String(name.clone()),
-            policy: dialog_corpus::Pick::Last,
+            policy: dialog_corpus::Cardinality::One,
+        })
+        .assert(RawClaim {
+            the: address_attr,
+            of: entity.clone(),
+            is: Value::String(entity.to_string()),
+            policy: dialog_corpus::Cardinality::One,
         });
     tx.commit()
         .perform(&tonk.operator)
@@ -403,7 +414,7 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    /// An upload describes the asset with the `tonk:asset` attributes
+    /// An upload describes the asset with the `:tonk/asset` attributes
     /// alone; the legacy ones are left to blobs that already carry them.
     #[dialog_common::test]
     async fn it_records_an_upload_with_the_asset_attributes() {
@@ -432,6 +443,13 @@ mod tests {
                 .await
                 .as_deref(),
             Some("new.png")
+        );
+        assert_eq!(
+            fact(&app_state, &repo, super::ADDRESS, entity)
+                .await
+                .as_deref(),
+            Some(entity),
+            "a rule finds it by what the upload's event says"
         );
         assert_eq!(
             fact(&app_state, &repo, super::LEGACY_CONTENT_TYPE, entity).await,
@@ -463,7 +481,7 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string();
-        // Make it look like a blob from before `tonk:asset`: only the
+        // Make it look like a blob from before `:tonk/asset`: only the
         // legacy name, through the ordinary claim routes.
         for (method, attribute, value) in [
             ("retract", super::NAME, "ignored.png"),

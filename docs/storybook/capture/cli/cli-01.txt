@@ -9,7 +9,7 @@ commands:
   assert      Create an instance of a concept, or update fields on one
   query       Read instances of a concept, every field bound
   retract     Retract a field, or a whole instance
-  eval        Evaluate an asserted-notation document (the full DSL)
+  eval        Evaluate a notation document (the full DSL)
   render      Render a view to HTML, headlessly
   invite      Create an invite URL granting access to this space
   join        Join a shared space from an invite URL

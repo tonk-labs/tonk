@@ -2,7 +2,7 @@
 //
 // Trunk's autoreload (disabled via `no_autoreload` in Trunk.toml) is
 // replaced by this client so a change to a *served asset* — notably
-// the standard library `/library/core.yaml` — re-seeds the live
+// the standard library `/library/core.clj` — re-seeds the live
 // repository in place instead of reloading the whole page. A genuine
 // code change (the wasm hash moved) still reloads.
 //
@@ -18,19 +18,19 @@
 // ported from the interactivate-dat live-reload pill.
 
 ;(async () => {
-  const LIBRARY_URL = "/library/core.yaml"
+  const LIBRARY_URL = "/library/core.clj"
   // The profile branch's own library — the Hub view and the FAB chrome. It is
   // seeded onto the profile's meta branch, NOT the space content branch, so a
-  // core.yaml reseed never reaches it. Without reseeding this too, every
-  // profile.yaml edit needs the profile recreated to be seen.
-  const PROFILE_LIBRARY_URL = "/library/profile.yaml"
+  // core.clj reseed never reaches it. Without reseeding this too, every
+  // profile.clj edit needs the profile recreated to be seen.
+  const PROFILE_LIBRARY_URL = "/library/profile.clj"
   // The notebook library. It rides on the CONTENT branch, same as core, but
-  // is served as its own document rather than being folded into core.yaml.
-  // Without it here a notebook.yaml edit needs the space recreated to be
+  // is served as its own document rather than being folded into core.clj.
+  // Without it here a notebook.clj edit needs the space recreated to be
   // seen — the symptom being a notebook page that renders the version
   // installed when the space was made, however many times the dev server
   // rebuilds.
-  const NOTEBOOK_LIBRARY_URL = "/library/notebook.yaml"
+  const NOTEBOOK_LIBRARY_URL = "/library/notebook.clj"
 
   // Pill label glyphs: a recycle mark for an in-place standard-library
   // reseed (live update, no reload), an eject mark for a full page
@@ -395,8 +395,8 @@
   // an asset moved (trunk fires a generic `reload` for any pipeline
   // run, so we can't trust the signal alone).
   // The served library text. BOTH documents are fetched and joined, because
-  // this string is what the change signal hashes: keying only on core.yaml
-  // would leave a profile.yaml-only edit undetected, so the FAB chrome would
+  // this string is what the change signal hashes: keying only on core.clj
+  // would leave a profile.clj-only edit undetected, so the FAB chrome would
   // never reseed. `reseed` splits it back apart and sends each half to the
   // branch it belongs on.
   const LIBRARY_SEPARATOR = "\n#--- hot-swap: profile library ---\n"
@@ -507,8 +507,8 @@
       return
     }
 
-    // The PROFILE branch carries a DIFFERENT library: `profile.yaml` (the Hub
-    // and the FAB chrome), not `core.yaml`. Seeding core.yaml there would leave
+    // The PROFILE branch carries a DIFFERENT library: `profile.clj` (the Hub
+    // and the FAB chrome), not `core.clj`. Seeding core.clj there would leave
     // every FAB edit unreachable until the profile was recreated — which is
     // exactly what it used to mean.
     const { core, profile } = splitLibrary(library)
@@ -749,7 +749,7 @@
   })
 
   // Trunk fires `reload` as its pipeline runs, but the `copy-file`
-  // re-copy of `core.yaml` into dist can land a beat *after* the
+  // re-copy of `core.clj` into dist can land a beat *after* the
   // signal — so the first fetch right after a reload often still
   // reads the previous content (the "one version behind" race). Poll
   // (cache-sidestepped) until the served text actually differs from

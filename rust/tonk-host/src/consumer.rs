@@ -23,7 +23,7 @@ use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{CustomEvent, CustomEventInit, Element, window};
 
-use crate::events;
+use crate::{Move, context, events};
 
 /// Handle to an open subscription. Hold it for the subscription's
 /// lifetime; call `.cancel()` to tear down, or drop it (no-op —
@@ -149,7 +149,7 @@ pub async fn claim_with_route(
 }
 
 /// Dispatch `tonk-evaluate` on `consumer` with the given raw
-/// asserted-notation text, await `detail.result`.
+/// notation text, await `detail.result`.
 ///
 /// `transact` controls the worker's commit step (mirrors the
 /// `/evaluate?transact=` query). Pass `false` to project what the
@@ -169,6 +169,92 @@ pub async fn evaluate(
         .await
         .map_err(|e| js_to_error(&e))?;
     Ok(result)
+}
+
+/// Send `event`, `{nonce, after, fired}` of a drawn view, to the worker that
+/// keeps it, and give the status of the answer and the answer. One that is
+/// `leaving` is sent though the page goes, and for a `consumer` that has left
+/// the page too.
+pub async fn fire(consumer: &Element, event: &JsValue) -> Result<(u16, JsValue), ErrorDetail> {
+    let detail = Object::new();
+    Reflect::set(&detail, &"event".into(), event).ok();
+    let promise = dispatch_for(consumer, events::FIRE, &detail)?;
+    let result = JsFuture::from(promise).await.map_err(|e| js_to_error(&e))?;
+    let field = |name: &str| Reflect::get(&result, &name.into()).unwrap_or(JsValue::UNDEFINED);
+    let status = field("status").as_f64().unwrap_or_default() as u16;
+    Ok((status, field("answer")))
+}
+
+/// Have the space `consumer` shows moved to this release, as the person chose.
+/// The streams that wait for the move go on with it.
+pub async fn move_space(consumer: &Element, choice: Move) -> Result<(), ErrorDetail> {
+    let detail = Object::new();
+    let choice = match choice {
+        Move::Convert => "convert",
+        Move::Send => "send",
+        Move::Read => "read",
+    };
+    Reflect::set(&detail, &"choice".into(), &choice.into()).ok();
+    let promise = dispatch_one_shot(consumer, events::MOVE, &detail)?;
+    let moved = JsFuture::from(promise).await;
+    moved.map(|_| ()).map_err(|e| js_to_error(&e))
+}
+
+/// Leave the account this page is signed in to. The page loads anew after it.
+pub async fn sign_out(consumer: &Element) -> Result<(), ErrorDetail> {
+    let left = dispatch_one_shot(consumer, events::SIGN_OUT, &Object::new())?;
+    let left = JsFuture::from(left).await;
+    left.map(|_| ()).map_err(|e| js_to_error(&e))
+}
+
+/// Leave `events` of the view `consumer` draws to be posted should the page go
+/// before it sends them, in place of what `key` left before. None take it back.
+pub fn leave(consumer: &Element, key: &str, events: &[JsValue]) {
+    let detail = Object::new();
+    let events: js_sys::Array = events.iter().collect();
+    Reflect::set(&detail, &"key".into(), &key.into()).ok();
+    Reflect::set(&detail, &"events".into(), &events).ok();
+    let _ = dispatch_for(consumer, events::LEAVE, &detail);
+}
+
+/// Dispatch `event_name` on `consumer`. Nothing hears an element that stands
+/// nowhere, so the page asks for that one, for the branch it is of.
+fn dispatch_for(
+    consumer: &Element,
+    event_name: &str,
+    detail: &Object,
+) -> Result<Promise, ErrorDetail> {
+    let page = window().and_then(|window| window.document()?.document_element());
+    match page {
+        Some(page) if !consumer.is_connected() => {
+            if let Ok(Some(location)) = context::resolve_with(consumer) {
+                let (space, branch, profile) = context::route_of(&location);
+                apply_route(detail, space.as_deref(), branch.as_deref(), profile);
+            }
+            dispatch_one_shot(&page, event_name, detail)
+        }
+        _ => dispatch_one_shot(consumer, event_name, detail),
+    }
+}
+
+/// Have `view`, `{model, view, entity, wire}`, drawn for `consumer`, retrying
+/// as [`subscribe_claimed`] does. Frames arrive via
+/// `consumer.draw(frame, { reconnect })`, and `error` and `notice` as for any
+/// subscription.
+pub async fn draw_claimed(consumer: &Element, view: &JsValue) -> Result<Subscription, ErrorDetail> {
+    claimed(consumer, || {
+        open(
+            consumer,
+            events::DRAW,
+            "view",
+            view,
+            None,
+            None,
+            None,
+            false,
+        )
+    })
+    .await
 }
 
 /// Dispatch `tonk-subscribe` on `consumer` with the given query
@@ -218,6 +304,17 @@ pub async fn subscribe_claimed_with_route(
     branch: Option<&str>,
     profile: bool,
 ) -> Result<Subscription, ErrorDetail> {
+    claimed(consumer, || {
+        subscribe_with_route(consumer, query_body, tag, space, branch, profile)
+    })
+    .await
+}
+
+/// `subscribe`, tried until it is established or the element is gone.
+async fn claimed(
+    consumer: &Element,
+    subscribe: impl Fn() -> Result<Subscription, ErrorDetail>,
+) -> Result<Subscription, ErrorDetail> {
     let mut not_established = None;
     let mut was_connected = false;
     for attempt in 0..12u32 {
@@ -246,7 +343,7 @@ pub async fn subscribe_claimed_with_route(
             continue;
         }
         was_connected = true;
-        match subscribe_with_route(consumer, query_body, tag, space, branch, profile) {
+        match subscribe() {
             Ok(subscription) => return Ok(subscription),
             Err(error) if subscription_not_established(&error) => not_established = Some(error),
             Err(error) => return Err(error),
@@ -293,8 +390,33 @@ pub fn subscribe_with_route(
     branch: Option<&str>,
     profile: bool,
 ) -> Result<Subscription, ErrorDetail> {
+    let body = query_body;
+    open(
+        consumer,
+        events::SUBSCRIBE,
+        "query",
+        body,
+        tag,
+        space,
+        branch,
+        profile,
+    )
+}
+
+/// Dispatch `event`, which opens a stream, asking `body` as `asked`.
+#[allow(clippy::too_many_arguments)]
+fn open(
+    consumer: &Element,
+    event: &str,
+    asked: &str,
+    body: &JsValue,
+    tag: Option<&JsValue>,
+    space: Option<&str>,
+    branch: Option<&str>,
+    profile: bool,
+) -> Result<Subscription, ErrorDetail> {
     let detail = Object::new();
-    Reflect::set(&detail, &"query".into(), query_body).ok();
+    Reflect::set(&detail, &asked.into(), body).ok();
     if let Some(t) = tag {
         Reflect::set(&detail, &"tag".into(), t).ok();
     }
@@ -304,10 +426,10 @@ pub fn subscribe_with_route(
     init.set_bubbles(true);
     init.set_composed(true);
     init.set_cancelable(true);
-    let ev = CustomEvent::new_with_event_init_dict(events::SUBSCRIBE, &init).map_err(|e| {
+    let ev = CustomEvent::new_with_event_init_dict(event, &init).map_err(|e| {
         ErrorDetail::new(
             ErrorKind::Network,
-            format!("tonk-subscribe event construction: {e:?}"),
+            format!("{event} event construction: {e:?}"),
         )
     })?;
     let _ = consumer.dispatch_event(&ev);
@@ -315,7 +437,7 @@ pub fn subscribe_with_route(
         return Err(ErrorDetail::new(
             ErrorKind::Network,
             format!(
-                "tonk-subscribe: no host claimed the event ({})",
+                "{event}: no host claimed the event ({})",
                 dispatch_diagnostics(consumer)
             ),
         ));
@@ -326,7 +448,7 @@ pub fn subscribe_with_route(
         .ok_or_else(|| {
             ErrorDetail::new(
                 ErrorKind::Network,
-                "tonk-subscribe: host did not write detail.subscription",
+                format!("{event}: host did not write detail.subscription"),
             )
         })?;
     let cancel_fn = Reflect::get(&subscription_obj, &"cancel".into())

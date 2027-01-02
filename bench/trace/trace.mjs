@@ -310,9 +310,10 @@ async function shows(text, limit) {
 }
 
 function remoteWrite(label) {
-  const title = `${label} ${Date.now()}`;
-  const file = join(OUT, `${label}.yaml`);
-  writeFileSync(file, `note!:\n  title: "${title}"\n  body: "Written by another device while the page is open."\n`);
+  const at = Date.now();
+  const title = `${label} ${at}`;
+  const file = join(OUT, `${label}.notation`);
+  writeFileSync(file, `(assert (id:${label}-${at} :note/title "${title}" :note/body "Written by another device while the page is open."))\n`);
   cli(["eval", file]);
   cli(["push"]);
   record({ kind: "remote-pushed", title });

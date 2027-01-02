@@ -89,6 +89,12 @@ impl Stream {
         })
     }
 
+    /// Keep this stream to the entry that opened it, and none of its
+    /// frames: what draws a view is said to one page, which answers it.
+    pub(crate) fn keep_to_one(&self) {
+        self.inner.borrow_mut().joinable = false;
+    }
+
     /// Add `entry` as a subscriber. It receives nothing until
     /// [`Stream::replay`] hands it what the stream has carried so far.
     pub(crate) fn join(&self, entry: EntryId, attempt: u64, reconnect: bool) {

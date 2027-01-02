@@ -12,9 +12,8 @@
 
 pub mod debug;
 
-// `render` is pure logic (string building + serde). It builds everywhere
-// because `cell_output`, which does, draws schema rows with its notation
-// records. Public so the result-rendering port can be exercised by the wasm
+// `render` is pure logic (string building + serde), so it builds
+// everywhere. Public so the result-rendering port can be exercised by the wasm
 // integration tests.
 pub mod render;
 /// The engine-free mirror of the worker's `/evaluate` response. Pure serde
@@ -34,6 +33,8 @@ pub mod cell_output;
 
 /// Notation documents the elements evaluate — pure, target-agnostic.
 pub mod notation;
+
+mod row;
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod element;

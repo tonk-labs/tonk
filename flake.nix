@@ -4,7 +4,7 @@
   inputs = {
     crane.url = "github:ipetkov/crane";
     dialog-db-src = {
-      url = "github:dialog-db/dialog-db/tonk-2026-08-28";
+      url = "github:dialog-db/dialog-db/00e480c6edd9532fb0eb6e4f47a0eeb57594a1e7";
       flake = false;
     };
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -181,6 +181,32 @@
         # See docs/telemetry.md.
         posthogKey = "phc_dPEh0Tb5GFMZtykYV6Yg8VEHqJeAutrL7frEMYKmRuW";
 
+        # When the commit was made, in seconds: which of two builds has the
+        # later library (rust/tonk-library/build.rs). The sandbox has no git
+        # to ask. Only what is deployed or released takes it, for it makes
+        # each commit a build of its own.
+        commitTime = toString self.lastModified;
+
+        # The browser app and the access service, as Wrangler deploys them.
+        cloudflareArtifacts =
+          ui:
+          buildWasmCrate {
+            pname = "tonk-cloudflare-assets";
+            buildPhase = ''
+              mkdir -p ./build
+              cp -r ${self.packages.${system}.tonk-access-service} ./build/tonk-access-service
+              cp -r ${ui} ./build/tonk-ui
+            '';
+            installPhase = ''
+              mkdir -p $out
+              cp -r ./build/* $out/
+            '';
+          };
+
+        # `package`, said to be a release (rust/dialog-reactor/src/trial.rs).
+        # Its dependencies are built once for both.
+        asRelease = package: package.overrideAttrs { TONK_BUILD = "release"; };
+
         # Rewrite Nix store libiconv to the macOS system equivalent
         # so the binary works on machines without Nix installed
         darwinBinaryFixup = pkgs.lib.optionalString pkgs.stdenv.isDarwin ''
@@ -248,7 +274,11 @@
         # so only more runners shorten it. `rest` excludes rather than lists
         # packages, so a new crate lands there by default.
         nativeTestGroups = {
-          worker = "--package tonk-worker";
+          # Its tests are all in the library: the two files beside it need
+          # `native-host`, which `mcp.yml` builds. Without `--lib` the library
+          # is compiled for them a second time, at once with its tests, and
+          # the two don't fit in a runner's memory.
+          worker = "--package tonk-worker --lib";
           cli = "--package tonk-cli";
           rest = "--workspace --exclude tonk-ui --exclude tonk-core --exclude tonk-worker --exclude tonk-cli";
         };
@@ -706,7 +736,7 @@
 
           tests-web-release = buildTestArchive {
             name = "web-release";
-            profile = "release";
+            profile = "release-test";
             target = "wasm32-unknown-unknown";
             args = "--workspace --exclude tonk-cli --exclude tonk-agent-peer --exclude tonk-perf";
           };
@@ -754,6 +784,7 @@
             pname = "tonk-cli";
             cargoExtraArgs = "--package tonk-cli";
             TONK_POSTHOG_KEY = posthogKey;
+            TONK_COMMIT_TIME = commitTime;
             fixupPhase = darwinBinaryFixup;
           };
 
@@ -762,8 +793,18 @@
           tonk-agent-peer = (if system == "x86_64-linux" then buildStaticCrate else buildCrate) {
             pname = "tonk-agent-peer";
             cargoExtraArgs = "--package tonk-agent-peer";
+            TONK_COMMIT_TIME = commitTime;
             fixupPhase = darwinBinaryFixup;
           };
+
+          # What `nix build` makes is a trial of tonk: it converts nothing an
+          # earlier release wrote. These are the same packages said to be a
+          # release (`BUILD` in rust/dialog-reactor/src/trial.rs). Only the
+          # workflows that publish one name them; scripts/release_builds.py
+          # reads the workflows and refuses any other.
+          tonk-cli-release = asRelease tonk-cli;
+          tonk-agent-peer-release = asRelease tonk-agent-peer;
+          tonk-ui-release = asRelease tonk-ui;
 
           # The native half of the bench/trace stack the stability scenarios
           # run on: the local access service and the logging front proxy.
@@ -778,6 +819,7 @@
             CARGO_PROFILE = "ci-release";
             cargoExtraArgs = "--package tonk-cli";
             TONK_POSTHOG_KEY = posthogKey;
+            TONK_COMMIT_TIME = commitTime;
             fixupPhase = darwinBinaryFixup;
           };
 
@@ -797,6 +839,7 @@
                   --manifest-path rust/tonk-guest/Cargo.toml --bin guest
               '';
               TONK_POSTHOG_KEY = posthogKey;
+              TONK_COMMIT_TIME = commitTime;
               postFixup = ''
                 ${./rust/tonk-ui/scripts/stamp-service-worker.sh} "$out"
               '';
@@ -838,22 +881,14 @@
             '';
           };
 
-          tonk-cloudflare-artifacts = buildWasmCrate {
-            pname = "tonk-cloudflare-assets";
-            buildPhase = ''
-              mkdir -p ./build
-              cp -r ${tonk-access-service} ./build/tonk-access-service
-              cp -r ${tonk-ui} ./build/tonk-ui
-            '';
-            installPhase = ''
-              mkdir -p $out
-              cp -r ./build/* $out/
-            '';
-          };
+          tonk-cloudflare-artifacts = cloudflareArtifacts tonk-ui;
+
+          # What tonk.network, staging.tonk.xyz and tonk.foundation serve.
+          tonk-cloudflare-release-artifacts = cloudflareArtifacts tonk-ui-release;
 
           # Same output as `tonk-cloudflare-artifacts`, for the same reason as
-          # `tonk-ui-preview`: Wrangler's preview, dev and staging build
-          # commands then find the bundle the workflow already built.
+          # `tonk-ui-preview`: Wrangler's preview build
+          # command then finds the bundle the workflow already built.
           tonk-cloudflare-preview-artifacts = tonk-cloudflare-artifacts;
           tonk-cloudflare-ci-artifacts = tonk-cloudflare-artifacts;
 

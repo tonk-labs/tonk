@@ -61,6 +61,42 @@ Its policy audit can require elevated read access unavailable to GITHUB_TOKEN;
 missing access blocks the audit. The empty App/custodian/cutover configuration in
 `release/github/policy.json` intentionally prevents readiness for cutover.
 
+## Trial and release of 0.6
+
+Every build is one or the other, for the browser, the command line, the agent
+peer and the hosted server alike. A trial leaves whatever an earlier release
+wrote as it is, does not start in a browser that used one at the same address,
+and in a browser reaches no service but the one it is served from, whichever
+host that is. A release converts what it opens, for good, and reaches any.
+
+The build says which it is, in `TONK_BUILD` where the code is compiled:
+`release`, or anything unsaid for a trial. No line of code is edited for it.
+With Nix it is a package's name: `tonk-cli-release`, `tonk-agent-peer-release`,
+`tonk-ui-release` and `tonk-cloudflare-release-artifacts` are releases, and
+every other package is a trial. The workflows that publish a tag, or a nightly
+of `main`, name those. A pull request's preview, a pinned CLI (`cli-pin.yml`)
+and whatever is built by hand are trials.
+
+A nightly of `main` therefore converts, from the first merge of 0.6 into `main`
+on. `scripts/release_builds.py` reads the workflows and `wrangler.toml`,
+and fails when anything else says `release`, or when what publishes a release
+does not.
+
+The browser tests drive a trial in a pull request, which refuses to sign in
+through another tonk, and a release for a push to `main` or a tag. To see the
+whole sign-in on a branch before it is merged, start `test.yml` by hand with
+`build` set to `release`; it publishes nothing. Locally, `test:e2e` drives a
+trial, and a release this way:
+
+```sh
+nix build .#tonk-ui-release .#tests-e2e
+export TONK_BUILD=release
+export TONK_UI_TEST_ARTIFACT="$(nix eval --raw .#tonk-ui-release.outPath)"
+export TONK_E2E_ARCHIVE="$(nix eval --raw .#tests-e2e.outPath)/tests-e2e.tar.zst"
+export TONK_BIN="$(nix build --no-link --print-out-paths .#tonk-cli-release)/bin/tonk"
+nix develop -c test:e2e
+```
+
 ## Maintaining the contract
 
 `release/flows.json` maps required flow groups to exact nextest test IDs and
@@ -83,3 +119,9 @@ promotion pilot pass. The intended single future path is main candidate →
 approved staging deployment → verified staging receipt → approved stable
 publication. Branch merges, fast-forwards and GitHub Release creation cannot be
 made equivalent to that path by merely adding tag rules.
+
+## Taking a library back
+
+Deploying an older build again does not take back the library it installed in
+spaces and profiles: the later library stays, and people are told that there is
+an update. Revert the change in a new commit and deploy that.

@@ -1,18 +1,20 @@
 [package]
 name = "tonk-library"
-description = "The files the standard library includes, bundled for hosts that seed it from a compiled-in copy"
+description = "The standard library bundled into the binary, and what a document includes"
 version.workspace = true
 authors.workspace = true
 license.workspace = true
 edition.workspace = true
 
 [dependencies]
-tonk-notation = { workspace = true }
-
-[build-dependencies]
-tonk-notation = { workspace = true }
+dialog-common = { workspace = true }
+dialog-corpus = { workspace = true }
+dialog-notation = { workspace = true }
+url = { workspace = true }
 
 [dev-dependencies]
+web-time = { workspace = true }
+anyhow = { workspace = true }
 dialog-common = { workspace = true, features = ["helpers"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
 wasm-bindgen-test = { workspace = true }

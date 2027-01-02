@@ -9,19 +9,8 @@ const { token, space } = JSON.parse(readFileSync(process.argv[2] ?? ".token", "u
 const records = Number(process.argv[3] ?? 2000);
 const scans = Number(process.argv[4] ?? 6);
 const BATCH = 200;
-const SCHEMA = `attribute!: &recycle-note-title
-  description: Title
-  the: recycle.note/title
-  as: text
-attribute!: &recycle-note-tag
-  description: Tag
-  the: recycle.note/tag
-  as: text
-concept!: &recycle-note
-  description: A note
-  with:
-    title: recycle-note-title
-    tag: recycle-note-tag
+const SCHEMA = `(concept :note/title :the recycle.note/title :as text @description "Title")
+(concept :note/tag :the recycle.note/tag :as text @description "Tag")
 `;
 let session;
 let id = 0;
@@ -49,19 +38,19 @@ const run = Date.now();
 for (let start = 0; start < records; start += BATCH) {
   let document = "";
   for (let i = start; i < Math.min(start + BATCH, records); i++) {
-    document += `recycle-note!:\n  this: urn:recycle:${run}:${i}\n  title: "note ${i} ${"x".repeat(200)}"\n  tag: "recycle-${run}"\n`;
+    document += `(assert (urn:recycle:${run}:${i} :note/title "note ${i} ${"x".repeat(200)}" :note/tag "recycle-${run}"))\n`;
   }
   const { ms } = await tool("tonk_evaluate", document);
   console.log(`wrote ${Math.min(start + BATCH, records)} of ${records} (${ms} ms)`);
 }
 let ok = true;
 for (let scan = 0; scan < scans; scan++) {
-  const { text, ms } = await tool("tonk_query", `recycle.note:\n  this: ?n\n  tag: "recycle-${run}"\n`);
+  const { text, ms } = await tool("tonk_query", `(select (?note :note/tag "recycle-${run}"))`);
   const found = new Set(text.match(new RegExp(`urn:recycle:${run}:\\d+`, "g")) ?? []).size;
   console.log(`scan ${scan}: ${found} of ${records} (${ms} ms)`);
   ok &&= found === records;
 }
-const { text } = await tool("tonk_evaluate", `recycle-note!:\n  this: urn:recycle:${run}:after\n  title: "after"\n  tag: "recycle-${run}-after"\n`);
+const { text } = await tool("tonk_evaluate", `(assert (urn:recycle:${run}:after :note/title "after" :note/tag "recycle-${run}-after"))`);
 console.log("write after:", text.includes("revision_after") ? "landed" : text.slice(0, 200));
 console.log(ok ? "every scan found every record" : "A SCAN MISSED RECORDS");
 process.exit(ok ? 0 : 1);

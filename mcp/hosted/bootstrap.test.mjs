@@ -16,6 +16,7 @@ async function selectText(selectionReporting) {
   const window = { fetch() {}, addEventListener() {} };
   runInNewContext(source, {
     window,
+    crypto,
     document: {
       addEventListener: (name, callback) => listeners.set(name, callback),
       getSelection: () => 'Selected heading',
@@ -44,6 +45,9 @@ test('embedded selection opt-out prevents transactions while ordinary guests sti
     const messages = await selectText(setting);
     assert.equal(messages.length, 1);
     assert.equal(messages[0].type, 'transact');
-    assert.equal(messages[0].request.claims[0].application.parameters.text, 'Selected heading');
+    const { command, record } = messages[0].request.invoke;
+    assert.equal(command, ':tonk/site-select');
+    assert.equal(record.site, 'id:tab');
+    assert.equal(record.text, 'Selected heading');
   }
 });

@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::stream::Stream;
+use crate::url::Carries;
 use wasm_bindgen::JsValue;
 use web_sys::Element;
 
@@ -37,7 +38,10 @@ pub(crate) struct Entry {
     pub space: Option<String>,
     /// Branch context at subscribe time. Same role as `space`.
     pub branch: Option<String>,
-    /// The query body, preserved so refresh can re-issue it.
+    /// What its stream carries.
+    pub carries: Carries,
+    /// What it asked, a query or a view, preserved so refresh can
+    /// re-issue it.
     pub query: JsValue,
     /// Consumer's opaque tag, round-tripped on every method
     /// call. Preserved so refresh delivers frames to the same

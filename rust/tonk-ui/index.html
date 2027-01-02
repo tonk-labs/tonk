@@ -1050,6 +1050,38 @@
             }
         </script>
 
+        <!-- Ask the browser to keep this site's storage. Without that, Chromium
+         deletes whole sites' storage when the disk runs full, edits that
+         were never sent included. Chromium answers by itself and never asks
+         the person: yes for a site that is installed or bookmarked, may send
+         notifications, or was used for some minutes, as long as it is among
+         the ten that count most. So the first visit gets a no, and the page
+         asks again until it is a yes, which stays. In Chromium only: Firefox
+         would put the question to the person. -->
+        <script data-keep-storage>
+            (() => {
+                const brands = navigator.userAgentData?.brands ?? [];
+                if (
+                    !brands.some(({ brand }) => brand === "Chromium") ||
+                    !navigator.storage?.persist
+                ) {
+                    return;
+                }
+                let kept = false;
+                const ask = async () => {
+                    if (kept) return;
+                    try {
+                        kept =
+                            (await navigator.storage.persisted()) ||
+                            (await navigator.storage.persist());
+                    } catch {}
+                };
+                addEventListener("load", ask);
+                // Leaving the page is when most use of it has been counted.
+                document.addEventListener("visibilitychange", ask);
+            })();
+        </script>
+
         <!-- Boot watchdog. A boot occasionally wedges — a wasm fetch that
          dies quietly, a worker install that never finishes, the cache
          poisonings of old — and every one of those left the shell at
@@ -1232,7 +1264,7 @@
        injected only in debug builds by the UI shell (see ui.rs,
        `cfg(debug_assertions)`), so a production `trunk build
        --release` never loads it. It re-seeds the standard library in
-       place on a `core.yaml` edit and reloads on a real code change;
+       place on a `core.clj` edit and reloads on a real code change;
        paired with `no_autoreload = true` in Trunk.toml. -->
         <link data-trunk rel="copy-file" href="./assets/hot-swap.js" />
         <link data-trunk rel="copy-dir" href="./assets/posthog" />
@@ -1240,10 +1272,10 @@
        rules, templates, and the media they use). Served as static
        assets so the service worker can fetch and seed it at repository
        creation, instead of embedding it at compile time; editing
-       core.yaml updates the library without rebuilding the wasm. The
-       whole directory is copied, not a list of files: a library
-       document can `!include` a file beside it, and the worker fetches
-       that file from the same served `/library/` directory. -->
+       core.clj updates the library without rebuilding the wasm. The
+       whole directory is copied, not a list of files, and then
+       scripts/whole-library.sh puts what a document includes in it,
+       so that the worker fetches one file for a library. -->
         <link
             data-trunk
             rel="copy-dir"
@@ -1344,6 +1376,12 @@
             media="print"
             onload="this.onload=null;this.media='all'"
         />
+        <!-- The styles of the library's own views (`views.clj`,
+       `profile-views.clj`) and of gooey's hub under them. A view holds no
+       style, so they are on every page, after the app's sheet, which they set
+       values over. A sealed guest gets them in the same order
+       (`data-tonk-view-css`). The build joins them (`whole-library.sh`). -->
+        <link rel="stylesheet" href="/library/every-view.css" data-tonk-view-css media="print" onload="this.onload=null;this.media='all'" />
     </head>
 
     <body>

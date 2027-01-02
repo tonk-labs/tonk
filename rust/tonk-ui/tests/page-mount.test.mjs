@@ -2,16 +2,10 @@
 // the fragment: the page neither reloads nor re-routes, so `<page-mount>`
 // mounts again when the host relays the moved location.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { methodSource as sourceOf } from './library.mjs';
 
-const library = readFileSync(new URL('../../tonk-core/assets/library/profile.yaml', import.meta.url), 'utf8');
-const methodSource = (method) => {
-  const section = library.split('element!: &page-mount\n')[1].split(/\n(?=[a-z][a-z/-]*!:)/)[0];
-  const match = section.match(new RegExp(`\\n    ${method}: \\|\\n((?:      .*\\n|[ \\t]*\\n)+)`));
-  assert.ok(match, `page-mount has a ${method} method`);
-  return match[1];
-};
+const methodSource = (name) => sourceOf('page-mount', name);
 
 function mounted() {
   const listeners = {};

@@ -1,13 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { form, method, views } from './library.mjs';
 
-const library = readFileSync(new URL('../../tonk-core/assets/library/profile.yaml', import.meta.url), 'utf8');
-function method(element, name) {
-  const section = library.split(`element!: &${element}\n`)[1];
-  const source = section.split(`    ${name}: |\n`)[1].split(/\n    [^ ]|\n[^ ]/)[0];
-  return Function(`return (${source.trim()})`)();
-}
 function attributes(object = {}) {
   const values = new Map();
   return Object.assign(object, {
@@ -60,10 +54,11 @@ function bridge(outcome, { reject = false, ended = false } = {}) {
         cancel: async () => { cancelled++; },
       }) };
     },
-    transact: async command => {
+    invoke: async (command, record, options) => {
       calls++;
-      sent = command.claims[0].application.parameters;
-      assert.equal(sent.this, id, 'subscribe before dispatch with the same request ID');
+      sent = record;
+      assert.ok([':space/create', ':profile/rename'].includes(command), command);
+      assert.equal(options.this, id, 'subscribe before dispatch with the same request ID');
       if (reject) throw new Error('Transport failed');
     },
     navigate() {},
@@ -216,7 +211,7 @@ test('duplicate preserves a failed name, retries once, and opens the new row wit
   await f.pending();
   assert.equal(success.calls(), 1);
   assert.equal(success.sent().open, 'false');
-  assert.equal(success.sent().copyFrom, 'did:key:source');
+  assert.equal(success.sent()['copy-from'], 'did:key:source');
   assert.equal(success.sent().name, 'My copy');
   assert.equal(success.cancelled(), 1);
   assert.equal(f.error.textContent, '');
@@ -240,8 +235,8 @@ test('agent setup keeps focus on its toggle while opening and closing', () => {
   setup(hub, false);
   assert.equal(toggle.getAttribute('aria-expanded'), 'false');
   assert.equal(focus, 'toggle');
-  assert.match(library, /data-start-toggle aria-expanded="false" aria-controls="agent-setup"/);
-  assert.match(library, /id="agent-setup" data-start-sheet/);
+  assert.match(views, /:data-start-toggle ""\s+:aria-expanded "false"\s+:aria-controls "agent-setup"/);
+  assert.match(form('[:div {:id "agent-setup"'), /^\[:div \{:id "agent-setup" :data-start-sheet ""\}/);
 });
 
 test('creation clears the filter and focuses the expanded space without opening Sharing', () => {
@@ -259,4 +254,22 @@ test('creation clears the filter and focuses the expanded space without opening 
   const sheet = { querySelector: selector => selector === '[data-space-search]' ? search : row };
   return method('space-create', 'made')({ closest: () => sheet }, '/space/did:key:Library')
     .then(() => assert.deepEqual(events, ['', true, '.hub-toggle', 'visible']));
+});
+
+test('the hub counts no space once the last one is gone', () => {
+  const count = { textContent: '1' };
+  const [sort, search, create] = [{ disabled: false }, { disabled: false }, { disabled: false }];
+  const parts = { '[data-space-count]': count, '[data-space-sort]': sort, '[data-space-search]': search };
+  const display = attributes({ querySelector: () => null });
+  const sheet = attributes({
+    dataset: { list: 'ready' },
+    querySelector: selector => selector.endsWith('tonk-display') ? display : parts[selector],
+    querySelectorAll: () => [create],
+  });
+  display.setAttribute('data-state', 'empty');
+  method('hub-discover', 'list')({ querySelector: () => sheet });
+  assert.equal(count.textContent, '0');
+  assert.ok(sheet.hasAttribute('data-empty'));
+  assert.ok(sort.disabled && search.disabled);
+  assert.equal(create.disabled, false, 'a new space can still be made');
 });

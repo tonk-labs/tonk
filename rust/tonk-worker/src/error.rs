@@ -5,7 +5,6 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use serde::Serialize;
 use thiserror::Error;
-use tonk_analyzer::analyzer::AnalyzeError;
 
 /// Errors that can occur in the Tonk worker.
 #[derive(Error, Debug)]
@@ -76,16 +75,6 @@ pub enum TonkWorkerError {
         /// Source range in the submitted document, when known.
         range: Option<lsp_types::Range>,
     },
-}
-
-impl From<AnalyzeError> for TonkWorkerError {
-    fn from(error: AnalyzeError) -> Self {
-        Self::Analyze {
-            code: error.code().to_owned(),
-            message: error.kind.to_string(),
-            range: error.range,
-        }
-    }
 }
 
 /// Failure mode when assembling a repository from a

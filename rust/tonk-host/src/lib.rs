@@ -32,6 +32,8 @@
 pub mod error;
 /// Light/dark across the whole frame tree.
 pub mod theme;
+
+pub mod waits;
 // Target-independent — the `branch@repo` / `allow` grammar for the
 // routing attributes. Pure data + parsing, natively testable.
 pub mod location;
@@ -45,22 +47,47 @@ pub mod events {
     pub const QUERY: &str = "tonk-query";
     /// Write a structured `TransactRequest`.
     pub const CLAIM: &str = "tonk-claim";
-    /// Write a raw asserted-notation document.
+    /// Write a raw notation document.
     pub const EVALUATE: &str = "tonk-evaluate";
     /// Close a previously-opened subscription.
     pub const UNSUBSCRIBE: &str = "tonk-unsubscribe";
+    /// Have the worker draw a view, and keep it drawn: `detail.view` says
+    /// which. Frames reach the consumer's `draw` method.
+    pub const DRAW: &str = "tonk-draw";
+    /// Send an event of a drawn view back to the worker that keeps it.
+    pub const FIRE: &str = "tonk-fire";
+    /// Have the worker move what an earlier release wrote: `detail.choice`
+    /// says how. A person's choice, never the page's.
+    pub const MOVE: &str = "tonk-move";
+    /// Leave the account, as a person chose where it waits. No operation: the
+    /// page serves it and no bridge carries it, so no guest can sign out.
+    pub const SIGN_OUT: &str = "tonk-sign-out";
+    /// Leave events of a drawn view to be sent should the page go before it
+    /// sends them: `detail.events`, in place of what `detail.key` left before.
+    pub const LEAVE: &str = "tonk-leave";
     /// An undefined custom element rendered and needs registering.
     ///
-    /// Unlike the four operations, this one is dispatched by the
+    /// Unlike the operations, this one is dispatched by the
     /// element runtime rather than by a consumer, and carries
     /// `detail: { tag }`. It bubbles from the element that needs the
     /// definition so a handler can read routing context off its
     /// ancestors; whoever services it is installed once at bootstrap.
     pub const ELEMENT_NEEDED: &str = "tonk-element-needed";
 
-    /// All four operation event names. Consumer crates install the
+    /// Every operation's event name. Consumer crates install the
     /// depth annotator on this set.
-    pub const OPERATIONS: &[&str] = &[SUBSCRIBE, QUERY, CLAIM, EVALUATE];
+    pub const OPERATIONS: &[&str] = &[SUBSCRIBE, QUERY, CLAIM, EVALUATE, DRAW, FIRE, LEAVE, MOVE];
+}
+
+/// What a person chose for a space that waits to be moved to this release.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Move {
+    /// To convert what an earlier release wrote.
+    Convert,
+    /// To send the move once though the space is paused.
+    Send,
+    /// To leave the space as it is, and only read it.
+    Read,
 }
 
 // Wasm-only — the installed host, transport, and event-dispatch
@@ -122,6 +149,8 @@ pub mod sse;
 mod stream;
 #[cfg(target_arch = "wasm32")]
 mod url;
+#[cfg(target_arch = "wasm32")]
+pub mod will;
 
 #[cfg(target_arch = "wasm32")]
 pub use depth::{DepthAnnotator, install_depth_annotator};

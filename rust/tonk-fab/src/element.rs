@@ -6,7 +6,7 @@
 //! edge.
 //!
 //! It keeps the tag `<tonk-fab>` because that is the mount contract — the
-//! space route in `profile.yaml` renders `<tonk-fab with="main@profile:tonk"
+//! space route in `profile.clj` renders `<tonk-fab with="main@profile:tonk"
 //! space={id}>`, and the DID it passes addresses every subscription. The
 //! spec's standalone `tonk-fab` (a bare sync circle) is a documentation
 //! component with no product use, so the name is spent here on the thing that
@@ -921,7 +921,7 @@ fn finish_drag(this: &HtmlElement, pointer_id: i32) {
 /// Toggle sync pause for the active space.
 ///
 /// Dispatched routelessly through `window.tonk.transact`, so it lands on the
-/// profile context where `tonk:pause-sync` is defined and its handler reads
+/// profile context where `:tonk/pause-sync` is defined and its handler reads
 /// the target space out of the command. Nothing space-side is required, which
 /// is what keeps the affordance working on spaces seeded before it existed.
 fn dispatch_pause(this: &HtmlElement) {

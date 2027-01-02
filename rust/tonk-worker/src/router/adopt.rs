@@ -257,7 +257,7 @@ impl dialog_capability::Provider<tonk_schema::command::ReplicateSpace>
         command: tonk_schema::command::ReplicateSpace,
     ) -> tonk_schema::invocation::Outcome {
         use tonk_schema::invocation::{Done, Failure};
-        let space = command.space.0;
+        let space = command.space;
         let key = space.to_string();
         // A space may only ask for ITSELF; the profile may ask for any.
         if !self.may_target_space(&key) {
@@ -319,16 +319,48 @@ pub(crate) async fn mount_on_first_use(
 /// space that gets used — an upgrade lands with the SW upgrade rather
 /// than being re-verified on every load.
 #[derive(Default)]
-pub(crate) struct SeedUpgrades(std::sync::Mutex<std::collections::HashSet<String>>);
+pub(crate) struct SeedUpgrades {
+    checked: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Each space, or `None` for the profile, with the library that a newer
+    /// version of tonk gave it. A page that opens after that was found asks.
+    later: parking_lot::Mutex<std::collections::BTreeSet<(Option<String>, String)>>,
+}
 
 impl SeedUpgrades {
     /// Claim the once-per-instance check for `key`. `false` means some
     /// earlier request already claimed it.
     fn begin(&self, key: &str) -> bool {
-        self.0
+        self.checked
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(key.to_string())
+    }
+
+    /// Note whether `space`, or with `None` the profile, has a newer version's
+    /// library at `source`.
+    pub(crate) fn note_later(&self, space: Option<&str>, source: &str, later: bool) {
+        let library = (space.map(str::to_owned), source.to_owned());
+        let mut held = self.later.lock();
+        match later {
+            true => held.insert(library),
+            false => held.remove(&library),
+        };
+    }
+
+    /// What `space` has of a newer version's libraries is those at `sources`.
+    pub(crate) fn set_later(&self, space: &str, sources: &std::collections::BTreeSet<String>) {
+        let mut held = self.later.lock();
+        held.retain(|(of, _)| of.as_deref() != Some(space));
+        let sources = sources.iter();
+        held.extend(sources.map(|source| (Some(space.to_owned()), source.clone())));
+    }
+
+    /// Each space, or `None` for the profile, that has the library of a newer
+    /// version of tonk.
+    #[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
+    pub(crate) fn later(&self) -> std::collections::BTreeSet<Option<String>> {
+        let held = self.later.lock();
+        held.iter().map(|(space, _)| space.clone()).collect()
     }
 }
 
@@ -705,7 +737,12 @@ pub(crate) async fn reconcile_account_spaces(tonk: &TonkState) {
         match super::repository::attach_account_remote_if_local(tonk, &key, remote).await {
             Ok(true) => {
                 log!("space reconcile: attached account remote to local space '{subject}'");
-                tonk.sync_queue.mark_dirty(&key, js_sys::Date::now());
+                // The command that made the space connects it too, and may be
+                // sending it already. What that sync leaves unsent, its watch
+                // finds when it begins.
+                if !tonk.sync_queue.is_syncing(&key) {
+                    tonk.sync_queue.mark_dirty(&key, js_sys::Date::now());
+                }
             }
             Ok(false) => {}
             Err(error) => log!("space reconcile: attach account remote to '{subject}': {error}"),
@@ -769,7 +806,8 @@ mod tests {
             .await
             .expect("profile main acquires");
         let in_flight: Vec<tonk_schema::SpaceReplicating> = main
-            .handle()
+            .state
+            .stack()
             .query()
             .select(Query::<tonk_schema::SpaceReplicating> {
                 this: Term::var("this"),
@@ -1427,7 +1465,7 @@ mod tests {
         assert!(ensure_space_mounted(&tonk, suffix).await.unwrap());
     }
 
-    /// A page's `tonk:load` site stamp travels the transact route, so a
+    /// A page's `:tonk/load` site stamp travels the transact route, so a
     /// directory-listed space this device has not pulled must mount there
     /// too, before the stamp acquires the branch. It did not: the stamp
     /// found no branch and gave up silently, the guest's first query
@@ -1559,8 +1597,9 @@ mod tests {
             }),
             None,
             None,
+            None,
             axum::http::HeaderMap::new(),
-            axum::body::Bytes::from_static(b"concept:\n"),
+            axum::body::Bytes::from_static(b"(concept :replica/subject :the dialog.replica/subject :as entity)\n(select (?replica :replica/subject ?space))"),
         )
         .await;
         assert!(
@@ -1996,9 +2035,7 @@ mod native_tests {
         );
         let command = tonk_schema::command::ReplicateSpace {
             this: "id:replicate".parse().unwrap(),
-            space: tonk_schema::domain::command::current::replicate_space::Space(
-                target.parse().unwrap(),
-            ),
+            space: target.parse().unwrap(),
         };
         let outcome = dialog_capability::Provider::<tonk_schema::command::ReplicateSpace>::execute(
             &env, command,

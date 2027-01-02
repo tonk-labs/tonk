@@ -149,31 +149,13 @@
           return node;
         }
 
-        // Card content is often JSON text such as {"markdown": "..."}.
-        function value(raw) {
-          if (typeof raw === 'string') {
-            const trimmed = raw.trim();
-            if (trimmed.startsWith('{')) {
-              try {
-                const parsed = JSON.parse(trimmed);
-                if (typeof parsed.markdown === 'string') return el('div', { class: 'doc' }, parsed.markdown || '(empty)');
-                if (typeof parsed.content === 'string') return el('div', { class: 'doc' }, parsed.content || '(empty)');
-                return el('div', { class: 'json' }, JSON.stringify(parsed, null, 2));
-              } catch (_) {}
-            }
-            return el('span', {}, raw);
-          }
-          if (raw && typeof raw === 'object') return el('div', { class: 'json' }, JSON.stringify(raw, null, 2));
-          return el('span', {}, String(raw));
-        }
-
         const fingerprint = (result) => JSON.stringify(result);
 
         function render(matches, truncated, previous) {
           const view = $('view');
           view.replaceChildren();
           const groups = Array.isArray(matches) ? matches : [];
-          const total = groups.reduce((n, g) => n + ((g.results && g.results.length) || 0), 0);
+          const total = groups.reduce((n, g) => n + ((g.results && g.results.length) || 0) + (g.error ? 1 : 0), 0);
           if (!total) {
             view.append(el('p', { class: 'empty' }, 'No results.'));
             return;
@@ -184,15 +166,10 @@
             const section = el('section', { class: 'group' }, [
               el('h2', { class: 'label' }, `${group.label} · ${(group.results || []).length}`),
             ]);
+            if (group.error) section.append(el('p', { class: 'note' }, `Not answered: ${group.error}`));
             for (const result of group.results || []) {
               const card = el('article', { class: 'card' });
-              if (result.this) card.append(el('div', { class: 'this' }, result.this));
-              const fields = Object.entries(result.fields || {});
-              if (fields.length) {
-                const list = el('dl');
-                for (const [name, raw] of fields) list.append(el('dt', {}, name), el('dd', {}, value(raw)));
-                card.append(list);
-              }
+              card.append(el('div', { class: 'row' }, result.text));
               const print = fingerprint(result);
               now.push(print);
               if (previous && !before.has(print)) {

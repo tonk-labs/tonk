@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
-# Render the agent-invite prompt exactly as the product would: extract
-# the <pre class="agent-prompt__pre"> body from core.yaml's
-# id:agent-invite/prompt view and fill its template fields from a real
-# minted invite. Copy edits in core.yaml are automatically under test —
-# there is no frozen prompt.
+# Render the agent-invite prompt exactly as the product would: take the text
+# the "copy prompt" button copies out of the views of the library
+# (:agent-invite-view/ui in views.clj) and fill it from a real minted invite.
+# Copy edits there are automatically under test — there is no frozen prompt.
 #
 # Usage: prompt.sh --invite-url <url> --name <label>
 # Env: ROOT
 set -euo pipefail
 
 ROOT="${ROOT:?}"
-CORE_YAML="$ROOT/rust/tonk-core/assets/library/core.yaml"
+VIEWS="$ROOT/rust/tonk-core/assets/library/views.clj"
 INVITE_URL="" NAME="bench"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -22,39 +21,30 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$INVITE_URL" ] || { echo "prompt: --invite-url required" >&2; exit 2; }
 
-# Escape chars special to bash pattern-substitution REPLACEMENT text:
-# an unescaped `&` back-references the match, and `\` is an escape.
-psub_escape() { printf '%s' "$1" | sed 's/[\\&]/\\&/g'; }
+INVITE_URL="$INVITE_URL" NAME="$NAME" python3 - "$VIEWS" <<'PY'
+import os, re, sys
 
-# Extract the <pre> body: start at the opening tag (dropping the tag
-# itself), stop at </pre>. Then strip the 4-space YAML block indent and
-# unescape the HTML entities the template carries.
-raw="$(awk '
-  /<pre class="agent-prompt__pre">/ { f=1; sub(/.*<pre class="agent-prompt__pre">/, ""); print; next }
-  f && /<\/pre>/ { sub(/<\/pre>.*/, ""); print; exit }
-  f { print }
-' "$CORE_YAML" | sed -e 's/^    //' -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&quot;/"/g' -e 's/&amp;/\&/g')"
-
-[ -n "$raw" ] || { echo "prompt: extraction from $CORE_YAML came up empty — did the agent-prompt view template change shape?" >&2; exit 1; }
-
-# Fill the template. The join URL is the single `{link}` model field;
-# replace it whole with the real minted invite URL. Use escaped copies
-# as the replacement text so a literal `&` (e.g. a synced repo's
-# `&remote=`) isn't treated as a back-reference to the matched pattern.
-esc_url="$(psub_escape "$INVITE_URL")"
-esc_name="$(psub_escape "$NAME")"
-filled="$raw"
-filled="${filled//\{link\}/$esc_url}"
-filled="${filled//\{name\}/$esc_name}"
-filled="${filled//\{dom.host\/data-page\}/this repo}"
-
-# Self-check: no unfilled placeholders may survive; the join command
-# must be present. Fail loudly — a silently wrong prompt poisons runs.
-if printf '%s' "$filled" | grep -qE '\{(access|remote|code|name|dom\.host)' ; then
-  echo "prompt: unfilled placeholder survived:" >&2
-  printf '%s\n' "$filled" | grep -nE '\{' >&2
-  exit 1
-fi
-printf '%s' "$filled" | grep -q "@tonk/cli join" || { echo "prompt: no 'npx @tonk/cli join' in rendered prompt" >&2; exit 1; }
-
-printf '%s\n' "$filled"
+views = sys.argv[1]
+text = open(views, encoding="utf-8").read()
+# The button's value: a vector of strings and of the variables put between them.
+STRING = r'"(?:[^"\\]|\\.)*"'
+button = re.search(
+    r"\[:wa-copy-button \{[^\[]*:value \[((?:\s*(?:" + STRING + r"|\?[\w-]+))+)\s*\]", text
+)
+if not button:
+    sys.exit(f"prompt: no text of the copy button in {views}: did the view change shape?")
+known = {"?name": os.environ["NAME"], "?link": os.environ["INVITE_URL"]}
+escapes = {"n": "\n", "t": "\t", "r": "\r"}
+prompt = ""
+for part in re.findall(STRING + r"|\?[\w-]+", button.group(1)):
+    if part.startswith("?"):
+        # A silently wrong prompt poisons runs.
+        if part not in known:
+            sys.exit(f"prompt: the view fills in {part}, which this script does not know")
+        prompt += known[part]
+    else:
+        prompt += re.sub(r"\\(.)", lambda m: escapes.get(m[1], m[1]), part[1:-1], flags=re.S)
+if "@tonk/cli join" not in prompt:
+    sys.exit("prompt: no 'npx @tonk/cli join' in the rendered prompt")
+print(prompt)
+PY

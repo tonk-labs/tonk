@@ -206,7 +206,12 @@ test('oversized evaluate response fails once without replaying the write', async
   const { client } = await connect(app);
   try {
     await assert.rejects(
-      client.callTool({ name: 'tonk_evaluate', arguments: { document: 'book:\n' } }),
+      client.callTool({
+        name: 'tonk_evaluate',
+        arguments: {
+          document: '(select (:memory claim-one {:the :demo.book/title :of ?book :is ?title}))',
+        },
+      }),
     );
     assert.equal(writes, 1);
   } finally {
@@ -257,7 +262,12 @@ test(
           jsonrpc: '2.0',
           id: 1,
           method: 'tools/call',
-          params: { name: 'tonk_evaluate', arguments: { document: 'book:\n' } },
+          params: {
+            name: 'tonk_evaluate',
+            arguments: {
+              document: '(select (:memory claim-one {:the :demo.book/title :of ?book :is ?title}))',
+            },
+          },
         }),
       }),
     );

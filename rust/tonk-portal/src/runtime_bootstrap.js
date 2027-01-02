@@ -182,7 +182,7 @@
       // boot payload at all, not even a shell. Unlike tonk-prose/tonk-table
       // — whose builds split a tiny registration shell from a heavy core —
       // `tonk-code.js` IS the element definition, so there is nothing cheap
-      // to register up front. The whole ~659 kB graph (main + dialog-yaml
+      // to register up front. The whole ~659 kB graph (main + dialog
       // pack + shared chunks) crosses the boundary only once something that
       // needs it appears in the DOM.
       //

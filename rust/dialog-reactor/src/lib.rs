@@ -18,6 +18,8 @@
 
 // Tests commit with the one-step publish, which fails on a lost race:
 // a test's branch has no other writer to lose one to.
+// A command's future holds those of the repository, deeper than the default.
+#![cfg_attr(test, recursion_limit = "256")]
 #![cfg_attr(test, allow(deprecated))]
 
 use std::collections::HashMap;
@@ -34,31 +36,39 @@ mod error;
 mod export;
 mod formula;
 mod import;
+pub mod installs;
 pub mod intent;
 pub use intent::{Interpretation, interpret};
+mod moving;
 mod overlay;
 mod pull;
 mod push;
 mod query;
+pub mod refusal;
 mod repository;
 mod subscribe;
 mod subscription;
 mod transaction;
+pub mod trial;
 
 pub use branch::{
-    BranchReference, BranchSession, BranchState, DeliveryHold, ProfileUpgrade, Upgraded, migrate,
+    BranchReference, BranchSession, BranchState, DeliveryHold, ProfileUpgrade, Step, Waiting,
+    migrate,
 };
-pub use command::{Decode, Migrated, control, decode_concept, facts_entity};
+pub use command::control;
 pub use env::{
     BranchOpenProvider, CommitProvider, GetPutProvider, LoadProvider, PullProvider, PushProvider,
     SelectProvider, SettleProvider,
 };
 pub use error::ReactorError;
+pub use moving::before::is_kept;
+pub use moving::{Libraries, MoveProvider};
+pub use tonk_migration::Report;
 // `PendingSubscription` is declared in this module; re-exported here for
 // symmetry with the other public reactor types.
 pub use export::{Export, ExportError};
 pub use formula::FormulaError;
-pub use import::{Import, ImportError};
+pub use import::{ExportRefused, Import, ImportError, admits_export};
 pub use overlay::{OverlayBuilder, OverlaySnapshot, OverlayWrite};
 pub use pull::Pull;
 pub use push::Push;
@@ -80,6 +90,9 @@ pub struct Reactor {
     /// The key the profile's own repository is cached and named under:
     /// the profile's DID.
     profile_key: String,
+    /// Where the libraries that go in the place of an earlier release's are
+    /// read from.
+    libraries: Arc<dyn Libraries>,
     /// Serializes every subscription registration/adoption with terminal
     /// shutdown. Once closed, the gate never reopens: a registration that
     /// wins the lock is guaranteed to be drained by the following shutdown,
@@ -164,10 +177,23 @@ impl Reactor {
         Self {
             profile_key: profile.did().to_string(),
             profile,
+            libraries: Arc::new(moving::NoLibraries),
             subscription_lifecycle: SubscriptionLifecycle::new(),
             repos: RwLock::new(HashMap::new()),
             pending_subscriptions: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// This reactor, reading from `libraries` what goes in the place of a
+    /// library an earlier release installed. Without them no branch that holds
+    /// such a library is moved, and so none is written to.
+    pub fn with_libraries(mut self, libraries: Arc<dyn Libraries>) -> Self {
+        self.libraries = libraries;
+        self
+    }
+
+    pub(crate) fn libraries(&self) -> &dyn Libraries {
+        &*self.libraries
     }
 
     /// Register a subscription to `query` against a branch that does not
@@ -350,7 +376,7 @@ impl Reactor {
     /// [`Branch::refresh`](dialog_repository::Branch::refresh)
     /// re-resolves the head and upstream cells from durable storage IN
     /// PLACE on the cached handle, so everything hanging off it — the
-    /// session overlay (a tab's `tonk:site` stamp, sync status), the
+    /// session overlay (a tab's `:tonk/site` stamp, sync status), the
     /// registered subscriptions, the warm tree caches — survives
     /// untouched. An earlier version opened a fresh handle and swapped
     /// it into the cache; the swap adopted subscriptions but silently
@@ -441,6 +467,21 @@ impl Reactor {
             .filter(|key| key.as_str() != self.profile_key)
             .cloned()
             .collect()
+    }
+
+    /// The cached branches, each as the key of its repository and its name, to
+    /// which something was brought that nobody has looked through for what an
+    /// earlier release wrote ([`BranchReference::convert_late`]).
+    pub fn unlooked(&self) -> Vec<(String, String)> {
+        let mut unlooked = Vec::new();
+        for (repo, state) in self.repos.read().iter() {
+            for (branch, state) in state.branches().read().iter() {
+                if state.is_unlooked() {
+                    unlooked.push((repo.clone(), branch.clone()));
+                }
+            }
+        }
+        unlooked
     }
 
     /// Borrow the cache map. Public so the chain handles

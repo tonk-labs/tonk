@@ -31,14 +31,13 @@ helpers = ["dep:tower"]
 # Keep every space in memory instead of IndexedDB/OPFS on wasm, so the
 # worker runs where those do not exist (a Cloudflare Worker). No effect on
 # native builds. Exposes `hosted`.
-volatile-storage = []
+volatile-storage = ["dep:tonk-render"]
 # A server-side writer has no browser asset directory and must publish all
 # command effects before releasing its write lock and answering the MCP call.
-hosted-writer = ["volatile-storage", "dep:tonk-library"]
+hosted-writer = ["volatile-storage"]
 
 [dependencies]
 anyhow = { workspace = true }
-serde_yaml = { workspace = true }
 sha2_0_10 = { workspace = true }
 async-trait = { workspace = true }
 axum = { workspace = true, features = ["json", "macros", "query"] }
@@ -49,14 +48,15 @@ bytes = { workspace = true }
 parking_lot = { workspace = true }
 tonk-handler-macros = { workspace = true }
 bs58 = { workspace = true }
-console_error_panic_hook = { workspace = true }
 dialog-capability = { workspace = true }
 dialog-common = { workspace = true }
 dialog-corpus = { workspace = true }
+dialog-notation = { workspace = true }
 dialog-reactor = { workspace = true }
 dialog-credentials = { workspace = true }
 dialog-csv = { workspace = true }
 dialog-effects = { workspace = true }
+dialog-html = { workspace = true, features = ["wire"] }
 dialog-peer = { workspace = true }
 dialog-query = { workspace = true }
 dialog-remote-ucan-s3 = { workspace = true }
@@ -85,18 +85,17 @@ tokio = { workspace = true }
 tokio-stream = { workspace = true, features = ["sync"] }
 tonk-account = { workspace = true }
 tonk-analytics = { workspace = true }
-tonk-analyzer = { workspace = true }
 tonk-common = { workspace = true }
-tonk-evaluator = { workspace = true }
 tonk-identity = { workspace = true }
 getrandom = { workspace = true }
 zeroize = { workspace = true }
 tonk-invite = { workspace = true }
 tonk-language-server = { workspace = true }
-tonk-notation = { workspace = true }
-tonk-render = { workspace = true }
-tonk-router = { workspace = true }
+tonk-render = { workspace = true, optional = true }
 tonk-schema = { workspace = true }
+tonk-document = { workspace = true }
+tonk-library = { workspace = true }
+tonk-library-facts = { workspace = true }
 tonk-worker-api = { workspace = true }
 tower-service = { workspace = true }
 tower = { workspace = true, optional = true }
@@ -148,33 +147,28 @@ web-time = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqwest = { workspace = true }
-# The files library documents include, compiled in: a native worker seeds
-# the library from compiled-in copies, with no served `/library/` to
-# fetch from.
-tonk-library = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-tonk-library = { workspace = true, optional = true }
 getrandom = { workspace = true, features = ["wasm_js"] }
 getrandom_0_3 = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 axum = { workspace = true, features = ["tokio", "http1"] }
+ruzstd = { workspace = true }
 
 [dev-dependencies]
-# Wasm unit tests run outside a service worker, so there is no served
-# `/library/` for a library document's `!include` to fetch: they read the
-# compiled-in copies, as a native worker does.
-tonk-library = { workspace = true }
-tonk-template = { workspace = true }
 anyhow = { workspace = true }
 dialog-common = { workspace = true, features = ["helpers"] }
+dialog-notation = { workspace = true }
 dialog-peer = { workspace = true, features = ["helpers"] }
+dialog-reactor = { workspace = true, features = ["helpers"] }
 dialog-repository = { workspace = true, features = ["helpers"] }
 rand = { workspace = true }
 tonk-access-service = { workspace = true, features = ["helpers"] }
 tonk-fab = { path = "../tonk-fab" }
 tonk-inspector = { workspace = true }
+tonk-migration = { workspace = true, features = ["helpers"] }
+tonk-render = { workspace = true }
 tower = { workspace = true }
 wasm-bindgen-test = { workspace = true }
 

@@ -1,6 +1,6 @@
 # tonk
 
-A local-first CLI for reading and writing tonk facts via asserted-notation.
+A local-first CLI for reading and writing tonk facts via Dialog notation.
 
 `tonk` is the headless companion to tonk-ui, without a browser: it operates on
 the selected **space** — a named fact store resolved through a central
@@ -31,18 +31,18 @@ tonk join 'TOOL_LINK'
 tonk invite
 
 # Evaluate a notation document: inline, from a file, or piped.
-tonk eval -c 'person:'
-tonk eval ./doc.notation
-tonk eval interactive.notation --home todo # install the document and replace the home atomically
-cat doc.notation | tonk eval -
-tonk eval -c 'person:' --json --quiet
+tonk eval -c '(select (:memory claim-one {:the :xyz.tonk.repo/name :of ?repo :is ?name}))'
+tonk eval ./doc.clj
+tonk eval interactive.clj --home todo # install the document and replace the home atomically
+cat doc.clj | tonk eval -
+tonk eval -c '(select (:memory claim-one {:the :xyz.tonk.repo/name :of ?repo :is ?name}))' --json --quiet
 
 # Inspect the branch.
 tonk show         # every named field + concept as re-submittable notation
 tonk concept      # concepts this space defines
-tonk view         # entities with a template claim
+tonk view         # inspect installed views
 tonk blob         # ingested blobs
-tonk help         # baked-in asserted-notation reference (also: help notation|views|all)
+tonk help         # baked-in Dialog notation reference (also: help notation|views|all)
 
 # Argument-based data verbs — a constrained front-end over `eval`.
 # Dialog vocabulary: you assert claims and retract them. A retraction
@@ -65,9 +65,7 @@ tonk branch                                 # active branch marked with *
 tonk switch main                            # return to the preserved branch
 
 # Authoring — schema, views, and the space home.
-tonk concept add habit --field name:text:one  # anchored concept + typed fields
-tonk view add habit --template '<b>{name}</b>'  # declarative view (auto-surfaces an unset home)
-tonk view add habit --kind directory --template-file habit.html --home
+tonk concept add habit --field name:text:one  # define a typed field
 tonk space home habit                         # put habit's directory on the space home
 
 # CSV transfer over the active branch.
@@ -89,10 +87,7 @@ tonk invite --no-remote        # embed none; the claimer wires an upstream by ha
 tonk join 'TOOL_LINK'           # scoped tool access; no CLI login or browser flow
 ```
 
-`view add` authors `detail` by default; `--kind` also accepts `directory`,
-`label`, and `title`. A first detail or directory view auto-surfaces only while
-the home is blank. `--home` is explicit replacement authority: it installs the
-view and replaces the prior home with this one concept in the same transaction.
+Use `tonk help views` to write a `view/html` rule. Replacing the home requires explicit authorization.
 
 `restore --revision <VERSION>` creates a new branch at the exact saved revision
 and switches this device to it. It uses Dialog's native branch creation and
@@ -185,10 +180,9 @@ one).
 ### The eval pipeline
 
 `tonk eval` resolves its source (inline `-c`, a path, `-` or piped stdin),
-opens the site, and drives `tonk_evaluator::evaluate` against the `main`
-branch's transaction. The evaluator analyzes the notation, runs the synthesized
-queries, stages mutations, and fires installed effects, yielding a transaction
-that tonk commits. The response is rendered as YAML notation (default) or JSON;
+opens the site, and runs the document with `tonk-document` against the
+active branch. It checks the notation, answers the questions, and stages the writes
+and what the installed rules write for them, all in one commit. Use `--json` for a structured response.
 `--quiet` drops the matches section and emits only the envelope. Exit codes are
 distinct per failure stage (`ParseError`, `AnalyzeError`, `CommitError`,
 `IoError`) so agent harnesses can branch without parsing stderr.
@@ -236,15 +230,15 @@ but invitation minting fails with an explicit configuration error.
 
 ## Built on
 
-`tonk` drives documents through `tonk-evaluator` (analyze → compile → evaluate),
-parses with `tonk-notation`, reads schema types from `tonk-schema`, builds
+`tonk` runs documents through `tonk-document`, which reads them with
+`dialog-notation`, reads schema types from `tonk-schema`, builds
 invites with `tonk-invite`, and talks to dialog repositories, storage, UCAN
 credentials, and the UCAN-S3 remote through the `dialog-*` crates.
 
 ### Connect a tool
 
 `tonk join 'TOOL_LINK' [--name NAME]` accepts supported scoped tool links from
-the browser's **connect a tool** action. It imports the invitation's identity
+the browser's **connect agent** action. It imports the invitation's identity
 and space grants without CLI login, browser approval, or account selection.
 The tool receives only the signed space scopes in the link; association with
 the issuing account does not grant account authority or create a human member.

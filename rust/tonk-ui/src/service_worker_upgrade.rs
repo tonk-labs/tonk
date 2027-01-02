@@ -280,7 +280,7 @@ pub(crate) mod tests {
 
         let mut probes = BTreeMap::new();
         let profile_library = assets
-            .get("/library/profile.yaml")
+            .get("/library/profile.clj")
             .and_then(Value::as_str)
             .ok_or_else(|| anyhow!("asset manifest has no profile library digest"))?
             .to_owned();
@@ -683,26 +683,90 @@ pub(crate) mod tests {
         }
     }
 
+    /// Make the worker at `path` one that holds another profile library than
+    /// the build's: what the build read of the library is in the worker's own
+    /// data (`tonk-library-facts`), beside the version of the text it was read
+    /// from. Facts that don't read are passed over for the text the worker is
+    /// served, as every worker before them did, and the version is made that
+    /// of `held` in place of `shipped`, so each generation installs its own
+    /// library under its own version. It is made a minute earlier too, for only
+    /// a later library takes the place of another.
+    fn hold_library_text(path: &Path, shipped: &str, held: &str) -> Result<()> {
+        // `tonk_library_facts::rows::Rows` as DAG-CBOR: two fields, `facts`
+        // the first.
+        const FACTS: &[u8] = b"\xa2efacts";
+        const PASSED_OVER: &[u8] = b"\xa2eFACTS";
+        fn replace(bytes: &mut [u8], from: &[u8], to: &[u8]) -> usize {
+            assert_eq!(from.len(), to.len(), "the data keeps its place");
+            let mut found = 0;
+            for at in 0..=bytes.len().saturating_sub(from.len()) {
+                if bytes[at..].starts_with(from) {
+                    bytes[at..at + to.len()].copy_from_slice(to);
+                    found += 1;
+                }
+            }
+            found
+        }
+        let version = |text: &str| format!("seed:{}", blake3::hash(text.as_bytes()).to_hex());
+
+        let mut worker = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
+        ensure!(
+            replace(&mut worker, FACTS, PASSED_OVER) > 0,
+            "the worker carries no facts of a library: a debug build reads the \
+             library from its server, so build with `trunk build --release` for this test"
+        );
+        let versions = replace(
+            &mut worker,
+            version(shipped).as_bytes(),
+            version(held).as_bytes(),
+        );
+        ensure!(
+            versions == 1,
+            "the worker names the version of its profile library {versions} times"
+        );
+        // `made:` and the seconds since 1970 (`tonk_library::made`).
+        let made: Vec<_> = worker
+            .windows(15)
+            .filter(|at| at.starts_with(b"made:") && at[5..].iter().all(u8::is_ascii_digit))
+            .map(<[u8]>::to_vec)
+            .collect();
+        let [made] = &made[..] else {
+            anyhow::bail!(
+                "the worker says {} times when its library was made",
+                made.len()
+            );
+        };
+        let seconds: u64 = std::str::from_utf8(&made[5..])?.parse()?;
+        let earlier = format!("made:{}", seconds - 60);
+        ensure!(replace(&mut worker, made, earlier.as_bytes()) == 1);
+        std::fs::write(path, worker).with_context(|| format!("write {}", path.display()))
+    }
+
     pub(crate) fn prepare_profile_library_generations(
         env: &TestEnvironment,
     ) -> Result<(GenerationContract, GenerationContract)> {
         let (_, generation_b) = prepare_second_generation(env)?;
         let generation_a_root = env.deployment_root.join("generation-a");
-        let profile_library = generation_a_root.join("library/profile.yaml");
+        let profile_library = generation_a_root.join("library/profile.clj");
         let current = std::fs::read_to_string(&profile_library)
             .with_context(|| format!("read {}", profile_library.display()))?;
-        let marker = "data-spaces-view aria-label=\"spaces\">";
-        // The sentence is reduced from profile.yaml at eff85b2ab^, the last
+        let marker = "[:hub-discover {:data-spaces-view \"\" :collection \"spaces\"}";
+        // The sentence is that of the library at eff85b2ab^, the last
         // revision before that historical empty-state row was removed.
         let historical = current.replacen(
             marker,
-            &format!("{marker}\n          <div class=\"sempty\">no spaces yet</div>"),
+            &format!("{marker}\n[:div {{:class \"sempty\"}} \"no spaces yet\"]"),
             1,
         );
         ensure!(
             historical != current,
             "the historical profile-library fixture must differ"
         );
+        hold_library_text(
+            &generation_a_root.join("worker_bg.wasm"),
+            &current,
+            &historical,
+        )?;
         std::fs::write(&profile_library, historical)
             .with_context(|| format!("write {}", profile_library.display()))?;
         stamp_generation(&generation_a_root)?;
@@ -1000,7 +1064,7 @@ pub(crate) mod tests {
                     const cache = await caches.open(cacheName);
                     const keys = await cache.keys();
                     const request = keys.find(key =>
-                        new URL(key.url).pathname === "/library/profile.yaml"
+                        new URL(key.url).pathname === "/library/profile.clj"
                     );
                     const response = request ? await cache.match(request) : null;
                     if (!response) {
@@ -1434,6 +1498,262 @@ pub(crate) mod tests {
         assert_eq!(sentinels["cache"], "preserved", "{sentinels}");
 
         driver.quit().await?;
+        Ok(())
+    }
+
+    /// Minimal HTTP/1.1 static server over `root` with a live bytes-per-second
+    /// throttle (`0` = unthrottled) so both page and service-worker fetches see
+    /// the same slow link.
+    async fn spawn_throttled_static_server(
+        root: std::path::PathBuf,
+        bytes_per_sec: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    ) -> Result<(u16, tokio::task::JoinHandle<()>)> {
+        use std::sync::atomic::Ordering;
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+        let port = listener.local_addr()?.port();
+        let handle = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let root = root.clone();
+                let bytes_per_sec = bytes_per_sec.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let Ok(n) = stream.read(&mut buf).await else {
+                        return;
+                    };
+                    let request = String::from_utf8_lossy(&buf[..n]);
+                    let mut parts = request
+                        .lines()
+                        .next()
+                        .unwrap_or_default()
+                        .split_whitespace();
+                    let method = parts.next().unwrap_or("");
+                    let raw_target = parts.next().unwrap_or("/");
+                    if method != "GET" && method != "HEAD" {
+                        let _ = stream
+                            .write_all(b"HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+                            .await;
+                        return;
+                    }
+                    let path_only = raw_target.split('?').next().unwrap_or("/");
+                    let rel = path_only.trim_start_matches('/');
+                    let mut file_path = if rel.is_empty() {
+                        root.join("index.html")
+                    } else {
+                        root.join(rel)
+                    };
+                    if file_path.is_dir() {
+                        file_path = file_path.join("index.html");
+                    }
+                    let Ok(body) = std::fs::read(&file_path) else {
+                        let _ = stream
+                            .write_all(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+                            .await;
+                        return;
+                    };
+                    let content_type = match file_path.extension().and_then(|ext| ext.to_str()) {
+                        Some("html") => "text/html; charset=utf-8",
+                        Some("js" | "mjs") => "application/javascript; charset=utf-8",
+                        Some("css") => "text/css; charset=utf-8",
+                        Some("wasm") => "application/wasm",
+                        Some("json") => "application/json; charset=utf-8",
+                        Some("svg") => "image/svg+xml",
+                        Some("png") => "image/png",
+                        Some("woff2") => "font/woff2",
+                        Some("otf") => "font/otf",
+                        Some("ttf") => "font/ttf",
+                        Some("clj" | "yaml") => "text/plain; charset=utf-8",
+                        _ => "application/octet-stream",
+                    };
+                    let no_store = matches!(
+                        file_path.file_name().and_then(|name| name.to_str()),
+                        Some(
+                            "service_worker.js"
+                                | "asset-manifest.json"
+                                | "index.html"
+                                | "version.json"
+                        )
+                    );
+                    let cache_header = if no_store {
+                        "Cache-Control: no-store\r\n"
+                    } else {
+                        ""
+                    };
+                    let header = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n{cache_header}Connection: close\r\n\r\n",
+                        body.len()
+                    );
+                    if stream.write_all(header.as_bytes()).await.is_err() || method == "HEAD" {
+                        return;
+                    }
+                    let bps = bytes_per_sec.load(Ordering::Relaxed);
+                    if bps == 0 {
+                        let _ = stream.write_all(&body).await;
+                        return;
+                    }
+                    let chunk_size = (bps / 10).max(16_384);
+                    for chunk in body.chunks(chunk_size) {
+                        if stream.write_all(chunk).await.is_err() {
+                            return;
+                        }
+                        let bps_now = bytes_per_sec.load(Ordering::Relaxed);
+                        if bps_now > 0 {
+                            let delay_ms = ((chunk.len() as u64) * 1000).div_ceil(bps_now as u64);
+                            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                        }
+                    }
+                });
+            }
+        });
+        Ok((port, handle))
+    }
+
+    #[dialog_common::test]
+    async fn it_recovers_from_a_deploy_during_first_visit(env: TestEnvironment) -> Result<()> {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let generation_a_dir = env.deployment_root.join("generation-a");
+        let generation_b_dir = env.deployment_root.join("generation-b");
+        instrument_generation_documents(&generation_a_dir)?;
+        stamp_generation(&generation_a_dir)?;
+        let generation_a = generation_contract(&generation_a_dir)?;
+
+        copy_artifact_tree(&generation_a_dir, &generation_b_dir)?;
+        writeln!(
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(generation_b_dir.join("index.html"))?,
+            "<!-- first-visit deploy b -->"
+        )?;
+        stamp_generation(&generation_b_dir)?;
+        let generation_b = generation_contract(&generation_b_dir)?;
+        ensure!(
+            generation_a.build != generation_b.build,
+            "A and B must have distinct build ids"
+        );
+
+        let bytes_per_sec = Arc::new(AtomicUsize::new(0));
+        let (port, server_handle) = spawn_throttled_static_server(
+            env.deployment_root.join("current"),
+            bytes_per_sec.clone(),
+        )
+        .await?;
+        let origin = format!("http://localhost:{port}/");
+
+        let driver = env.driver().await?;
+        let test_result: Result<()> = async {
+            driver.goto(&origin).await?;
+
+            // Wait only for first-visit bootstrap control: generation A has
+            // pinned its runtime wasm (`TONK_RUNTIME_A`) and has not adopted an
+            // offline shell (`TONK_SHELL_A`) yet.
+            let runtime_a = format!("TONK_RUNTIME_{}", generation_a.build);
+            let shell_a = format!("TONK_SHELL_{}", generation_a.build);
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+            loop {
+                let state = driver
+                    .execute_async(
+                        r#"
+                        const done = arguments[arguments.length - 1];
+                        caches.keys()
+                            .then(cacheNames => done({
+                                controlled: !!navigator.serviceWorker.controller,
+                                cacheNames,
+                            }))
+                            .catch(error => done({ error: String(error) }));
+                        "#,
+                        vec![],
+                    )
+                    .await?
+                    .json()
+                    .clone();
+                let caches = state["cacheNames"].as_array();
+                if state["controlled"] == true
+                    && caches.is_some_and(|names| {
+                        names.iter().any(|name| name.as_str() == Some(runtime_a.as_str()))
+                    })
+                {
+                    ensure!(
+                        caches.is_some_and(|names| {
+                            names.iter().all(|name| name.as_str() != Some(shell_a.as_str()))
+                        }),
+                        "expected first-visit incumbent without an adopted shell: {state}"
+                    );
+                    break;
+                }
+                ensure!(
+                    tokio::time::Instant::now() < deadline,
+                    "timed out waiting for first-visit bootstrap control: {state}"
+                );
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+
+            // A deploy lands before generation A adopts its offline graph, on a
+            // slow link (1.6 Mbit/s = 200 KB/s, matching #2805) where
+            // downloading the full offline graph during install exceeds the
+            // recovery page's 30 s stall timeout.
+            promote_second_generation(&env)?;
+            bytes_per_sec.store(200_000, Ordering::Relaxed);
+            driver.refresh().await?;
+
+            let recovery_deadline = tokio::time::Instant::now() + Duration::from_secs(45);
+            loop {
+                let state = driver
+                    .execute(
+                        r##"
+                        return {
+                            documentBuild: document.querySelector('meta[name="tonk-worker-build"]')?.content || null,
+                            controlled: !!navigator.serviceWorker.controller,
+                            mounted: !!document.querySelector("#tonk-root, tonk-site, tonk-account, tonk-activate"),
+                            text: (document.body?.innerText || "").slice(0, 200),
+                        };
+                        "##,
+                        vec![],
+                    )
+                    .await?
+                    .json()
+                    .clone();
+                if state["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("could not switch to a complete current version"))
+                {
+                    return Err(anyhow!(
+                        "reload got stuck on eviction recovery failure: {state}"
+                    ));
+                }
+                if state["documentBuild"].as_str() == Some(generation_b.build.as_str())
+                    && state["controlled"] == true
+                    && state["mounted"] == true
+                {
+                    break;
+                }
+                ensure!(
+                    tokio::time::Instant::now() < recovery_deadline,
+                    "timed out waiting for generation B after reload: {state}"
+                );
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+
+            // Release the throttle and confirm generation B completes its
+            // offline graph and prunes generation A.
+            bytes_per_sec.store(0, Ordering::Relaxed);
+            wait_for_complete_generation(
+                &driver,
+                &generation_b,
+                None,
+                Some(&generation_a.build),
+            )
+            .await?;
+            Ok(())
+        }
+        .await;
+
+        server_handle.abort();
+        let quit_result = driver.quit().await;
+        test_result?;
+        quit_result?;
         Ok(())
     }
 

@@ -9,8 +9,9 @@ use dialog_effects::archive::Load;
 use dialog_repository::{Branch, Download, PullError, Revision};
 
 use super::BranchReference;
-use super::env::{BranchOpenProvider, LoadProvider, PullProvider, SelectProvider, SettleProvider};
+use super::env::{BranchOpenProvider, LoadProvider, SettleProvider};
 use super::error::ReactorError;
+use super::moving::MoveProvider;
 
 /// Pull-from-upstream effect.
 pub struct Pull<'a> {
@@ -21,6 +22,8 @@ pub struct Pull<'a> {
     download: Download,
     /// Whether to ask a remote upstream where it stands before merging.
     confirm_upstream: bool,
+    /// Whether the branch's move makes this pull.
+    moves: bool,
 }
 
 impl<'a> Pull<'a> {
@@ -41,7 +44,17 @@ impl<'a> Pull<'a> {
             branch,
             download,
             confirm_upstream: true,
+            moves: false,
         }
+    }
+
+    /// The pull of the branch's own move
+    /// ([`BranchReference::migrate_once`]), which may be made: it has asked
+    /// that, and holds the lock that [`BranchReference::may_sync`] takes for a
+    /// branch that another device's move was merged into.
+    pub(crate) fn of_the_move(mut self) -> Self {
+        self.moves = true;
+        self
     }
 
     /// Merge the head last recorded for each remote upstream instead of
@@ -53,7 +66,10 @@ impl<'a> Pull<'a> {
         self
     }
 
-    /// Execute the pull. Subscriptions are re-evaluated **only when the pull
+    /// Execute the pull, unless the branch may not be synced
+    /// ([`BranchReference::may_sync`]). What others wrote to one that waits for
+    /// its person is brought to the branch it is read from meanwhile, where
+    /// there is one, and the refusal is the same. Subscriptions are re-evaluated **only when the pull
     /// actually moved the branch tree** — a pull that finds no upstream change
     /// (the common case for a periodic background sync) leaves every query
     /// result identical, so re-polling would be pure waste. Skipping it is the
@@ -71,7 +87,7 @@ impl<'a> Pull<'a> {
     /// on a sync's network round trip.
     pub async fn perform<Env>(self, env: &Env) -> Result<Option<Revision>, ReactorError>
     where
-        Env: LoadProvider + BranchOpenProvider + PullProvider + SelectProvider + SettleProvider,
+        Env: LoadProvider + BranchOpenProvider + MoveProvider + SettleProvider,
     {
         // The profile's own repository holds the delegations that authorize
         // this device's reads, so whoever pulls it, the pull downloads what
@@ -91,6 +107,13 @@ impl<'a> Pull<'a> {
             self.download
         };
 
+        if !self.moves {
+            let may = self.branch.may_sync(env).await;
+            if matches!(may, Err(ReactorError::Held { .. })) {
+                self.branch.follow_aside(self.confirm_upstream, env).await;
+            }
+            may?;
+        }
         let cached = self.branch.acquire(env).await?;
 
         // The tree we're at before the pull. Compared against the post-commit
@@ -137,6 +160,10 @@ impl<'a> Pull<'a> {
             let _advancing = cached.state.transactor().lock().await;
             prepared.commit(env).await?
         };
+        // The upstream answered, so a migration that could not reach it
+        // may finish now.
+        cached.state.retry_migration();
+        cached.state.retry_look();
 
         // Re-poll subscriptions only if the tree moved. A `None` revision (a
         // no-op pull) or a merge that netted the same tree changes no query
@@ -146,6 +173,11 @@ impl<'a> Pull<'a> {
             Some(after) => before.as_ref() != Some(&after.tree),
             None => false,
         };
+        // Asked of the head and not of the tree: whether a branch has to be
+        // migrated depends on which release wrote the head.
+        if revision.is_some() {
+            cached.state.reopen_migration();
+        }
         if changed {
             cached.poll(env).await;
         }

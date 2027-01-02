@@ -448,6 +448,87 @@ tonk-site > iframe {
     margin: 0;
 }
 
+/* A site that is only read, as its space or the account waits to be moved:
+   a bar above its guest says so. Its colours are turned round, so that it is
+   not taken for a part of the page, which may be as plain as the bar. The
+   page keeps what the bar leaves. */
+tonk-site[data-site-bar] {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    align-self: stretch;
+    width: 100%;
+    height: calc(100dvh - var(--tonk-space-line, 0px));
+    min-height: 0;
+}
+tonk-site[data-site-bar] > iframe {
+    flex: 1 1 0 !important;
+    min-height: 0;
+    height: auto !important;
+}
+.tonk-site-bar {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 20px;
+    box-sizing: border-box;
+    width: 100%;
+    max-height: 50dvh;
+    overflow: auto;
+    padding: max(10px, env(safe-area-inset-top, 0px)) 16px 10px;
+    background: var(--ink);
+    color: var(--on-ink);
+    font: 400 13.5px/1.55 var(--sans);
+}
+.tonk-site-bar[hidden] {
+    display: none;
+}
+.tonk-site-bar > strong {
+    flex: 1 0 100%;
+}
+.tonk-site-bar > p {
+    flex: 1 1 320px;
+    margin: 0;
+    max-width: 90ch;
+}
+.tonk-site-bar > p[data-site-unsaved] {
+    flex: 1 0 100%;
+    max-width: none;
+    font-weight: 600;
+    animation: tonk-site-unsaved 1.2s ease-out;
+}
+.tonk-site-bar > button {
+    flex: none;
+    margin: 0;
+    padding: 6px 14px;
+    background: var(--on-ink);
+    color: var(--ink);
+    border: 1px solid var(--on-ink);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+.tonk-site-bar > button ~ button {
+    background: transparent;
+    color: inherit;
+}
+.tonk-site-bar > button[disabled] {
+    opacity: 0.6;
+    cursor: default;
+}
+@keyframes tonk-site-unsaved {
+    from {
+        background: var(--on-ink);
+        color: var(--ink);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .tonk-site-bar > p[data-site-unsaved] {
+        animation: none;
+    }
+}
+
 /* Pre-stamp placeholder for a `<tonk-site>` guest display. Between the
    sealed iframe booting and the SW stamping the tab's `tonk:site` (route
    match + stamp, ~1s) the site entity carries none of its required
@@ -742,7 +823,7 @@ tonk-display > .site-pending:not([hidden]) {
     min-height: 0;
 }
 
-/* The space cards (the `space` directory view in profile.yaml). The
+/* The space cards (the `space` directory view in profile-views.clj). The
    view template carries only markup; its styling lives here so it is
    ready on first paint rather than flashing unstyled while the seed
    loads and the view renders its own <style>. */
@@ -996,6 +1077,23 @@ tonk-display > .site-pending:not([hidden]) {
     100% {
         transform: translateX(286%);
     }
+}
+
+/* What became of an edit, where the worker didn't save it or may not have:
+   the form or the display says it (`data-refused`) until the person does something more,
+   and a field whose text may not be saved is marked until it is. */
+tonk-display[data-refused]::after,
+tonk-display form[data-refused]::after {
+    content: attr(data-refused);
+    display: block;
+    white-space: pre-line;
+    padding: 0.5em 0.75em;
+    color: var(--ink);
+    background: var(--wash-2);
+}
+tonk-display [data-unsaved] {
+    outline: 2px dashed var(--ink);
+    outline-offset: 2px;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1331,8 +1429,8 @@ wa-carousel.seamless::part(pagination) {
     justify-content: center;
 }
 
-/* `<tonk-notation>`'s rendered `<pre>` reuses the dialog-yaml
-   editor palette so the read-only carousel slide visually
+/* `<tonk-notation>`'s rendered `<pre>` reuses the editor's
+   palette so the read-only carousel slide visually
    matches what users see when authoring the same notation in a
    `<tonk-code>` cell. Class names mirror the editor's decoration
    names; colors come from the `--tonk-code-*` palette declared
@@ -1353,35 +1451,6 @@ tonk-notation .tonk-notation-pre {
     line-height: 1.5;
     white-space: pre;
 }
-/* Mirror the typography rules in `dialog-yaml.ts`'s `dialectTheme`
-   so the read-only render matches the editor character-for-character.
-   Anything changed in that file (bold/italic/underline thickness)
-   should be reflected here. */
-tonk-notation .tonk-cm-key {
-    color: var(--tonk-code-key);
-}
-tonk-notation .tonk-cm-effect {
-    color: var(--tonk-code-effect);
-    font-weight: bold;
-}
-tonk-notation .tonk-cm-name-sigil {
-    color: var(--tonk-code-name-sigil);
-}
-tonk-notation .tonk-cm-name {
-    color: var(--tonk-code-name);
-}
-tonk-notation .tonk-cm-entity {
-    color: var(--tonk-code-entity);
-    text-decoration: underline;
-    text-decoration-color: var(--tonk-code-entity);
-    text-decoration-style: solid;
-    text-decoration-thickness: 1px;
-    text-underline-offset: 2px;
-}
-tonk-notation .tonk-cm-variable {
-    color: var(--tonk-code-variable);
-    font-style: italic;
-}
 /* A value flagged as a missing required attribute by the no-entity
    diagnostic: a red wavy underline (the editor's "this is wrong" cue),
    wrapped in a `<wa-tooltip>` that names the absent attribute on hover. */
@@ -1395,7 +1464,7 @@ tonk-notation .tonk-notation-error {
 /* Evaluate results — two views over the same data:
    `.query-tree` (grouped `<wa-tree>`, concept → entity → field →
    value) and `.query-notation` (listed, notation-shaped records).
-   Both reuse the dialog-yaml `tonk-cm-*` decoration palette and
+   Both reuse the editor's `tonk-cm-*` decoration palette and
    the editor typography (from the shared `tonk-notation,
    .query-tree, .query-notation` palette block above) so the two
    views and the editor read identically. */
@@ -1406,6 +1475,12 @@ tonk-notation .tonk-notation-error {
     line-height: 1.5;
     color: var(--tonk-code-fg);
 }
+/* A fact is one line however long it is. It wraps, so that a narrow screen
+   shows it whole and the switch between the views stays beside it. */
+.query-notation pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
 .query-tree {
     --indent-guide-width: 1px;
 }
@@ -1415,72 +1490,58 @@ tonk-notation .tonk-notation-error {
     user-select: text;
 }
 
-/* `tonk-cm-*` decoration classes — shared by both result views.
-   Mirror the typography in `dialog-yaml.ts`'s `dialectTheme`. */
-.query-tree .tonk-cm-key,
-.query-notation .tonk-cm-key {
-    color: var(--tonk-code-key);
+/* `tonk-cm-*` decoration classes, shared by `<tonk-notation>` and both
+   result views. They mirror the editor's own (`dialogTheme` in
+   `tonk-code/src-js/lang/dialog.ts`): change the two together. */
+:is(tonk-notation, .query-tree, .query-notation) .tonk-cm-keyword {
+    color: var(--tonk-code-keyword);
+    font-weight: 600;
 }
-.query-tree .tonk-cm-effect,
-.query-notation .tonk-cm-effect {
+:is(tonk-notation, .query-tree, .query-notation) .tonk-cm-effect {
     color: var(--tonk-code-effect);
     font-weight: bold;
 }
-.query-tree .tonk-cm-name,
-.query-notation .tonk-cm-name {
+:is(tonk-notation, .query-tree, .query-notation) .tonk-cm-name {
     color: var(--tonk-code-name);
 }
-.query-tree .tonk-cm-entity,
-.query-notation .tonk-cm-entity {
+:is(tonk-notation, .query-tree, .query-notation) .tonk-cm-key {
+    color: var(--tonk-code-key);
+}
+:is(tonk-notation, .query-tree, .query-notation) .tonk-cm-variable {
+    color: var(--tonk-code-variable);
+    font-style: italic;
+}
+:is(tonk-notation, .query-tree, .query-notation) .tonk-cm-entity {
     color: var(--tonk-code-entity);
     text-decoration: underline;
     text-decoration-color: var(--tonk-code-entity);
     text-decoration-thickness: 1px;
     text-underline-offset: 2px;
 }
-.query-tree .tonk-cm-variable,
-.query-notation .tonk-cm-variable {
-    color: var(--tonk-code-variable);
-    font-style: italic;
-}
-.query-tree .tonk-cm-string,
-.query-notation .tonk-cm-string {
-    color: var(--tonk-code-string);
-}
-.query-tree .tonk-cm-number,
-.query-notation .tonk-cm-number {
+:is(tonk-notation, .query-tree, .query-notation) .tonk-cm-type {
     color: var(--tonk-code-number);
 }
-/* Plain — separators and arrays/objects shown as compact JSON. */
-.query-tree .tonk-cm-plain,
-.query-notation .tonk-cm-plain {
+:is(tonk-notation, .query-tree, .query-notation) .tonk-cm-number {
+    color: var(--tonk-code-number);
+}
+:is(tonk-notation, .query-tree, .query-notation) .tonk-cm-string {
+    color: var(--tonk-code-string);
+}
+:is(tonk-notation, .query-tree, .query-notation) .tonk-cm-comment {
+    color: var(--tonk-code-comment);
+    font-style: italic;
+}
+:is(tonk-notation, .query-tree, .query-notation) .tonk-cm-punctuation {
+    color: var(--tonk-code-punctuation);
+}
+:is(tonk-notation, .query-tree, .query-notation) .tonk-cm-plain {
     color: var(--tonk-code-fg-muted);
 }
 
-/* Listed view — each result is a `notation-record`; every row
-   (head, field, value line) is its own block so lines stay
-   independently selectable. Rows are plain blocks with inline
-   children — not flex — so a selection copied out of the result
-   reads as one line per row. Indentation is a literal-space
-   `.notation-indent` span the renderer prepends, not CSS padding,
-   so the copied text keeps its structure when pasted elsewhere. */
+/* Listed view — each result is a `notation-record`: the row as the
+   notation it is, drawn by `<tonk-notation>`. */
 .notation-record + .notation-record {
     margin-block-start: var(--wa-space-s);
-}
-.notation-row {
-    user-select: text;
-}
-/* Field/value rows wrap on overflow rather than truncating, so a
-   long value stays fully visible and fully copyable. */
-.notation-field,
-.notation-value-line {
-    overflow-wrap: anywhere;
-}
-/* The indent prefix carries real spaces; `pre` keeps them from
-   collapsing so each row's content starts at a consistent column,
-   on screen and in copied text. */
-.notation-indent {
-    white-space: pre;
 }
 
 /* A `<wa-tree-item>`'s `label` part is a flex item; its default
@@ -2218,7 +2279,7 @@ account-settings [data-ceremony-status] { color: var(--ink); }
 account-settings [data-ceremony-status][hidden] { display: none; }
 
 /* A device's request (/settings/link) is a task page, drawn by gooey's
-   fabb-pages.css over the hub (see the pane's own style in profile.yaml). */
+   fabb-pages.css over the hub (see the pane's own style in profile-views.css). */
 /* The approval sheet takes the full page inside the settings host. */
 account-settings .s-body:has([data-agent-approval]:not([hidden])) {
     min-height: 0; max-height: none; overflow: visible; padding: 0;
@@ -2249,7 +2310,7 @@ account-settings[data-passkey-screen] [data-custody-seat] {
    redefine themselves under each mode, so a single mapping is
    sufficient — no per-mode override needed here. */
 /* `tonk-notation` shares this palette — it renders a read-only
-   view of dialog-yaml notation with the same class-tagged spans
+   view of the notation with the same class-tagged spans
    the editor uses, so the colors have to come from the same
    variables. Listing it here (rather than re-declaring the
    palette on `:root`) keeps the contract tight: the palette
@@ -2261,7 +2322,7 @@ tonk-notation,
 .query-notation {
     /* Both evaluate-result views (listed `.query-notation` and
        grouped `.query-tree`) and the `<tonk-notation>` inspector
-       slide share the dialog-yaml editor palette so they read
+       slide share the editor's palette so they read
        identically to each other and to the editor. Match
        `wa-input` so the surface reads as a form field rather than
        a panel. The form-control tokens are the right semantic —
@@ -2382,17 +2443,16 @@ tonk-notation,
     --tonk-code-punctuation: var(--wa-color-text-normal);
     --tonk-code-error: var(--tonk-bauhaus-alarm);
 
-    /* Dialect decorations (dialog-yaml). Choices follow the
+    /* Dialect decorations. Choices follow the
        Kandinsky logic: variables (abstract holes) → blue;
-       bookmark names (structural references to a defined thing)
-       → yellow, same as keys; effect marker (consequential, "this
-       will change state") → alarm red. Entity URIs and the `.`
-       sigil ride a quiet text color to read as "reference" without
+       forms that define or ask, and names of formulas and
+       attributes (structure) → yellow, same as keys; effect marker (consequential, "this
+       will change state") → alarm red. Entities ride a quiet text color to read as "reference" without
        competing with the role color of the surrounding token. */
     --tonk-code-variable: var(--tonk-bauhaus-blue);
     --tonk-code-entity: var(--wa-color-text-quiet);
     --tonk-code-name: var(--tonk-bauhaus-yellow);
-    --tonk-code-name-sigil: var(--wa-color-text-quiet);
+    --tonk-code-keyword: var(--tonk-bauhaus-yellow);
     --tonk-code-effect: var(--tonk-bauhaus-alarm);
 
     /* Typography */
@@ -2417,7 +2477,7 @@ tonk-code:focus-within {
    cleanly; we animate opacity so the button doesn't pop in/out
    abruptly while the user types. */
 /* Notebook cells live in a vertical stack. Each cell is its
-   own `<form>` (`.branch-yaml-query`); sealed cells dim back
+   own `<form>` (`.branch-notation-query`); sealed cells dim back
    so the eye lands on the active one at the bottom — same idea
    as Observable's notebook layout. */
 .inspector-debug {
@@ -2672,12 +2732,12 @@ tonk-code:focus-within {
     display: flex;
     flex-direction: column;
 }
-.branch-yaml-query.cell-sealed {
+.branch-notation-query.cell-sealed {
     /* Sealed cells visually recede — they're history, not
        affordance. Active cell stays at full contrast. */
     opacity: 0.7;
 }
-.branch-yaml-query.cell-sealed:hover {
+.branch-notation-query.cell-sealed:hover {
     /* Restore on hover so the user can read the source clearly
        when reviewing past commits. */
     opacity: 1;
@@ -3706,6 +3766,7 @@ body:has(> tonk-site) > .tonk-update-notice {
     order: 1;
     color: var(--soft);
 }
+.tonk-update-notice button[hidden],
 .tonk-update-notice p[hidden] {
     display: none;
 }

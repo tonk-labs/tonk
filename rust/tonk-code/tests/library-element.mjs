@@ -1,6 +1,6 @@
 // The library's <code-editor>, driven in a real Chromium the way a space
-// renders it: its definition read out of `code-editor.yaml` (each
-// `!include/text` inlined), handed to the real element runtime
+// renders it: its definition read out of `code-editor.clj` (each
+// `@include` inlined), handed to the real element runtime
 // (`rust/tonk-display/assets/element-runtime.js`), and its languages
 // answered by a stand-in host from records shaped like the space's.
 // Then <prose-editor> embeds it in a fenced code block, and an edit
@@ -27,37 +27,26 @@ const { chromium } = process.env.PLAYWRIGHT_ROOT
   ? await import(join(process.env.PLAYWRIGHT_ROOT, "index.mjs"))
   : require("playwright");
 
-/** The `element!:` named `tag` in `file`, as the registry hands it to
- *  `defineTonkElement`: each dictionary a map of key to source. Enough of
- *  YAML for how the library writes elements: `key: !include/text ./path`
- *  and `key: |` block scalars, two levels under the element. */
+/** A text literal of the library, its include read from the library's root. */
+function text(literal) {
+  const value = JSON.parse(literal.replaceAll("\n", "\\n"));
+  const include = value.match(/^@include (\S+)$/);
+  return include ? readFileSync(join(library, include[1]), "utf8") : value;
+}
+
+const LITERAL = String.raw`"(?:[^"\\]|\\[\s\S])*"`;
+
+/** The element `tag` as `file` describes it, the way the registry hands it to
+ *  `defineTonkElement`: each dictionary a map of key to source. */
 function definition(file, tag) {
-  const lines = readFileSync(join(library, file), "utf8").split("\n");
-  const start = lines.findIndex((line) => line === `element!: &${tag}`);
-  if (start === -1) throw new Error(`${file} declares no element ${tag}`);
+  const document = readFileSync(join(library, file), "utf8");
   const out = { method: {}, attribute: {}, getter: {}, setter: {} };
-  let dictionary = null;
-  for (let i = start + 1; i < lines.length; i++) {
-    const line = lines[i];
-    if (/^\S/.test(line)) break;
-    const section = line.match(/^  (method|attribute|getter|setter):\s*$/);
-    if (section) { dictionary = out[section[1]]; continue; }
-    const entry = line.match(/^    ([a-z][a-z0-9-]*):\s*(.*)$/);
-    if (!entry || !dictionary) continue;
-    const [, key, rest] = entry;
-    const include = rest.match(/^!include\/text\s+(\S+)$/);
-    if (include) {
-      dictionary[key] = readFileSync(join(library, include[1]), "utf8");
-    } else if (rest === "|") {
-      const body = [];
-      while (i + 1 < lines.length && (lines[i + 1].startsWith("      ") || lines[i + 1].trim() === "")) {
-        body.push(lines[++i].slice(6));
-      }
-      dictionary[key] = body.join("\n");
-    } else {
-      dictionary[key] = rest.replace(/^"|"$/g, "");
-    }
+  const claim = new RegExp(
+    String.raw`\(assert \(tonk:element/${tag} :element/(method|attribute|getter|setter)\s+\{(${LITERAL})\s+(${LITERAL})\}\)\)`, "g");
+  for (const [, dictionary, key, value] of document.matchAll(claim)) {
+    out[dictionary][JSON.parse(key)] = text(value);
   }
+  if (!Object.keys(out.method).length) throw new Error(`${file} declares no element ${tag}`);
   return out;
 }
 
@@ -69,23 +58,18 @@ const module = (tag, { method, attribute, getter, setter }) => {
 };
 
 /** The language records a space with `language/python` installed holds:
- *  `this`, its words and pack, as the YAML generates them. */
-function records(...files) {
-  const out = [];
-  for (const file of files) {
-    const text = readFileSync(join(library, file), "utf8");
-    for (const block of text.split(/\n(?=\S)/)) {
-      const id = block.match(/^code-editor\/language(?:\/word)?!:\n  this: (\S+)/)?.[1];
-      if (!id) continue;
-      let record = out.find((r) => r.this === id);
-      if (!record) out.push((record = { this: id, words: [], source: null }));
-      const word = block.match(/\n  word: (".*")/)?.[1];
-      if (word) record.words.push(JSON.parse(word));
-      const source = block.match(/\n  source: !include\/text (\S+)/)?.[1];
-      if (source) record.source = readFileSync(join(library, source), "utf8");
-    }
+ *  `this`, its words and pack, as the library claims them. */
+function records(file) {
+  const found = new Map();
+  const claims = new RegExp(String.raw`\(assert \((\S+) :language/(word\*|source)\s+(${LITERAL})\)\)`, "g");
+  for (const [, id, field, value] of readFileSync(join(library, file), "utf8").matchAll(claims)) {
+    if (!found.has(id)) found.set(id, { this: id, words: [], source: null });
+    const record = found.get(id);
+    if (field === "source") record.source = text(value);
+    else record.words.push(JSON.parse(value));
   }
-  return out;
+  if (!found.size) throw new Error(`${file} has no language`);
+  return [...found.values()];
 }
 
 const results = [];
@@ -124,11 +108,11 @@ await page.evaluate((initial) => {
     branch.push(...more);
     for (const consumer of subscribers) consumer.update?.({}, { tag: "language" });
   };
-}, records("code-editor.yaml"));
+}, records("code-editor.clj"));
 
 await page.addScriptTag({ content: RUNTIME });
 const execute = (source) => page.addScriptTag({ type: "module", content: source });
-await execute(module("code-editor", definition("code-editor.yaml", "code-editor")));
+await execute(module("code-editor", definition("code-editor.clj", "code-editor")));
 await page.waitForFunction(() => customElements.get("code-editor"));
 
 const settle = () => page.evaluate(() => new Promise((r) => setTimeout(r, 150)));
@@ -143,13 +127,13 @@ const highlighted = (selector) =>
 await page.evaluate(() => {
   document.body.insertAdjacentHTML(
     "beforeend",
-    `<code-editor id="dialog" language="dialog" value="person!:\n  this: id:alice\n  name: &quot;Alice&quot;"></code-editor>`,
+    `<code-editor id="dialog" language="dialog" value="(assert (id:alice :person/name &quot;Alice&quot;))"></code-editor>`,
   );
 });
 await settle();
 check("mounts a CodeMirror view in its shadow root",
   await page.evaluate(() => !!document.querySelector("#dialog").view && !!document.querySelector("#dialog").shadowRoot.querySelector(".cm-editor")));
-check("value reads the document", await page.evaluate(() => document.querySelector("#dialog").value.startsWith("person!:")));
+check("value reads the document", await page.evaluate(() => document.querySelector("#dialog").value.startsWith("(assert (id:alice")));
 check("a language the editor ships highlights", (await highlighted("#dialog")) > 0, "no highlighted tokens");
 
 // 2. A language the space lacks is plain text, and redraws once installed.
@@ -158,7 +142,7 @@ await page.evaluate(() => {
 });
 await settle();
 check("a language the space lacks is plain text", (await highlighted("#py")) === 0, "highlighted with no record");
-await page.evaluate((more) => globalThis.__install(more), records("language/python.yaml"));
+await page.evaluate((more) => globalThis.__install(more), records("language/python.clj"));
 await settle();
 check("installing the language redraws the open block", (await highlighted("#py")) > 0, "still plain after install");
 
@@ -177,7 +161,7 @@ check("an edit fires change with the document", edits.seen.at(-1) === "x = 1\ny 
 
 // 4. Inside <prose-editor>: a fenced block is a highlighted <code-editor>,
 // and typing in it reaches the markdown.
-await execute(module("prose-editor", definition("prose-editor.yaml", "prose-editor")));
+await execute(module("prose-editor", definition("prose-editor.clj", "prose-editor")));
 await page.waitForFunction(() => customElements.get("prose-editor"));
 await page.evaluate(() => {
   const prose = document.createElement("prose-editor");
@@ -206,7 +190,7 @@ check("an edit in the block reaches the markdown", markdown.includes("```python\
 const late = await browser.newPage();
 await late.setContent("<!doctype html><html><head></head><body></body></html>");
 await late.addScriptTag({ content: RUNTIME });
-await late.addScriptTag({ type: "module", content: module("prose-editor", definition("prose-editor.yaml", "prose-editor")) });
+await late.addScriptTag({ type: "module", content: module("prose-editor", definition("prose-editor.clj", "prose-editor")) });
 await late.waitForFunction(() => customElements.get("prose-editor"));
 const asked = await late.evaluate(async () => {
   const tags = [];
@@ -217,7 +201,7 @@ const asked = await late.evaluate(async () => {
   await new Promise((r) => setTimeout(r, 50));
   return { tags, plain: !prose.shadowRoot.querySelector("code-editor") };
 });
-await late.addScriptTag({ type: "module", content: module("code-editor", definition("code-editor.yaml", "code-editor")) });
+await late.addScriptTag({ type: "module", content: module("code-editor", definition("code-editor.clj", "code-editor")) });
 await late.waitForFunction(() => customElements.get("code-editor"));
 await late.evaluate(() => new Promise((r) => setTimeout(r, 100)));
 const upgraded = await late.evaluate(() => !!document.querySelector("prose-editor").shadowRoot.querySelector("code-editor")?.view);

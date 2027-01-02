@@ -10,8 +10,9 @@
 // switching on some runtime condition: if the switcher were live in a real
 // notebook, renaming one to a title that already exists would silently
 // navigate the author away into that other notebook and abandon the
-// document they were editing. A construction-time flag makes that
-// impossible rather than merely unlikely.
+// document they were editing. An editor built without it never gains it.
+// One built with it can lose it: the draft's editor lives on as the
+// notebook it created, and its heading is a title from then on.
 
 import { Plugin, PluginKey, TextSelection } from "prosemirror-state";
 import type { EditorState } from "prosemirror-state";
@@ -38,6 +39,8 @@ export type SwitcherOptions = {
   /** Render the suggestion list. Called with the rows and the index of the
    *  highlighted one; called with `null` when the list closes. */
   onSuggest: (rows: Suggestion[] | null, active: number) => void;
+  /** Whether the heading still switches; it always does when omitted. */
+  enabled?: () => boolean;
 };
 
 /** A candidate that survived the filter, with what to highlight. */
@@ -132,6 +135,20 @@ type MarkedNode = {
   marks?: readonly { type: { name: string } }[];
 };
 
+/** Put the caret in an empty line under the leading heading, a new one
+ *  unless it is there already. */
+function lineAfterHeading(view: EditorView): void {
+  const { doc, tr } = view.state;
+  const heading = doc.firstChild;
+  if (!heading) return;
+  const after = heading.nodeSize;
+  const next = doc.childCount > 1 ? doc.child(1) : null;
+  if (next?.type !== schema.nodes.paragraph || next.content.size > 0) {
+    tr.insert(after, schema.nodes.paragraph.create());
+  }
+  view.dispatch(tr.setSelection(TextSelection.create(tr.doc, after + 1)));
+}
+
 /** The plugins implementing the switcher. */
 export function headingSwitcher(options: SwitcherOptions): Plugin[] {
   let active = 0;
@@ -146,12 +163,25 @@ export function headingSwitcher(options: SwitcherOptions): Plugin[] {
     options.onSuggest(shown, active);
   };
 
+  const enabled = () => options.enabled?.() ?? true;
+
+  const close = () => {
+    shown = [];
+    active = 0;
+    last = null;
+    options.onSuggest(null, 0);
+  };
+
   /** Take the highlighted row: open a notebook, or create one. */
-  const choose = (): boolean => {
+  const choose = (view: EditorView): boolean => {
     const row = shown[active];
     if (!row) return false;
-    if (row.create) options.onCreate(row.title);
-    else options.onOpen(row);
+    if (row.create) {
+      options.onCreate(row.title);
+      // The title is done. What is typed next, while the notebook is
+      // still being made, is its first line and not more of its name.
+      lineAfterHeading(view);
+    } else options.onOpen(row);
     return true;
   };
 
@@ -183,7 +213,7 @@ export function headingSwitcher(options: SwitcherOptions): Plugin[] {
       // Only while the caret is in the heading and rows are showing —
       // otherwise Enter and the arrows are the editor's, as usual.
       handleKeyDown(view, event) {
-        if (!inHeading(view.state) || shown.length === 0) return false;
+        if (!enabled() || !inHeading(view.state) || shown.length === 0) return false;
         switch (event.key) {
           case "ArrowDown":
             active = (active + 1) % shown.length;
@@ -194,12 +224,9 @@ export function headingSwitcher(options: SwitcherOptions): Plugin[] {
             options.onSuggest(shown, active);
             return true;
           case "Enter":
-            return choose();
+            return choose(view);
           case "Escape":
-            shown = [];
-            active = 0;
-            last = null;
-            options.onSuggest(null, 0);
+            close();
             return true;
           default:
             return false;
@@ -245,14 +272,8 @@ export function headingSwitcher(options: SwitcherOptions): Plugin[] {
           // run to follow and emits no `filter` as you type. Reading the
           // heading directly is both simpler and exactly right, since the
           // heading IS the query.
-          const now = inHeading(view.state);
-          if (!now) {
-            if (inHeading(previous)) {
-              shown = [];
-              active = 0;
-              last = null;
-              options.onSuggest(null, 0);
-            }
+          if (!enabled() || !inHeading(view.state)) {
+            if (shown.length > 0 || last !== null) close();
             return;
           }
           const query = headingTitle(view.state.selection.$head.parent);

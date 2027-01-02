@@ -174,20 +174,15 @@ mod against_a_service {
 
     use super::*;
 
-    const SCHEMA: &str = "attribute!: &writer-note-title
-  description: Title
-  the: writer.note/title
-  as: text
-attribute!: &writer-note-tag
-  description: Tag
-  the: writer.note/tag
-  as: text
-concept!: &writer-note
-  description: A note
-  with:
-    title: writer-note-title
-    tag: writer-note-tag
+    const SCHEMA: &str = "(concept :writer-note/title :the writer.note/title :as text)
+(concept :writer-note/tag :the writer.note/tag :as text)
+(concept :writer/note :the writer.notes/note :as {:title text})
+(rule (deduce (?this :writer/note {:title ?title})) (?this :writer-note/title ?title))
 ";
+
+    /// Asks for every concept a space holds.
+    const CONCEPTS: &str =
+        "(select (:memory claim-many {:the :dialog.concept/value :of ?claim :is ?definition}))";
 
     /// An access service serving a fresh agent space, with the space's
     /// schema in place.
@@ -238,7 +233,7 @@ concept!: &writer-note
 
         fn note(&self, label: &str) -> String {
             format!(
-                "writer-note!:\n  this: urn:writer:{}:{label}\n  title: \"{label}\"\n  tag: \"{}\"\n",
+                "(assert (urn:writer:{}:{label} :writer-note/title \"{label}\" :writer-note/tag \"{}\"))",
                 self.run, self.run
             )
         }
@@ -315,23 +310,19 @@ concept!: &writer-note
 
     /// The notes of `run` that `writer` reads.
     async fn notes(writer: &SpaceWriter, run: u64) -> BTreeSet<String> {
-        let (status, body) = query(
-            writer,
-            &format!("writer.note:\n  this: ?n\n  tag: \"{run}\"\n"),
-        )
-        .await;
+        let (status, body) = query(writer, &notes_of(run)).await;
         assert!(status.is_success(), "query: {status}: {body}");
         entities(&body["matches_after"], &format!("urn:writer:{run}:"))
     }
 
-    /// Every string in `value` that starts with `prefix`.
+    /// Every entity in `value` whose URI starts with `prefix`.
     fn entities(value: &serde_json::Value, prefix: &str) -> BTreeSet<String> {
         let mut found = BTreeSet::new();
         let text = value.to_string();
         let mut rest = text.as_str();
         while let Some(at) = rest.find(prefix) {
             let tail = &rest[at..];
-            let end = tail.find('"').unwrap_or(tail.len());
+            let end = tail.find(['"', ' ', ')']).unwrap_or(tail.len());
             found.insert(tail[..end].to_owned());
             rest = &tail[end..];
         }
@@ -351,7 +342,10 @@ concept!: &writer-note
         let writer = fixture.writer("mcp-outline").await;
         let (status, body) = evaluate(
             &writer,
-            "view!:\n  this: writer-note\n  show:\n    directory: \"<ul><li>{title}</li></ul>\"\n"
+            "(concept :note-view/directory :the writer.notes.note.view/directory :as {:html any})
+(view/html (writer:notes :note-view/directory ?view)
+  (?note :writer-note/title ?title)
+  (?view = [:ul ... (distinct [:li ?title])]))"
                 .to_owned(),
         )
         .await;
@@ -363,21 +357,81 @@ concept!: &writer-note
         // A reader in another session sees the writes, as an agent's next
         // call would.
         let reader = fixture.writer("mcp-outline-reader").await;
-        let outline = reader.outline("writer-note").await.unwrap();
+        let outline = reader.outline("writer/note").await.unwrap();
         assert_eq!(outline["space"], fixture.space.did().to_string());
-        assert_eq!(outline["outline"]["model"], "writer-note", "{outline}");
-        assert_eq!(outline["outline"]["route"], "writer-note");
+        assert_eq!(outline["outline"]["model"], "writer/note", "{outline}");
+        assert_eq!(outline["outline"]["concept"], "writer.notes/note");
+        assert_eq!(outline["outline"]["route"], "writer.notes/note");
         assert!(
             outline["outline"]["records"].as_u64().unwrap() >= 2,
             "{outline}"
         );
         assert!(
-            reader.outline("@writer-note").await.is_err(),
+            reader.outline("@writer/note").await.is_err(),
             "a malformed route is refused"
         );
         reader.close().await;
         writer.close().await;
         fixture.stop().await;
+    }
+
+    /// A space that tonk 0.5 wrote is answered with why it waits, and neither
+    /// what the writer holds of it nor what the service does changes: one that
+    /// 0.9.5 stored, and one of this release under a head as 0.5 minted it.
+    #[dialog_common::test]
+    async fn a_space_of_an_earlier_release_is_left_as_it_is() {
+        use crate::router::untouched::{lay_out_earlier, stands, store_garden};
+
+        for stored_by_0_9_5 in [true, false] {
+            let fixture = Fixture::start().await;
+            let session = session(&fixture.space, "mcp-1", &fixture.remote).await;
+            let root = scratch_root();
+            let space = fixture.space.did();
+            let open = async || {
+                let writer = SpaceWriter::open(&root, &session, &space, &fixture.remote);
+                writer.await.unwrap()
+            };
+            let mut writer = open().await;
+            let (status, body) = evaluate(&writer, fixture.note("before")).await;
+            assert!(status.is_success(), "write: {status}: {body}");
+
+            let key = space.to_string();
+            let mut state = writer.peer().state.clone();
+            if stored_by_0_9_5 {
+                writer.close().await;
+                store_garden(&state, &key).await;
+                writer = open().await;
+                state = writer.peer().state.clone();
+            } else {
+                lay_out_earlier(&state, &key, 0..1).await;
+            }
+            let head = stands(&state, &key).await[0].clone();
+            assert!(head.0, "an earlier release wrote it");
+            let stored = fixture.service.address.stored().await.unwrap();
+            for _ in 0..2 {
+                let (status, body) = evaluate(&writer, fixture.note("after")).await;
+                assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+                assert!(body.to_string().contains("earlier tonk"), "{body}");
+                let (status, body) = query(&writer, &notes_of(fixture.run)).await;
+                assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+                writer.push(&writer.peer()).await.expect_err("it is held");
+                assert_eq!(stands(&state, &key).await[0], head);
+                assert_eq!(fixture.service.address.stored().await.unwrap(), stored);
+            }
+
+            crate::router::library::convert_space(&space);
+            if !stored_by_0_9_5 {
+                // Its schema went with what said that it is of this release.
+                let (status, body) = evaluate(&writer, SCHEMA.to_owned()).await;
+                assert!(status.is_success(), "schema: {status}: {body}");
+            }
+            let (status, body) = evaluate(&writer, fixture.note("after")).await;
+            assert!(status.is_success(), "asked for: {status}: {body}");
+            assert!(!stands(&state, &key).await[0].0);
+            assert_ne!(fixture.service.address.stored().await.unwrap(), stored);
+            writer.close().await;
+            fixture.stop().await;
+        }
     }
 
     #[dialog_common::test]
@@ -810,7 +864,7 @@ concept!: &writer-note
     }
 
     fn notes_of(run: u64) -> String {
-        format!("writer.note:\n  this: ?n\n  tag: \"{run}\"\n")
+        format!("(select (?note :writer-note/tag \"{run}\"))")
     }
 
     async fn page(
@@ -945,7 +999,7 @@ concept!: &writer-note
     async fn a_concept_read_pages() {
         let fixture = Fixture::start().await;
         let reader = fixture.writer("mcp-reader").await;
-        let (status, whole) = query(&reader, "concept:\n").await;
+        let (status, whole) = query(&reader, CONCEPTS).await;
         assert!(status.is_success(), "{status}: {whole}");
         let total: usize = whole["matches_before"]
             .as_array()
@@ -958,7 +1012,7 @@ concept!: &writer-note
         let mut seen = 0;
         let mut cursor: Option<String> = None;
         loop {
-            let (status, body) = page(&reader, "concept:\n", 1, cursor.as_deref()).await;
+            let (status, body) = page(&reader, CONCEPTS, 1, cursor.as_deref()).await;
             assert!(status.is_success(), "{status}: {body}");
             assert_eq!(body["page"]["rows"], total);
             let rows: usize = body["matches_before"]
@@ -1155,7 +1209,7 @@ concept!: &writer-note
         )
         .await
         .unwrap();
-        let (status, body) = query(&reader, "concept:\n").await;
+        let (status, body) = query(&reader, CONCEPTS).await;
         assert!(
             status.is_success(),
             "agent read before revocation: {status}: {body}"
@@ -1221,7 +1275,7 @@ concept!: &writer-note
                 "{refused}"
             );
         }
-        let (status, body) = query(&reader, "concept:\n").await;
+        let (status, body) = query(&reader, CONCEPTS).await;
         assert!(
             status.is_success(),
             "a refused browser revocation leaves the agent able to read: {status}: {body}"
@@ -1251,7 +1305,7 @@ concept!: &writer-note
             assert_eq!(receipt.revoked, target);
         }
         // Keep both the writer's cached proofs and the published grants intact.
-        let (status, body) = query(&reader, "concept:\n").await;
+        let (status, body) = query(&reader, CONCEPTS).await;
         assert!(
             !status.is_success(),
             "same writer read after revocation: {body}"
@@ -1466,7 +1520,7 @@ concept!: &writer-note
                 .unwrap()
                 .is_empty()
         );
-        let (status, body) = query(&reader, "concept:\n").await;
+        let (status, body) = query(&reader, CONCEPTS).await;
         assert!(
             !status.is_success() && body.to_string().contains("CREDENTIAL_REVOKED"),
             "{status}: {body}"
@@ -1724,7 +1778,7 @@ concept!: &writer-note
                 "nothing unacknowledged is dropped"
             );
         }
-        let (status, body) = query(&reader, "concept:\n").await;
+        let (status, body) = query(&reader, CONCEPTS).await;
         assert!(
             status.is_success(),
             "after a refused attempt the agent still reads: {status}: {body}"
@@ -1771,7 +1825,7 @@ concept!: &writer-note
         }
 
         // The writer already open, with its proofs in hand, is refused.
-        let (status, body) = query(&reader, "concept:\n").await;
+        let (status, body) = query(&reader, CONCEPTS).await;
         assert!(!status.is_success(), "same writer reads after: {body}");
         assert!(
             body.to_string().contains("CREDENTIAL_REVOKED"),
@@ -1788,7 +1842,7 @@ concept!: &writer-note
         let fresh = SpaceWriter::open(&scratch_root(), &fresh, &space.did(), &fixture.remote)
             .await
             .unwrap();
-        let (status, body) = query(&fresh, "concept:\n").await;
+        let (status, body) = query(&fresh, CONCEPTS).await;
         assert!(!status.is_success(), "a fresh reader is refused: {body}");
         assert!(
             body.to_string().contains("CREDENTIAL_REVOKED"),
@@ -2036,11 +2090,7 @@ concept!: &writer-note
         let reader = SpaceWriter::open(&scratch_root(), &session, &space.did(), &fixture.remote)
             .await
             .unwrap();
-        let (status, body) = query(
-            &reader,
-            &format!("writer.note:\n  this: ?n\n  tag: \"{}\"\n", fixture.run),
-        )
-        .await;
+        let (status, body) = query(&reader, &notes_of(fixture.run)).await;
         assert!(
             !status.is_success(),
             "a revoked agent reads nothing: {body}"

@@ -63,6 +63,9 @@ const ROUTES: &[&str] = &[
     "/api/repository/{repo}/branch/{branch}/export",
     "/api/repository/{repo}/branch/{branch}/host/{host}/{entity}",
     "/api/repository/{repo}/branch/{branch}/import",
+    // No command: a branch an earlier release wrote takes none before it is
+    // moved, and what this chooses is not to be stored.
+    "/api/repository/{repo}/branch/{branch}/move/{choice}",
     "/api/repository/{repo}/branch/{branch}/query",
     "/api/repository/{repo}/branch/{branch}/site",
     "/api/repository/{repo}/branch/{branch}/sync",
@@ -70,6 +73,14 @@ const ROUTES: &[&str] = &[
     "/api/repository/{repo}/branch/{branch}/sync/push",
     "/api/repository/{repo}/branch/{branch}/sync/status",
     "/api/repository/{repo}/branch/{branch}/transact",
+    // A view the worker draws, told as it changes, and what its handlers
+    // send: the fired event is turned into the view's own command, which is
+    // committed as `transact` commits one, and the page counts its answer.
+    "/api/repository/{repo}/branch/{branch}/view",
+    "/api/repository/{repo}/branch/{branch}/view/fired",
+    // Which entity each part of a drawn view is of: asked while a person
+    // inspects a page, of the drawing the worker keeps, which no branch holds.
+    "/api/repository/{repo}/branch/{branch}/view/rows",
     "/api/repository/{repo}/invite",
     "/api/repository/{repo}/invites",
     "/api/repository/{repo}/invites/{target_cid}/revoke",

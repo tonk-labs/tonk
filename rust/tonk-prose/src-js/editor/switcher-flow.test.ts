@@ -3,13 +3,17 @@ import assert from "node:assert/strict";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import { parseHTML } from "linkedom";
-import { parseMarkdown } from "./markdown";
+import { parseMarkdown, serializeMarkdown } from "./markdown";
 import { headingSwitcher, type Candidate, type Suggestion } from "./heading-switcher";
 
 const library: Candidate[] = [{ title: "Scratch", href: "notebook/id:a" }];
 
 /** A live view with the switcher, plus what it reported. */
-function editor(doc: string, candidates: Candidate[] = library) {
+function editor(
+  doc: string,
+  candidates: Candidate[] = library,
+  enabled?: () => boolean,
+) {
   const dom = parseHTML("<!doctype html><html><body></body></html>");
   const saved = { document: globalThis.document, window: globalThis.window };
   Object.defineProperty(globalThis, "document", { value: dom.document, configurable: true });
@@ -26,6 +30,7 @@ function editor(doc: string, candidates: Candidate[] = library) {
         onOpen: (c) => opened.push(c),
         onCreate: (t) => created.push(t),
         onSuggest: (rows, active) => seen.push({ rows, active }),
+        enabled,
       }),
     }),
   });
@@ -114,6 +119,45 @@ test("Enter on a new name creates it", () => {
     assert.equal(press(e.view, "Enter"), true);
     assert.deepEqual(e.created, ["Groceries"], "the typed name is created");
     assert.deepEqual(e.opened, [], "nothing is opened");
+  } finally {
+    e.restore();
+  }
+});
+
+test("what is typed after a create is a line of its own", () => {
+  for (const [body, after] of [
+    ["", "# Harvest\n\nFirst row"],
+    ["\n\nwritten before", "# Harvest\n\nFirst row\n\nwritten before"],
+  ]) {
+    const e = editor(`# Harves${body}`, []);
+    try {
+      caretInHeading(e.view);
+      type(e.view, "t");
+      assert.equal(press(e.view, "Enter"), true);
+      type(e.view, "First row");
+      assert.deepEqual(e.created, ["Harvest"], "the title is what stood at Enter");
+      assert.equal(serializeMarkdown(e.view.state.doc).trim(), after);
+      assert.equal(e.seen[e.seen.length - 1].rows, null, "the list closed");
+    } finally {
+      e.restore();
+    }
+  }
+});
+
+test("a heading that no longer switches neither suggests nor opens", () => {
+  let on = true;
+  const e = editor("# ", library, () => on);
+  try {
+    caretInHeading(e.view);
+    type(e.view, "Scr");
+    on = false;
+    type(e.view, "atch");
+    assert.equal(e.seen[e.seen.length - 1].rows, null, "the list closed");
+    const reported = e.seen.length;
+    assert.equal(press(e.view, "Enter"), false, "Enter is the editor's");
+    type(e.view, "es");
+    assert.equal(e.seen.length, reported, "nothing more is suggested");
+    assert.deepEqual(e.opened, []);
   } finally {
     e.restore();
   }

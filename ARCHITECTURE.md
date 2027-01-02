@@ -31,22 +31,21 @@ The access service provides the remote storage used for sync.
 ### Facts and schemas
 
 A fact states that an entity has an attribute with a value. A *concept*
-groups typed attributes into a shape you can assert or query. For example, a
-task can have a title and a done flag. Different concepts can read the same
-facts without migrating stored data.
+names a relation and says which values fit it, such as the title or the done
+flag of a task. A *rule* can derive a record from several facts, so different
+records can be read from the same facts without migrating stored data.
 
 ### Views
 
-A view binds an HTML template to a concept. [`tonk-display`](rust/tonk-display)
+A view is a rule that gives an entity markup, drawn from its facts. [`tonk-display`](rust/tonk-display)
 updates the page when query results change. [`tonk-render`](rust/tonk-render)
 uses the same template planner to produce HTML without a browser.
 
 ### Rules
 
-A control such as a checkbox can issue a command, represented as transient
-facts. When those facts and the stored data satisfy a rule’s premises, the
-[evaluator](rust/tonk-evaluator) can assert a durable change such as marking
-the task done. The [data model](guide/src/the-model.md) follows this loop
+A control such as a checkbox can send a command, a record that is never
+stored. When the command and the stored data meet a rule’s conditions, the rule
+writes a durable change such as marking the task done. The [data model](guide/src/the-model.md) follows this loop
 from a button click to an updated view.
 
 ### History
@@ -61,8 +60,8 @@ Crates are grouped by the component they implement. All crates are in
 
 | Part | Crates |
 | --- | --- |
-| **Data, schemas and rules** | [`tonk-notation`](rust/tonk-notation) (the notation you write), [`tonk-analyzer`](rust/tonk-analyzer) (checks a document), [`tonk-evaluator`](rust/tonk-evaluator) (runs it against a space), [`tonk-schema`](rust/tonk-schema) (typed facts Tonk itself stores), [`tonk-core`](rust/tonk-core) (shared primitives and the standard library), [`tonk-library`](rust/tonk-library), [`dialog-reactor`](rust/dialog-reactor) (live queries and transactions over [Dialog DB](https://github.com/dialog-db/dialog-db)), [`tonk-macros`](rust/tonk-macros) |
-| **Views** | [`tonk-display`](rust/tonk-display), [`tonk-template`](rust/tonk-template), [`tonk-render`](rust/tonk-render) (server-side HTML), [`tonk-router`](rust/tonk-router), [`tonk-host`](rust/tonk-host), [`tonk-portal`](rust/tonk-portal), [`tonk-guest`](rust/tonk-guest), and the built-in elements [`tonk-table`](rust/tonk-table), [`tonk-prose`](rust/tonk-prose), [`tonk-code`](rust/tonk-code), [`tonk-inspector`](rust/tonk-inspector), [`tonk-fab`](rust/tonk-fab); the command palette [`tonk-intent`](rust/tonk-intent) and [`tonk-lingo`](rust/tonk-lingo) |
+| **Data, schemas and rules** | [`tonk-document`](rust/tonk-document) (evaluates a document of [Dialog](https://github.com/dialog-db/dialog-db)'s notation, and finds the page an address opens), [`tonk-schema`](rust/tonk-schema) (typed facts Tonk itself stores), [`tonk-core`](rust/tonk-core) (shared primitives and the standard library), [`tonk-library`](rust/tonk-library), [`tonk-migration`](rust/tonk-migration) (converts a space of Dialog 0.5), [`dialog-reactor`](rust/dialog-reactor) (live queries and transactions over [Dialog DB](https://github.com/dialog-db/dialog-db)) |
+| **Views** | [`tonk-display`](rust/tonk-display), [`tonk-render`](rust/tonk-render) (server-side HTML), [`tonk-host`](rust/tonk-host), [`tonk-portal`](rust/tonk-portal), [`tonk-guest`](rust/tonk-guest), and the built-in elements [`tonk-table`](rust/tonk-table), [`tonk-prose`](rust/tonk-prose), [`tonk-code`](rust/tonk-code), [`tonk-inspector`](rust/tonk-inspector), [`tonk-fab`](rust/tonk-fab); the command palette [`tonk-intent`](rust/tonk-intent) and [`tonk-lingo`](rust/tonk-lingo) |
 | **Links, access and accounts** | [`tonk-invite`](rust/tonk-invite) (link formats), [`tonk-access-service`](rust/tonk-access-service) (checks permissions, gives storage access), [`tonk-identity`](rust/tonk-identity) (passkey-based identity), [`tonk-account`](rust/tonk-account), [`tonk-email`](rust/tonk-email) |
 | **Clients** | [`tonk-worker`](rust/tonk-worker) (shared worker for browser and native hosts), [`tonk-worker-api`](rust/tonk-worker-api), [`tonk-ui`](rust/tonk-ui) (web app), [`tonk-cli`](rust/tonk-cli), [`desktop/`](desktop) (macOS app), [`tonk-language-server`](rust/tonk-language-server) |
 | **Agents** | [`tonk-agent-peer`](rust/tonk-agent-peer) (local MCP server), [`tonk-host-worker`](rust/tonk-host-worker) and [`tonk-view-peer`](rust/tonk-view-peer) (hosted MCP and embedded views), [`mcp/`](mcp) |

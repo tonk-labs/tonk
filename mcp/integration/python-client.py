@@ -17,9 +17,9 @@ async def main():
             resources = await session.list_resources()
             assert resources.resources
             await session.read_resource(resources.resources[0].uri)
-            written = await session.call_tool('tonk_evaluate', {'space': config['space'], 'document': 'integration-task!:\n  this: urn:test:python\n  title: Python SDK\n  done: false\n'})
+            written = await session.call_tool('tonk_evaluate', {'space': config['space'], 'document': '(assert (urn:test:python :task/title "Python SDK" :task/done false))'})
             assert not written.isError
-            result = await session.call_tool('tonk_query', {'space': config['space'], 'document': 'integration-task:\n  this: urn:test:python\n  title: ?title\n'})
+            result = await session.call_tool('tonk_query', {'space': config['space'], 'document': '(select (urn:test:python :integration/task {:title ?title}))'})
             assert not result.isError
             assert 'Python SDK' in json.dumps(result.structuredContent)
     print('Python MCP 1.26.0 protocol 2025-11-25: list, guide, write, readback passed')

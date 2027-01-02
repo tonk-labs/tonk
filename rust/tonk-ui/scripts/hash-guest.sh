@@ -87,4 +87,7 @@ EOF
 
 echo "hash-guest: js=$JS wasm=$WASM waJs=$WA_JS waCss=$WA_CSS"
 
+# Before the stamp, which lists what is served and its hashes.
+sh "$SCRIPT_DIR/whole-library.sh" "$TRUNK_STAGING_DIR/library"
+
 "$SCRIPT_DIR/stamp-service-worker.sh" "${TRUNK_STAGING_DIR:?TRUNK_STAGING_DIR not set}"

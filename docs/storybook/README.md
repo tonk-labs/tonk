@@ -238,7 +238,8 @@ The relevant source locations are:
   tests for command behavior.
 - [`rust/tonk-ui/src/bin/ui.rs`](../../rust/tonk-ui/src/bin/ui.rs): top-document
   route selection.
-- [`rust/tonk-core/assets/library/profile.yaml`](../../rust/tonk-core/assets/library/profile.yaml):
+- [`profile-views.clj`](../../rust/tonk-core/assets/library/profile-views.clj) and
+  [`profile-elements.clj`](../../rust/tonk-core/assets/library/profile-elements.clj):
   the hub and account-settings views and element declarations. Account settings
   fixture captures predate the account-view refactor; their source paths identify
   the successor view and ceremony implementations.

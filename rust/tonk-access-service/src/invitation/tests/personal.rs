@@ -1,5 +1,5 @@
 use super::*;
-use tonk_invite::personal::{Action, Device, Impact, Link, Scope, Slot};
+use tonk_invite::personal::{Action, Device, Impact, Link, Request, Scope, Slot};
 
 struct Actor {
     root: Did,
@@ -29,12 +29,10 @@ impl Actor {
         slot: &Slot,
         action: Action,
     ) -> Result<Value, InvitationError> {
-        let service = f.service.did();
         let client = Device {
             account: &self.root,
             signer: &self.signer,
             identity: Some(&self.identity),
-            service: &service,
         };
         let body = client
             .request(slot.clone(), action, self.path.as_ref())
@@ -44,6 +42,52 @@ impl Actor {
         let mut endpoint = f.service();
         endpoint.now = Timestamp::now().to_unix();
         endpoint.handle(&body).await
+    }
+    /// Sign a management request by hand, naming the audience of the
+    /// request and of the proof of write access inside it.
+    async fn manage_to(
+        &self,
+        f: &Fixture,
+        slot: &Slot,
+        action: Action,
+        audience: &Did,
+        authority_audience: &Did,
+    ) -> Result<Value, InvitationError> {
+        let path = self.path.as_ref().unwrap();
+        let authority = InvocationBuilder::new()
+            .issuer(self.signer.clone())
+            .audience(authority_audience)
+            .subject(&slot.space)
+            .command(vec!["use".into(), "personal-invite".into()])
+            .expiration(f.expiration())
+            .proofs(path.proof_cids().to_vec())
+            .try_build()
+            .await
+            .unwrap();
+        let authority = InvocationChain::new(authority, path.export().collect())
+            .to_bytes()
+            .unwrap();
+        let request = serde_json::to_string(&Request {
+            slot: slot.clone(),
+            action,
+            authority: Some(bs58::encode(authority).into_string()),
+        })
+        .unwrap();
+        let call = InvocationBuilder::new()
+            .issuer(self.signer.clone())
+            .audience(audience)
+            .subject(&self.root)
+            .command(vec!["personal-invite".into()])
+            .expiration(f.expiration())
+            .arguments([("request".to_owned(), Promised::String(request))].into())
+            .proofs(self.identity.proof_cids().to_vec())
+            .try_build()
+            .await
+            .unwrap();
+        let body = InvocationChain::new(call, self.identity.export().collect())
+            .to_bytes()
+            .unwrap();
+        f.service().handle(&body).await
     }
     async fn manage(&self, f: &Fixture, slot: &Slot, action: Action) -> Impact {
         serde_json::from_value(self.send(f, slot, action).await.unwrap()).unwrap()
@@ -96,6 +140,77 @@ fn claim(token: &str) -> Action {
     Action::Claim {
         token: token.into(),
     }
+}
+
+#[dialog_common::test]
+async fn personal_requests_are_addressed_to_their_subjects() {
+    let f = Fixture::new().await;
+    let slot = Slot {
+        space: f.space.did(),
+        inviter: f.sender.did(),
+    };
+    let path = grant(&f, &f.sender, vec!["use".into()]).await;
+    let owner = Actor::new(&f.sender, Some(&path)).await;
+    let body = Device {
+        account: &owner.root,
+        signer: &owner.signer,
+        identity: Some(&owner.identity),
+    }
+    .request(slot, get(), owner.path.as_ref())
+    .await
+    .unwrap();
+    let call = InvocationChain::<AnySignature>::try_from(body.as_slice()).unwrap();
+    assert_eq!(call.subject(), &f.sender.did());
+    assert_eq!(call.invocation.audience(), call.subject());
+    let Some(Promised::String(request)) = call.invocation.arguments().get("request") else {
+        panic!("the request travels as one string");
+    };
+    let request: Request = serde_json::from_str(request).unwrap();
+    let authority = bs58::decode(request.authority.unwrap()).into_vec().unwrap();
+    let authority = InvocationChain::<AnySignature>::try_from(authority.as_slice()).unwrap();
+    assert_eq!(authority.subject(), &f.space.did());
+    assert_eq!(authority.invocation.audience(), authority.subject());
+}
+
+/// Tabs still running a release from before the audience had to be the
+/// subject address the service in both invocations, and keep working. Any
+/// other audience is refused in either, and creates no mailbox.
+#[dialog_common::test]
+async fn personal_management_accepts_the_subject_or_the_service_as_audience() {
+    let f = Fixture::new().await;
+    let slot = Slot {
+        space: f.space.did(),
+        inviter: f.sender.did(),
+    };
+    let path = grant(&f, &f.sender, vec!["use".into()]).await;
+    let owner = Actor::new(&f.sender, Some(&path)).await;
+    let (account, space) = (f.sender.did(), f.space.did());
+    let (service, stranger) = (f.service.did(), f.mallory.did());
+
+    assert!(matches!(
+        owner.manage_to(&f, &slot, get(), &stranger, &space).await,
+        Err(InvitationError::Forbidden(Refusal::Audience))
+    ));
+    assert!(matches!(
+        owner.manage_to(&f, &slot, get(), &account, &stranger).await,
+        Err(InvitationError::Forbidden(Refusal::Authority))
+    ));
+    assert!(
+        f.store
+            .personal(space.as_str(), account.as_str())
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    owner
+        .manage_to(&f, &slot, get(), &service, &service)
+        .await
+        .unwrap();
+    owner
+        .manage_to(&f, &slot, get(), &account, &space)
+        .await
+        .unwrap();
 }
 
 #[dialog_common::test]
@@ -334,12 +449,10 @@ async fn personal_poll_rechecks_device_fences_and_reports_checker_outages() {
     let link = owner.manage(&f, &slot, get()).await.link.unwrap();
     recipient.send(&f, &slot, claim(&link.token)).await.unwrap();
     let queued = owner.prepare(&f, &slot, &recipient.root).await;
-    let service = f.service.did();
     let request = Device {
         account: &second.root,
         signer: &second.signer,
         identity: Some(&second.identity),
-        service: &service,
     }
     .request(slot.clone(), Action::Poll, None)
     .await

@@ -37,10 +37,10 @@ public enum CLITools {
       guard let document = fields["document"]?.string,
         !document.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
         document.utf8.count <= 32000,
-        document.range(of: "!(?!:)|%TAG", options: .regularExpression) == nil
+        !document.contains("@include")
       else {
         throw HarnessError.message(
-          "Provide up to 32 KB of inline notation. YAML tags and includes are unavailable; only assertion suffix !: is allowed."
+          "Provide up to 32 KB of inline notation. It can include no file."
         )
       }
       var args = ["--space", "attached", "eval", "-c", document, "--quiet", "--json"]
