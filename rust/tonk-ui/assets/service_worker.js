@@ -1543,7 +1543,9 @@ function evictionRecoveryResponse() {
     }
   };
 
-  retry.addEventListener("click", check);
+  // A reload asks the worker in control now for the page, which may be the
+  // successor by then, and checks for an update again if it has none.
+  retry.addEventListener("click", () => location.reload());
   try {
     if (sessionStorage.getItem(key) === "1") {
       sessionStorage.removeItem(key);
