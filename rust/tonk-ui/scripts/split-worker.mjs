@@ -37,6 +37,11 @@ const SMALL = 1000;
 // Browsers that open the site. Side by side they slow each other down, which
 // changes the order things happen in, as a slower machine does.
 const VISITS = 4;
+// More of them, whose page is left this long after it began to load its views,
+// and opened again. What a page leaves half done runs code of its own. They are
+// told apart by the height of their window.
+const HASTY_VISITS = [0, 300];
+const HASTY_HEIGHT = 1000;
 const VISIT_TIMEOUT_MS = 60_000;
 // How long a page that is drawn is recorded for. What it still does by itself
 // must not find its code missing either.
@@ -150,9 +155,14 @@ export { initSync, __wbg_init as default };`]]);
     replaceOnce(join(site, "index.html"), [["</head>", `<script>
 const { fetch: send } = window;
 let load;
+const haste = ${JSON.stringify(HASTY_VISITS)}[outerHeight - ${HASTY_HEIGHT}];
 window.fetch = (...request) => {
     const asked = new Request(...request);
     if (asked.url.endsWith("/branch/main/transact")) load = asked.clone();
+    if (load && haste !== undefined && !sessionStorage.hasty) {
+        sessionStorage.hasty = "left";
+        setTimeout(() => location.reload(), haste);
+    }
     return send(asked);
 };
 navigator.serviceWorker.addEventListener("message", ({ data }) => {
@@ -166,6 +176,7 @@ navigator.serviceWorker.addEventListener("message", ({ data }) => {
 /// Open the site in new browsers and return what their workers noted.
 async function record(site, scratch) {
     const visit = async (number) => {
+        const height = number < VISITS ? 800 : HASTY_HEIGHT + number - VISITS;
         let finish;
         const notes = new Promise((resolve) => { finish = resolve; });
         const server = createServer((request, response) => {
@@ -195,7 +206,7 @@ async function record(site, scratch) {
         await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
         const browser = spawn(chrome, [
             "--headless=new", "--no-sandbox", "--no-first-run", "--disable-gpu",
-            "--disable-dev-shm-usage", `--user-data-dir=${join(scratch, `browser-${number}`)}`,
+            "--disable-dev-shm-usage", `--window-size=1200,${height}`, `--user-data-dir=${join(scratch, `browser-${number}`)}`,
             `http://localhost:${server.address().port}/`,
         ], { stdio: "ignore", detached: true, env: { ...process.env, HOME: scratch } });
         const gone = new Promise((resolve) => browser.on("close", resolve));
@@ -223,7 +234,7 @@ async function record(site, scratch) {
             server.close();
         }
     };
-    return Promise.all(Array.from({ length: VISITS }, (_, number) => visit(number)));
+    return Promise.all(Array.from({ length: VISITS + HASTY_VISITS.length }, (_, number) => visit(number)));
 }
 
 /// Let wasm-bindgen's glue load the module in two steps.

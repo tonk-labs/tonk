@@ -586,10 +586,10 @@ async function verifiedGenerationResponse(cacheNames, key, expectedHash) {
 async function installWorkerRuntime() {
     const early = self.registration.active != null || await isFirstVisit();
     const files = early ? [WORKER_MAIN] : WORKER_FILES;
-    await Promise.all(files.map(pinWorkerFile));
+    await Promise.all(files.map(file => pinWorkerFile(file)));
 }
 
-async function pinWorkerFile(file) {
+async function pinWorkerFile(file, signal = undefined) {
     if (await verifiedGenerationResponse([RUNTIME_CACHE], file.url, file.hash)) return;
 
     const names = await caches.keys();
@@ -597,7 +597,7 @@ async function pinWorkerFile(file) {
         const build = parseFinalWorkerGeneration(name) ?? parseRuntimeGeneration(name);
         return build != null && build !== BUILD_ID;
     });
-    const bytes = await fetchVerifiedWorkerWasm(reusable, file);
+    const bytes = await fetchVerifiedWorkerWasm(reusable, file, signal);
     const runtimeExisted = names.includes(RUNTIME_CACHE);
     try {
         const runtime = await caches.open(RUNTIME_CACHE);
@@ -1123,7 +1123,8 @@ let madeWay = false;
 async function startOver() {
     log(`Starting over: ${missingCode.length} calls of code that was not here`);
     try {
-        await pinWorkerFile(WORKER_REST);
+        // A successor has its own files, and waits for this one to end.
+        await Promise.race([pinWorkerFile(WORKER_REST, restDownload.signal), successorIsHere]);
     } catch (error) {
         // A deploy took the file away: the page opens on the build that came.
         // Without a network there is nothing to open it on, so it stays.
@@ -1919,6 +1920,12 @@ async function rustFetch(event) {
         } catch (error) {
             return incompleteWorkerResponse(error);
         }
+    }
+    if (workerRest === "waiting" && typeof event.waitUntil === "function") {
+        // Rust holds the event for work of its own, which never ends once code
+        // is missing and would keep this worker, and a successor out.
+        const hold = event.waitUntil.bind(event);
+        event.waitUntil = work => hold(Promise.race([work, codeMissed]));
     }
     return Promise.race([
         worker.onfetch(event),

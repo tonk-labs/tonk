@@ -3000,7 +3000,8 @@ describe("a worker in two files", () => {
         update: async () => { moved.push("updated"); },
       },
       fetchImpl: async (input, init) => {
-        const { pathname } = new URL(input.url ?? input);
+        // As a browser does, refuse options that are of no use to a fetch.
+        const { pathname } = new URL(new Request(input, init).url);
         asked.push(pathname);
         if (pathname === "/worker_bg.wasm") return new Response(MAIN);
         if (pathname === "/worker_rest.wasm") return rest(init?.signal);
@@ -3139,6 +3140,35 @@ describe("a worker in two files", () => {
     assert.ok(download.aborted, "the download still takes its share of the line");
     assert.equal((await refused.json()).error.kind, "worker-incomplete");
     assert.equal(served.length, 1);
+  });
+
+  test("a worker that lacks code makes way for an installed successor without the second file", async () => {
+    const { mod, env, moved, loaded } = await visit({ rest: () => new Promise(() => {}) });
+    await mod.installWorkerRuntime();
+    await loaded();
+    globalThis.__missing(7);
+    const { registration } = env.self;
+    registration.active = env.self.serviceWorker = {};
+    registration.waiting = {};
+    await mod.retireActiveIncumbent("a newer worker installed successfully").catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(moved.filter((to) => to !== "updated"), [FRONT.url]);
+  });
+
+  test("work that stops for missing code does not hold its event", async () => {
+    const { mod } = await visit();
+    await mod.installWorkerRuntime();
+    globalThis.__served = () => new Response("served");
+    const held = [];
+    const event = {
+      request: new Request("https://tonk.test/api/identify"),
+      waitUntil: (work) => held.push(work),
+    };
+    await mod.rustFetch(event);
+    event.waitUntil(new Promise(() => {}));
+    globalThis.__missing(7);
+    await held[0];
+    await new Promise((resolve) => setTimeout(resolve, 20));
   });
 
   test("a successor whose second file is gone asks for the build that came", async () => {
