@@ -1106,7 +1106,7 @@ async fn it_finds_an_issue_a_table_and_a_notebook_by_name() {
 }
 
 /// `view` of `model` on `of`, with the facts of `said`, as the page is sent it.
-async fn account_view(text: &str, (model, view): (&str, &str), of: &str, said: &[&str]) -> String {
+async fn view_of(text: &str, (model, view): (&str, &str), of: &str, said: &[&str]) -> String {
     let (stack, env) = holding(text).await;
     for fact in said {
         run(&stack, fact, &env).await.expect("the fact lands");
@@ -1153,13 +1153,13 @@ async fn it_draws_the_settings_without_any_one_part() {
         let rest = facts.iter().enumerate().filter(|(at, _)| *at != missing);
         let mut said = vec![REGISTERED];
         said.extend(rest.map(|(_, (fact, _))| *fact));
-        let page = account_view(&text, settings, ACCOUNT, &said).await;
+        let page = view_of(&text, settings, ACCOUNT, &said).await;
         assert!(page.contains("data-settings-email"));
         for (at, (_, mark)) in facts.iter().enumerate() {
             assert_eq!(page.contains(mark), at != missing, "{mark} at {missing}");
         }
     }
-    let none = account_view(&text, settings, ACCOUNT, &[REGISTERED]).await;
+    let none = view_of(&text, settings, ACCOUNT, &[REGISTERED]).await;
     assert!(none.contains("data-settings-email"));
 }
 
@@ -1193,7 +1193,7 @@ async fn it_draws_the_deletion_and_the_label_with_and_without_what_they_hold() {
         for with in [false, true] {
             let mut said = base.clone();
             said.extend(with.then_some(more));
-            let page = account_view(&text, view, of, &said).await;
+            let page = view_of(&text, view, of, &said).await;
             assert!(page.contains(always), "{said:?}");
             assert_eq!(page.contains(mark), with, "{said:?}");
             assert!(!page.contains("Bob"));
@@ -1211,6 +1211,26 @@ async fn it_draws_a_persons_view_in_the_settings() {
   (?this :account/passkey {:created-on ?created-on})
   (?view = [:b {:data-mine ""} ?created-on]))"#;
     let settings = ("xyz.tonk.account/registered", "settings");
-    let page = account_view(&text, settings, ACCOUNT, &[theirs, REGISTERED, passkey]).await;
+    let page = view_of(&text, settings, ACCOUNT, &[theirs, REGISTERED, passkey]).await;
     assert!(page.contains("data-mine"));
+}
+
+/// The page of a link says that it joins, and why it did not where it failed.
+#[dialog_common::test]
+async fn it_draws_a_join_as_far_as_it_is() {
+    let text = library(tonk_library::PROFILE).await;
+    let site = r#"(assert (site:1 :site/path "/join/a" :in :session))"#;
+    let joins = r#"(assert (state:join :join/status case:pending :in :session))"#;
+    let failed = r#"(assert (state:join :join/reason "no luck" :in :session))
+(assert (state:join :join/kind "refused" :in :session))"#;
+    for (said, marks) in [
+        (vec![site], [false, false]),
+        (vec![site, joins], [true, false]),
+        (vec![site, joins, failed], [true, true]),
+    ] {
+        let page = view_of(&text, ("xyz.tonk.join/route", "ui"), "site:1", &said).await;
+        assert!(page.contains("join-paste-form"), "{said:?}");
+        let drawn = ["join-opening-status", "join-closed"].map(|mark| page.contains(mark));
+        assert_eq!(drawn, marks, "{said:?}");
+    }
 }

@@ -804,7 +804,7 @@ fn it_styles_the_absent_space_as_tonk_edge_chrome() {
     for contract in [
         ".space-unknown .space-join:not(:has(.join-status)) { display:none; }",
         ".space-unknown:has(.space-join .join-status) { padding:0; }",
-        ".space-unknown .space-join :is(tonk-display, tonk-view, .join-card-wrap, .join-status) { display:contents; }",
+        ".space-unknown .space-join :is(tonk-display, tonk-view, .join-card-wrap, .join-status, [data-part]) { display:contents; }",
     ] {
         assert!(PROFILE.contains(contract), "missing `{contract}`");
     }
@@ -1498,7 +1498,7 @@ fn it_keeps_join_failure_chrome_and_actions_visually_consistent() {
     );
     assert!(
         PROFILE.contains(".join-status:has(.join-closed) .join-opening { display:none; }"),
-        "retained failure content must suppress the opening row even while its display reconnects",
+        "a join that failed is no longer opening",
     );
 
     let opening = css_rule(&PROFILE, ".join-opening {");
@@ -1517,7 +1517,7 @@ fn it_keeps_join_failure_chrome_and_actions_visually_consistent() {
     assert!(PROFILE.contains("class=\"join-opening-status\""));
     assert!(PROFILE.contains("class=\"tonk-pulse\""));
     assert!(PROFILE.contains(
-        ".join-view:not([data-path=\"/join\"]):has(.join-status-slot[data-state=\"ready\"]):not(:has(.join-closed))"
+        ".join-view:not([data-path=\"/join\"]):has(.join-status):not(:has(.join-closed))"
     ));
 
     // The answers are the hub's buttons, at the right edge.
