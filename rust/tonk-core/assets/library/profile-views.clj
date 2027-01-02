@@ -299,10 +299,14 @@
 
 (view/html (?this :account-registered-view/settings ?view)
   (?this :account/registered {:email ?email})
+  (tonk:account :hub-account/names {:html ?names})
+  (tonk:account :hub-account/passkeys {:html ?passkeys})
+  (tonk:account :hub-account/phrases {:html ?phrases})
+  (tonk:account :hub-account/phrase-setup {:html ?setup})
   (?view = [:div {:data-account-registered ""}
              [:section {:class "hub-sec" :aria-labelledby "sec-details"}
                [:div {:class "hub-sec-h"} [:h3 {:id "sec-details"} "your details"]]
-               [:tonk-display {:model :xyz.tonk.account/name :view "editable"}]
+               ?names
                [:div {:class "hub-kv"}
                  [:span {:class "hub-kv-l"} "email"]
                  [:span {:class "hub-kv-text" :data-settings-email ""} ?email]]
@@ -317,17 +321,15 @@
                            :data-account "tonk:add-passkey"
                            :onclick {:assert (:tonk/add-passkey! {:account tonk:add-passkey}) :prevent-default true}}
                    "add a passkey"]]
-               [:div {:class "hub-items passkey-list"}
-                 [:tonk-display {:model :xyz.tonk.account/passkey}]]
+               [:div {:class "hub-items passkey-list"} ?passkeys]
                [:p {:class "hub-note" :data-passkeys-note ""}
                  "Your device, browser or password manager stores your passkey."]]
              [:section {:class "hub-sec recovery-panel"
                         :aria-labelledby "sec-recovery"
                         :data-recovery-panel ""}
                [:div {:class "hub-sec-h"} [:h3 {:id "sec-recovery"} "recovery phrase"]]
-               [:div {:class "hub-items passkey-list"}
-                 [:tonk-display {:model :xyz.tonk.recovery/phrase}]]
-               [:tonk-display {:model :xyz.tonk.account/active :view "recovery-setup"}]
+               [:div {:class "hub-items passkey-list"} ?phrases]
+               ?setup
                [:p {:class "hub-note recovery-inactive"}
                  "Confirm your email to set up a recovery phrase."]]]))
 
@@ -335,11 +337,11 @@
 
 (view/html (?this :account-registered-view/deletion ?view)
   (?this :account/registered {:email ?email})
+  (tonk:account :hub-account/owned {:html ?owned})
   (?view = [:section {:class "hub-sec hub-apart" :aria-label "delete account"}
              [:p {:class "hub-note" :data-delete-scope ""}
                "Deletes your account and the spaces you own."]
-             [:span {:data-delete-owned "" :hidden true}
-               [:tonk-display {:model :xyz.tonk.space/owned :view "deletion"}]]
+             [:span {:data-delete-owned "" :hidden true} ?owned]
              [:button {:class "hub-btn" :type "button" :data-delete-account-open ""}
                "delete account"]
              [:div {:class "hub-ask"
@@ -422,6 +424,44 @@
              [:span {:class "hub-item-meta"}
                "added "
                [:span {:data-settings-passkey-created ""} ?created-at]]]))
+
+; What the account's views are made of. Each part lists the views of what there is, so
+; it is there, and empty, where there is nothing: a view whose part has no row isn't
+; drawn at all. A part reads each view by its name, so one that a person rewrote is
+; drawn in its place. The hub places these views by displays: it is drawn before
+; any of them is read, and a page that placed them itself would wait for all.
+(concept :hub-account/names :the xyz.tonk.hub.account/names :as {:html any})
+(concept :hub-account/passkeys :the xyz.tonk.hub.account/passkeys :as {:html any})
+(concept :hub-account/phrases :the xyz.tonk.hub.account/phrases :as {:html any})
+(concept :hub-account/phrase-setup :the xyz.tonk.hub.account/phrase-setup :as {:html any})
+(concept :hub-account/owned :the xyz.tonk.hub.account/owned :as {:html any})
+(concept :hub-account/linked :the xyz.tonk.hub.account/linked :as {:html any})
+
+(view/html (tonk:account :hub-account/names ?view)
+  (?of :account-name-view/editable {:html ?part})
+  (?view = [:div {:data-part ""} ... (distinct [:div {:data-part "" :data-of ?of} ?part])]))
+
+(view/html (tonk:account :hub-account/passkeys ?view)
+  (?of :account-passkey-view/directory {:html ?part})
+  (?view = [:div {:data-part ""} ... (distinct [:div {:data-part "" :data-of ?of} ?part])]))
+
+(view/html (tonk:account :hub-account/phrases ?view)
+  (?of :recovery-phrase-view/directory {:html ?part})
+  (?view = [:div {:data-part ""} ... (distinct [:div {:data-part "" :data-of ?of} ?part])]))
+
+(view/html (tonk:account :hub-account/phrase-setup ?view)
+  (?of :account-active-view/recovery-setup {:html ?part})
+  (?view = [:div {:data-part ""} ... (distinct [:div {:data-part "" :data-of ?of} ?part])]))
+
+(view/html (tonk:account :hub-account/owned ?view)
+  (?of :space-owned-view/deletion {:html ?part})
+  (?view = [:div {:data-part ""} ... (distinct [:div {:data-part "" :data-of ?of} ?part])]))
+
+; The name of the account that this device is linked to.
+(view/html (tonk:account :hub-account/linked ?view)
+  (_ :account/link {:account ?account})
+  (?account :account-name-view/directory {:html ?name})
+  (?view = [:div {:data-part ""} ... (distinct [:div {:data-part "" :data-of ?account} ?name])]))
 
 (concept :hub-view/ui :the xyz.tonk.hub.view/ui :as {:html any})
 
@@ -1349,11 +1389,11 @@
 (concept :account-link-view/label :the xyz.tonk.account.link.view/label :as {:html any})
 
 (view/html (?this :account-link-view/label ?view)
-  (?this :account/link {:account ?account})
+  (?this :account/link _)
+  (tonk:account :hub-account/linked {:html ?linked})
   (?view = [:span {:data-account-link-row "" :data-of ?this}
              [:span {:data-account-linked "" :hidden true}]
-             [:tonk-display {:model :xyz.tonk.account/name :entity ?account :view "directory"}
-               [:span {:slot "no-entity"}]]]))
+             ?linked]))
 
 (concept :account-status-view/notice :the xyz.tonk.account.status.view/notice :as {:html any})
 
@@ -1382,8 +1422,7 @@
 
 (view/html (?this :space-owned-view/deletion ?view)
   (?this :space/owned _)
-  (?view = [:span {:data-owned-space "" :data-of ?this}
-             [:tonk-display {:model :xyz.tonk/space :entity ?this :view "name"}]]))
+  (?view = [:span {:data-owned-space "" :data-of ?this}]))
 
 (concept :space-view/name :the xyz.tonk.space.view/name :as {:html any})
 

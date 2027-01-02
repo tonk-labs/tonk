@@ -234,6 +234,7 @@ tonk-display:has(.space-card) > .hub-failed { display:none; }
   .agent-browser [data-agent-index] { max-height:150px; }
 }
 .hub-page account-settings [data-account-sheet] tonk-display { display:contents; }
+[data-part] { display:contents; }
 .hub-page account-settings [data-account-sheet] [data-account-registered] { display:contents; }
 /* The account sheet is a hub sheet: its type, its 16px gutter, a rule
    between sections, and no gap above it. Each section renders
@@ -278,7 +279,7 @@ tonk-display:has(.space-card) > .hub-failed { display:none; }
 .hub-page account-settings .settings-field { display:grid; gap:8px; margin-top:12px; }
 .hub-page account-settings .settings-field b { min-height:48px; padding:13px 16px;
   background:var(--wash); font:400 16px/1.4 var(--sans); overflow-wrap:anywhere; }
-.hub-page account-settings .passkey-list tonk-display { display:grid; gap:8px; }
+.hub-page account-settings .passkey-list > [data-part] { display:grid; gap:8px; }
 .hub-page account-settings .passkey-card { display:flex; align-items:center; gap:12px;
   min-height:64px; padding:16px; background:var(--wash); }
 .hub-page account-settings .passkey-mark { width:28px; height:28px; padding:5px; flex:none; }
@@ -287,15 +288,10 @@ tonk-display:has(.space-card) > .hub-failed { display:none; }
   color:var(--soft); font:400 13px/1.5 var(--sans); }
 .hub-page account-settings .expl { max-width:60ch; margin:14px 0 0;
   font:400 15px/1.6 var(--sans); }
-/* The setup's template names no field, so its display draws it
-   even with no active account to render: key on the display's
-   own state instead. Setup only for an active account with no
-   phrase; the activation note only while the account is not
-   active. */
-.hub-page account-settings .recovery-panel .recovery-inactive,
-.hub-page account-settings .recovery-panel tonk-display[view="recovery-setup"]:not([data-state="ready"]),
-.hub-page account-settings .recovery-panel:has([data-recovery-phrase-row]) tonk-display[view="recovery-setup"] { display:none; }
-.hub-page account-settings .recovery-panel:has(tonk-display[view="recovery-setup"][data-state="empty"]):not(:has([data-recovery-phrase-row])) .recovery-inactive { display:block; }
+/* Setup only for an active account with no phrase; the activation note
+   only while the account is not active. */
+.hub-page account-settings .recovery-panel:has([data-recovery-phrase-row]) :is([data-recovery-setup], .recovery-inactive),
+.hub-page account-settings .recovery-panel:has([data-recovery-setup]) .recovery-inactive { display:none; }
 .hub-page account-settings .recovery-ack { display:flex; align-items:flex-start; gap:10px;
   width:fit-content; max-width:100%; margin:14px 0 0; cursor:pointer;
   font:400 15px/1.6 var(--sans); }

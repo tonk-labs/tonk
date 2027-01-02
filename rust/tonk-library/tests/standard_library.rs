@@ -370,8 +370,8 @@ fn it_names_the_menu_methods_open_and_close() {
 #[dialog_common::test]
 fn it_renders_the_account_bar_from_facts() {
     assert!(
-        PROFILE.contains(r#"model=":xyz.tonk.account/name""#),
-        "the account bar must render `tonk:account/name` as a display, not paint it",
+        PROFILE.contains("xyz.tonk.account.name.view/directory"),
+        "the account bar must place the view of `tonk:account/name`, not paint it",
     );
     assert!(
         PROFILE.contains("xyz.tonk.ceremony/state"),
@@ -1297,7 +1297,7 @@ fn it_serves_settings_as_a_routed_page_of_the_hub() {
     assert!(deletion.contains("data-ask-keep>keep account</button>"));
     assert!(deletion.contains("<span data-delete-submit-label>delete with passkey</span>"));
     assert!(
-        deletion.contains(r#"<tonk-display model=":xyz.tonk.space/owned" view="deletion">"#),
+        deletion.contains("<span data-delete-owned hidden>{owned}</span>"),
         "what the deletion deletes is counted from the owned-space facts",
     );
     assert!(!deletion.contains("data-delete-confirm"));
