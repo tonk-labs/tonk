@@ -31,11 +31,11 @@ tonk join 'TOOL_LINK'
 tonk invite
 
 # Evaluate a notation document: inline, from a file, or piped.
-tonk eval -c '(select (:memory claim-one {:the :xyz.tonk.repo/name :of ?repo :is ?name}))'
+tonk eval -c '(:memory claim-one {:the :xyz.tonk.repo/name :of ?repo :is ?name})'
 tonk eval ./doc.clj
 tonk eval interactive.clj --home todo # install the document and replace the home atomically
 cat doc.clj | tonk eval -
-tonk eval -c '(select (:memory claim-one {:the :xyz.tonk.repo/name :of ?repo :is ?name}))' --json --quiet
+tonk eval -c '(:memory claim-one {:the :xyz.tonk.repo/name :of ?repo :is ?name})' --json --quiet
 
 # Inspect the branch.
 tonk show         # every named field + concept as re-submittable notation

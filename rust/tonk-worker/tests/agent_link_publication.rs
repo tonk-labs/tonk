@@ -225,9 +225,9 @@ async fn lost_publication_response_is_retained_without_retry() -> anyhow::Result
 const SCHEMA: &str = "(concept :publication/title :the example.publication/title :as text)
 (concept :publication/left :the example.publication/left :as text)
 (concept :publication/right :the example.publication/right :as text)";
-const ASK: &str = "(select (?this :publication/title ?title))
-(select (?this :publication/left ?left))
-(select (?this :publication/right ?right))";
+const ASK: &str = "(?this :publication/title ?title)
+(?this :publication/left ?left)
+(?this :publication/right ?right)";
 
 /// Every row of an answer, as notation.
 fn told(answer: &serde_json::Value) -> Vec<String> {

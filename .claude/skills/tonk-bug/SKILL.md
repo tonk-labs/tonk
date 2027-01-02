@@ -25,8 +25,8 @@ to preview it. `--no-sync` still permits a local commit.
 ```clj
 (concept :bug/ordering :the squash.bug/ordering :as integer)
 (concept :bug/ident :the squash.bug/ident :as text)
-(select {:last (max ?n)} (?bug :bug/ordering ?n))
-(select (?bug :bug/ident ?ident))
+(query (deduce (my:bugs :my/last (max ?n))) (?bug :bug/ordering ?n))
+(?bug :bug/ident ?ident)
 ```
 
 Add one to the greatest ordering. Check
@@ -59,8 +59,8 @@ Replace the sample subject with a fresh URI and set both numbers. Use
 (concept :bug/ident :the squash.bug/ident :as text)
 (concept :bug/title :the squash.bug/title :as text)
 (concept :bug/status :the squash.bug/status :as text)
-(select (?bug :bug/ident "BUG-15" :bug/title (option ?title)))
-(select (?bug :bug/status "triage" :bug/ident (option ?ident)))
+(?bug :bug/ident "BUG-15" :bug/title (option ?title))
+(?bug :bug/status "triage" :bug/ident (option ?ident))
 ```
 
 Use the returned subject for edits. Resolve duplicates before writing.
@@ -69,7 +69,7 @@ Use the returned subject for edits. Resolve duplicates before writing.
 
 ```clj
 (concept :person/name :the squash.person/name :as text)
-(select (?person :person/name "Irakli Gozalishvili"))
+(?person :person/name "Irakli Gozalishvili")
 ```
 
 Check the display name and use the person's DID as quoted text for the
@@ -100,5 +100,5 @@ Use an entity for a reference to another bug. The star keeps other dependencies.
 ```clj
 (concept :bug/dependency :the squash.bug/dependency :as entity)
 (assert (urn:example:bug:15 :bug/dependency* urn:example:bug:12))
-(select (?bug :bug/dependency* ?other))
+(?bug :bug/dependency* ?other)
 ```

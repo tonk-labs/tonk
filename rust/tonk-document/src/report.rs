@@ -290,7 +290,7 @@ pub(crate) fn displaces(form: &Syntax) -> Vec<String> {
         return Vec::new();
     };
     if word == "retract" {
-        return vec![format!("(select {fact})")];
+        return vec![format!("{fact}")];
     }
     let Syntax::Application(of, facts) = fact else {
         return Vec::new();
@@ -305,7 +305,7 @@ pub(crate) fn displaces(form: &Syntax) -> Vec<String> {
     let layer = layer.unwrap_or_default();
     let one = pairs.iter().map(|(relation, _)| relation);
     let one = one.filter(|relation| !relation.ends_with(['*', '!']));
-    one.map(|relation| format!("(select ({of} {relation} ?held{layer}))"))
+    one.map(|relation| format!("({of} {relation} ?held{layer})"))
         .collect()
 }
 

@@ -16,7 +16,7 @@ const SCHEMA = [
   '(concept :spike/record :the integration.spike/record :as {:title text})',
   '(rule (deduce (?this :spike/record {:title ?title})) (?this :spike/title ?title))',
 ].join('\n');
-const RECORDS = '(select (?this :spike/record {:title ?title}))';
+const RECORDS = '(?this :spike/record {:title ?title})';
 const client = new Client({ name: 'agent-link-spike-integration', version: '1' });
 await client.connect(
   new StdioClientTransport({

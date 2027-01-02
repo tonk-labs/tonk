@@ -308,7 +308,7 @@ test('authenticated HTTP checks each request and cannot cross tenant authority',
       const response = await client.callTool({
         name: 'tonk_query',
         arguments: {
-          document: '(select (:memory claim-one {:the :demo.book/title :of ?book :is ?title}))',
+          document: '(:memory claim-one {:the :demo.book/title :of ?book :is ?title})',
         },
       });
       assert.equal(response.structuredContent.tenant, `tenant-${i}`);

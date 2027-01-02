@@ -3719,7 +3719,7 @@ mod held_sync_tests {
             &tonk,
             key,
             "main",
-            "(select (?note :note/title ?title))".to_owned(),
+            "(?note :note/title ?title)".to_owned(),
             false,
         )
         .await

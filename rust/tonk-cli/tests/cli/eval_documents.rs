@@ -28,7 +28,7 @@ const PAGE: &str = r#"
 "#;
 
 /// The question whose answers are the pages.
-const PAGES: &str = "(select (id:page-home :example/page {:title ?title :hero ?hero}))";
+const PAGES: &str = "(id:page-home :example/page {:title ?title :hero ?hero})";
 
 /// Lay out `site/00-schema.clj` and `site/pages/home.clj`, and return the
 /// directory to evaluate.
@@ -309,9 +309,7 @@ mod when_the_upstream_moves_during_a_write {
             upstream_revision(&test).await?.map(|r| r.tree),
             local_revision(&test).await?.map(|r| r.tree)
         );
-        let found = test
-            .eval_inline("(select (?page :page/title ?title))")
-            .await?;
+        let found = test.eval_inline("(?page :page/title ?title)").await?;
         assert!(found.stdout.contains("Welcome"), "{}", found.stdout);
         assert!(
             found.stdout.contains("Written elsewhere"),

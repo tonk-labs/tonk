@@ -19,7 +19,7 @@ On the meta branch, use the stored subject to find the repository each replica h
 
 ```clj
 (concept :held/subject :the xyz.tonk.replica/subject :as entity)
-(select (?replica :held/subject ?subject))
+(?replica :held/subject ?subject)
 ```
 
 The Rust types below describe the implementation. Use the library declarations for notation names.

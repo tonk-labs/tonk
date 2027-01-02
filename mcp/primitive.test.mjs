@@ -5,8 +5,7 @@ import { workerPrimitive } from './primitive.mjs';
 const subject = 'did:key:z6Test';
 
 test('portable primitive preserves multi-document input, cancellation and worker envelopes', async () => {
-  const document =
-    '(assert (id:one :example/title "one"))\n\n(select (?one :example/title ?title))\n';
+  const document = '(assert (id:one :example/title "one"))\n\n(?one :example/title ?title)\n';
   const envelope = { revision: { opaque: [1, 2] }, matches: [], effects: { commands: 1 } };
   const signal = new AbortController().signal;
   const calls = [];
@@ -43,7 +42,7 @@ test('read-only gate, UTF-8 limit, target override and cancellation reject befor
   });
   assert.deepEqual(backend.capabilities, ['tonk_query']);
   await assert.rejects(
-    backend.call('tonk_evaluate', { document: '(select (?one :example/title ?title))' }),
+    backend.call('tonk_evaluate', { document: '(?one :example/title ?title)' }),
     /read-only/,
   );
   for (const args of [
@@ -52,17 +51,13 @@ test('read-only gate, UTF-8 limit, target override and cancellation reject befor
     {},
     { document: ' ' },
     { document: 'é'.repeat(16001) },
-    { document: '(select (?one :example/title ?title))', space: 'did:key:other' },
-    { document: '(select (?one :example/title ?title))', branch: 'other' },
+    { document: '(?one :example/title ?title)', space: 'did:key:other' },
+    { document: '(?one :example/title ?title)', branch: 'other' },
   ]) {
     await assert.rejects(backend.call('tonk_query', args));
   }
   await assert.rejects(
-    backend.call(
-      'tonk_query',
-      { document: '(select (?one :example/title ?title))' },
-      AbortSignal.abort(),
-    ),
+    backend.call('tonk_query', { document: '(?one :example/title ?title)' }, AbortSignal.abort()),
   );
   assert.equal(calls, 0);
 });
@@ -122,7 +117,7 @@ test('oversized success and analysis-error streams stop reading and cancel witho
         },
       });
       await assert.rejects(
-        backend.call(name, { document: '(select (?one :example/title ?title))' }),
+        backend.call(name, { document: '(?one :example/title ?title)' }),
         name === 'tonk_evaluate' ? /Do not repeat/ : /query/,
       );
       assert.equal(calls, 1);
@@ -151,7 +146,7 @@ test('response byte boundary preserves split UTF-8 and the unchanged envelope', 
       ),
   });
   assert.deepEqual(
-    await backend.call('tonk_query', { document: '(select (?one :example/title ?title))' }),
+    await backend.call('tonk_query', { document: '(?one :example/title ?title)' }),
     envelope,
   );
 });

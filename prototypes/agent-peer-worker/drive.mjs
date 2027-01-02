@@ -95,9 +95,9 @@ if (command === "setup") {
   const { headers, space } = auth();
   let r = await call("GET", "/spaces", undefined, headers);
   summary("list spaces", r); console.log("  ", r.text);
-  r = await call("POST", `/${space}/api/query`, `(select (urn:spike:note:7 :note/title ?title))`, headers);
+  r = await call("POST", `/${space}/api/query`, `(urn:spike:note:7 :note/title ?title)`, headers);
   summary("query one", r); console.log("  ", r.text.slice(0, 300));
-  r = await call("POST", `/${space}/api/query`, `(select (?note :note/tag "tag-3" :note/title ?title))`, headers);
+  r = await call("POST", `/${space}/api/query`, `(?note :note/tag "tag-3" :note/title ?title)`, headers);
   summary("query tag", r); console.log("  ", r.text.length, "bytes");
   r = await call("POST", `/${space}/api/evaluate`, `(assert (urn:spike:note:ops :note/title "Written at ${new Date().toISOString()}" :note/body "ops" :note/rank 0 :note/tag "ops"))`, headers);
   summary("evaluate", r); console.log("  ", r.text.slice(0, 300));
@@ -118,7 +118,7 @@ if (command === "setup") {
   const n = Number(process.argv[3] ?? 10);
   const { headers, space } = auth();
   for (let i = 0; i < n; i++) {
-    const r = await call("POST", `/${space}/api/query`, `(select (urn:spike:note:${i * 13} :note/title ?title))`, headers);
+    const r = await call("POST", `/${space}/api/query`, `(urn:spike:note:${i * 13} :note/title ?title)`, headers);
     summary(`query ${i}`, r);
   }
 } else if (command === "cpu") {
@@ -135,7 +135,7 @@ if (command === "setup") {
   const asset = new Uint8Array(1024 * 1024).map((_, i) => (i * 7) & 255);
   let stored = null;
   const ops = {
-    "query-point": (i) => call("POST", `/${space}/api/query`, `(select (urn:spike:note:${(i * 977) % 20000} :note/title ?title))`, headers),
+    "query-point": (i) => call("POST", `/${space}/api/query`, `(urn:spike:note:${(i * 977) % 20000} :note/title ?title)`, headers),
     "query-tag": (i) => call("POST", `/${space}/api/query`, `spike-note:\n  tag: "tag-${i % 50}"\n  title: ?title\n`, headers),
     "query-scan": () => call("POST", `/${space}/api/query`, `spike-note:\n  title: ?title\n  rank: ?rank\n`, headers),
     "evaluate-one": (i) => call("POST", `/${space}/api/evaluate`, `(assert (urn:spike:note:cpu-${i} :note/title "cpu ${i} ${Date.now()}" :note/body "x" :note/rank ${i} :note/tag "cpu"))`, headers),

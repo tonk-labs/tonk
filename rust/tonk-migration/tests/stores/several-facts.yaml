@@ -1,0 +1,3 @@
+person!: { this: p:1, name: "Ann", friend: p:2 }
+person!: { this: p:2, name: "Bob", friend: p:1 }
+person!: { this: p:3, name: "Cyd", friend: p:1 }

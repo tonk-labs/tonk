@@ -50,7 +50,7 @@ A formula is stored as text. The grid computes the result.
 
 ```clj
 (concept :cell/content :the xyz.tonk.table.cell/content :as text)
-(select (?cell :cell/content ?content))
+(?cell :cell/content ?content)
 ```
 
 ## Attributes

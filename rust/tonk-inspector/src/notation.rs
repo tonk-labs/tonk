@@ -2,7 +2,7 @@
 //! one before they do: text alone, no DOM, so it compiles and tests on every
 //! target while the elements that submit it stay wasm-only.
 
-use dialog_notation::{Syntax, parse_document};
+use dialog_notation::parse_document;
 
 use crate::blocks::{insert_notation, quote};
 
@@ -35,15 +35,11 @@ pub fn created_blocks(body: &str) -> Vec<String> {
     blocks
 }
 
-/// Whether `text` is sound notation that writes: anything but a `select`,
+/// Whether `text` is sound notation that writes: anything but a question,
 /// which alone has no effect. One that does not read yet writes nothing.
 pub fn writes(text: &str) -> bool {
     let parsed = parse_document(text);
-    parsed.diagnostics.is_empty()
-        && parsed.trees.iter().any(|form| match form {
-            Syntax::Application(word, _) => **word != Syntax::Reference("select".into()),
-            _ => true,
-        })
+    parsed.diagnostics.is_empty() && !parsed.trees.iter().all(dialog_notation::is_question)
 }
 
 /// The draft's blocks, heading and all.
@@ -105,12 +101,12 @@ mod create_notation_tests {
 
     #[test]
     fn it_tells_what_writes_from_what_only_reads() {
-        assert!(!writes("; Every one.\n(select (?t :todo/title ?title))"));
+        assert!(!writes("; Every one.\n(?t :todo/title ?title)"));
         for text in [
             r#"(assert (todo:1 :todo/title "Buy milk"))"#,
             "(concept :todo/title :the app.todo/title :as text)",
             r#"(:todo/add! {:title "Buy milk"})"#,
-            "(select (?t :todo/title ?x))\n(retract (todo:1 :todo/title \"a\"))",
+            "(?t :todo/title ?x)\n(retract (todo:1 :todo/title \"a\"))",
         ] {
             assert!(writes(text), "{text}");
         }

@@ -1599,7 +1599,7 @@ mod tests {
             None,
             None,
             axum::http::HeaderMap::new(),
-            axum::body::Bytes::from_static(b"(concept :replica/subject :the dialog.replica/subject :as entity)\n(select (?replica :replica/subject ?space))"),
+            axum::body::Bytes::from_static(b"(concept :replica/subject :the dialog.replica/subject :as entity)\n(?replica :replica/subject ?space)"),
         )
         .await;
         assert!(

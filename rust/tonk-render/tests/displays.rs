@@ -291,7 +291,7 @@ async fn it_visits_a_path_without_changing_the_branch_or_the_next_visit() {
     assert_eq!(next.render().await.unwrap(), "<p>Two / </p>");
     assert_eq!(visit.render().await.unwrap(), "<p>One / here</p>");
     assert!(
-        host.rows(None, "(select (?s :site/path ?path :in :session))")
+        host.rows(None, "(?s :site/path ?path :in :session)")
             .await
             .unwrap()
             .is_empty()

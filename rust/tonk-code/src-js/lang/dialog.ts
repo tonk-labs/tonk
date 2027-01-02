@@ -4,7 +4,7 @@
 // brackets, folding and indent all read the same thing. What a token is
 // coloured as:
 //
-// - a head that defines or asks, `concept`, `rule`, `select`: keyword;
+// - a head that defines or asks, `concept`, `rule`, `query`: keyword;
 // - a head that writes, `assert`, `retract`, and a command,
 //   `:todo/add!`: effect, what changes the branch;
 // - a relation, `:todo/title`: name; a member's key, `:title`: key;

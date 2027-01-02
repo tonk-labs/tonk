@@ -10,7 +10,7 @@ An **entity** identifies a thing. A **fact** relates an entity to a value. A **c
 (concept :counter/count :the demo.counter/count :as integer)
 (assert (counter:desk :counter/count 2))
 (assert (counter:door :counter/count 2))
-(select (?counter :counter/count 2))
+(?counter :counter/count 2)
 ```
 
 This question finds both subjects. Give the desk a new count and the door still matches. Use an entity as a value when another fact should point to that exact counter.

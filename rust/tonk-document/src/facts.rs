@@ -174,7 +174,7 @@ async fn said<E: Reader>(
     let layer = asked.layer.as_ref().map(|layer| format!(" :in :{layer}"));
     let layer = layer.unwrap_or_default();
     let text = format!(
-        "{}\n(select ({of} {ASKED}{star} ?value{layer}))",
+        "{}\n({of} {ASKED}{star} ?value{layer})",
         declared(claim, &claim.the)
     );
     let asked = match Document::check(stack, &text, env).await {

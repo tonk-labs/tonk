@@ -11,7 +11,7 @@ the data model and `tonk help events` to make controls change facts.
 (concept :task/line :the demo.task.title.view/ui :as {:html any})
 (view/html (?item :task/line [:li {:class "task"} ?title])
   (?item :task/title ?title))
-(select (?item :task/line ?line))
+(?item :task/line ?line)
 ```
 
 The first entry in the tuple names an element. Put attributes in a record
@@ -24,7 +24,7 @@ A page looks for a view by its attribute. For the concept `demo.task/title`
 that is `demo.task.title.view/ui`: the concept's domain and name joined by a
 dot, then `.view/` and the view's name. The `concept` line above gives the
 view that attribute, and the short name `:task/line` can be any you like.
-Without that line the view is saved and answers a `select`, but no page
+Without that line the view is saved and answers a question, but no page
 draws it.
 
 - `ui` is drawn for one entity: `/task:one@task/title`, a result in a
@@ -56,7 +56,7 @@ A page that finds no view shows the facts and the `concept` line to write.
 (concept :task/directory :the integration.task.title.view/directory :as {:html any})
 (view/html (app:tasks :task/directory [:main [:h1 "Tasks"] [:ul ... (distinct ?row)]])
   (?item :task/row {:html ?row}))
-(select (app:tasks :task/directory ?directory))
+(app:tasks :task/directory ?directory)
 ```
 
 The row belongs to an item. The directory has a fixed subject. The
@@ -73,7 +73,7 @@ the key and row in a map after the spread.
 (concept :task/due :the demo.task/due :as text)
 (concept :task/by-title :the demo.task.title.view/by-title :as {:html any})
 (view/html (app:tasks :task/by-title
-            [:ul ... {?title [:li ?title (option [:small ?due])]}])
+            [:ul ... (list [:li ?title (option [:small ?due])] :by ?title)])
   (?item :task/title ?title :task/due (option ?due)))
 ```
 
@@ -106,7 +106,7 @@ Inspect the existing home first. The library seeds the name `id:tonk/space`
 and the replica subject comes from the session.
 
 ```clj
-(select (:memory claim-one {:the :db.name/referent :of id:tonk/space :is ?home}))
+(:memory claim-one {:the :db.name/referent :of id:tonk/space :is ?home})
 ```
 
 This example derives a home page from the replica and lists titles.
@@ -124,7 +124,7 @@ This recipe has not yet been run against the worker.
 (view/html (?replica :home-view/ui [:main [:h1 "Tasks"] [:ul ... (distinct [:li ?title])]])
   (?replica :home/page {:subject ?subject})
   (?task :task/title ?title))
-(select (?replica :home-view/ui ?page))
+(?replica :home-view/ui ?page)
 ```
 
 Only replace the home with explicit authorization. Confirm how the host
@@ -144,7 +144,7 @@ The question returns one row per method, with its name and source.
 
 ```clj
 (concept :element/method :the xyz.tonk.element.method :as {text text})
-(select (?element :element/method {?name ?source}))
+(?element :element/method {?name ?source})
 ```
 
 Use `tonk help tonk-code`, `tonk help tonk-prose` and `tonk help tonk-table`

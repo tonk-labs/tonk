@@ -1149,8 +1149,8 @@ mod when_a_concept_has_the_names_of_an_earlier_release {
 (concept :board/name :the acme.board/name :as text)
 (concept :tonk/board :the xyz.tonk/board :as {:name text})
 (rule (deduce (?this :tonk/board {:name ?name}))
-  (?this :board/name ?name :in _)
-  (?this :boards/column _ :in _))
+  (?this :board/name ?name)
+  (?this :boards/column _))
 "#;
 
     fn argv(said: &[&str]) -> Vec<String> {
@@ -1237,9 +1237,7 @@ mod when_a_concept_has_the_names_of_an_earlier_release {
         let said = assert_op(&test.site, "finish", None, &finish).await?;
         assert!(said.contains("sent app/finish"), "{said}");
         assert!(!said.contains("not-matched"), "{said}");
-        let left = test
-            .eval_inline("(select (?task :task/title ?title))")
-            .await?;
+        let left = test.eval_inline("(?task :task/title ?title)").await?;
         assert!(!left.stdout.contains("Sow"), "{}", left.stdout);
         assert!(left.stdout.contains("Dig"), "{}", left.stdout);
 

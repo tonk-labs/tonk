@@ -182,7 +182,7 @@ mod against_a_service {
 
     /// Asks for every concept a space holds.
     const CONCEPTS: &str =
-        "(select (:memory claim-many {:the :dialog.concept/value :of ?claim :is ?definition}))";
+        "(:memory claim-many {:the :dialog.concept/value :of ?claim :is ?definition})";
 
     /// An access service serving a fresh agent space, with the space's
     /// schema in place.
@@ -864,7 +864,7 @@ mod against_a_service {
     }
 
     fn notes_of(run: u64) -> String {
-        format!("(select (?note :writer-note/tag \"{run}\"))")
+        format!("(?note :writer-note/tag \"{run}\")")
     }
 
     async fn page(

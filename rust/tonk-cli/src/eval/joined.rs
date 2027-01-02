@@ -4,7 +4,7 @@
 //! Each is read alone before they are joined, so a bracket left open in one
 //! is not closed by the next.
 
-use dialog_notation::{Point, Syntax, parse_document};
+use dialog_notation::{Point, parse_document};
 use tonk_document::{Place, Said};
 use tonk_library::{Included, Missing};
 
@@ -62,7 +62,7 @@ impl Joined {
             if read.diagnostics.is_empty() && read.trees.is_empty() {
                 return Err(Unread::Empty(name.clone()));
             }
-            joined.writes |= !read.trees.iter().all(asks);
+            joined.writes |= !read.trees.iter().all(dialog_notation::is_question);
             let line = joined.text.matches('\n').count();
             joined.starts.push((name.clone(), line as u32));
             joined.text += text;
@@ -117,12 +117,6 @@ fn characters(text: &str, line: u32, units: u32) -> u32 {
     before.count() as u32
 }
 
-/// Whether `form` is a question, which writes nothing.
-fn asks(form: &Syntax) -> bool {
-    matches!(form, Syntax::Application(head, _)
-        if matches!(&**head, Syntax::Reference(word) if word == "select"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,7 +156,7 @@ mod tests {
 
     #[dialog_common::test]
     async fn it_says_a_place_by_the_document_it_is_in() {
-        let one = "(select (?a :x/y ?b))\n; more";
+        let one = "(?a :x/y ?b)\n; more";
         let two = "\n(assert (a:1 :x/y 1))\n";
         let joined = Joined::of(&documents(&[("a.clj", one), ("b.clj", two)]).await).unwrap();
         assert!(joined.writes);
@@ -181,8 +175,7 @@ mod tests {
     #[dialog_common::test]
     async fn it_reads_each_document_alone() {
         // Together the two are one sound form.
-        let split =
-            Joined::of(&documents(&[("a.clj", "(select (?a"), ("b.clj", ":x/y ?b))")]).await);
+        let split = Joined::of(&documents(&[("a.clj", "(?a"), ("b.clj", ":x/y ?b)")]).await);
         let Err(Unread::Parse(faults)) = split else {
             panic!("{split:?}")
         };

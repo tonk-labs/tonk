@@ -1661,7 +1661,7 @@ async fn it_moves_a_space_of_an_earlier_release_when_it_is_opened() -> anyhow::R
     let rows = test
         .eval_inline(
             "(concept :kept/name :the xyz.tonk.repo/name :as text)
-             (select (?space :kept/name ?name))",
+             (?space :kept/name ?name)",
         )
         .await?;
     assert!(rows.stdout.contains("Kept"), "{}", rows.stdout);
@@ -1689,7 +1689,7 @@ async fn it_reads_a_space_that_waits_for_its_server() -> anyhow::Result<()> {
 
     tonk_cli::trial::converting(async {
         // `disown` took the declaration with what this release says of itself.
-        let asked = format!("{declared}\n(select (?space :garden/title ?name))");
+        let asked = format!("{declared}\n(?space :garden/title ?name)");
         let as_is = tonk_cli::eval::Options {
             dry_run: true,
             ..Default::default()

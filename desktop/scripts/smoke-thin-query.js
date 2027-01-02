@@ -21,7 +21,7 @@ async () => {
 (assert (id:c :issue/title "Someone else" :issue/assignee id:jill :issue/status "In progress" :issue/body "other"))
 `;
  await call(endpoint,source);
- const document=names+`(select {:issue ?issue :title ?title :body ?body}
+ const document=names+`(query (deduce (my:row :my/row* {:issue ?issue :title ?title :body ?body}))
   (?issue :issue/assignee ?person :issue/title ?title :issue/status "In progress" :issue/body ?body)
   (?person :person/name "Jack Douglas"))`;
  const response=await call(endpoint+'?transact=false',document);
@@ -35,16 +35,16 @@ async () => {
  assert(JSON.stringify(response).length > 100000, 'Fixture must exceed the old tool result limit');
  const texts = result => result.matches_after.at(-1).results.map(row => row.text);
  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
- const person = texts(await read(names + '(select (?person :person/name "Jack Douglas"))'));
+ const person = texts(await read(names + '(?person :person/name "Jack Douglas")'));
  assert(same(person, ['(id:jack :person/name "Jack Douglas")']), 'Person resolution mismatch');
- const query = names + '(select (?issue :issue/assignee id:jack :issue/title ?title :issue/status "In progress"))';
+ const query = names + '(?issue :issue/assignee id:jack :issue/title ?title :issue/status "In progress")';
  const focused = await read(query);
  const rows = texts(focused);
  assert(rows.length === 1 && rows[0].includes('id:a '), 'Assigned active filter mismatch');
  assert(rows[0].includes('"Assigned active"') && !rows[0].includes(':issue/body'), 'Projection mismatch');
  assert(JSON.stringify(focused).length < 10000, 'Focused query response is too large');
  assert(texts(await read(query.replace('id:jack', 'id:nobody'))).length === 0, 'Unmatched exact identity must return zero');
- const noPerson = texts(await read(names + '(select (?person :person/name "Nobody"))'));
+ const noPerson = texts(await read(names + '(?person :person/name "Nobody")'));
  assert(noPerson.length === 0, 'Missing person must stop issue lookup');
  return {passed: true, workerUnchanged: true, conceptResponseBytes: JSON.stringify(response).length,
    focusedResponseBytes: JSON.stringify(focused).length, matched: rows,

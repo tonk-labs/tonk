@@ -71,7 +71,7 @@ pub async fn get(site: &TonkSite) -> Result<Option<SpaceAgents>> {
 /// Read the claim when the caller already knows the concept is declared.
 pub(crate) async fn get_declared(site: &TonkSite) -> Result<Option<SpaceAgents>> {
     let entity = site.repository.did().to_string();
-    let doc = format!("(select ({entity} :{CONCEPT_NAME} {{:markdown ?markdown}}))");
+    let doc = format!("({entity} :{CONCEPT_NAME} {{:markdown ?markdown}})");
     let outcome = eval::run_against_site(site, Source::Written(doc), Options::default())
         .await
         .context("query space AGENTS.md claim")?;

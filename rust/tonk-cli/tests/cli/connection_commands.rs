@@ -197,9 +197,7 @@ async fn connection_receipts_are_grant_set_specific_and_failed_pull_writes_none(
             .is_err()
     );
     let query = |id: &str| {
-        format!(
-            "(select (id:tonk:agent-connection:{id} :tonk/agent-connection {{:status ?status}}))"
-        )
+        format!("(id:tonk:agent-connection:{id} :tonk/agent-connection {{:status ?status}})")
     };
     assert!(
         site.eval_inline(&query(&first))
@@ -220,12 +218,10 @@ async fn connection_receipts_are_grant_set_specific_and_failed_pull_writes_none(
         );
     }
     assert!(
-        site.eval_inline(
-            "(select (id:tonk:agent-connection :tonk/agent-connection {:status ?status}))"
-        )
-        .await?
-        .response
-        .matches_after[0]
+        site.eval_inline("(id:tonk:agent-connection :tonk/agent-connection {:status ?status})")
+            .await?
+            .response
+            .matches_after[0]
             .results
             .is_empty()
     );

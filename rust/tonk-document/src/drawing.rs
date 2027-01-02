@@ -74,7 +74,7 @@ impl Shown {
             }
         }
         Ok(format!(
-            "(concept :drawn/view :the {} :as {{:html any}})\n(select ({entity} :drawn/view ?view))",
+            "(concept :drawn/view :the {} :as {{:html any}})\n({entity} :drawn/view ?view)",
             self.relation()
         ))
     }

@@ -11,14 +11,14 @@ says what to write. The view supplies the item when someone clicks.
 (concept :counter/increment :the demo.counter/increment :as {:subject entity})
 (rule (_ :counter/increment! {:subject ?this})
   (?this :counter/count ?old)
-  ({:of ?old :with 1} math-sum ?next)
+  ([?old 1] math-sum ?next)
   (assert (?this :counter/count ?next)))
 (concept :counter/button :the demo.counter.count.view/ui :as {:html any})
 (view/html (?this :counter/button
             [:button {:onclick (:counter/increment! {:subject ?this})} ?count])
   (?this :counter/count ?count))
 (assert (counter:desk :counter/count 0))
-(select (counter:desk :counter/button ?button))
+(counter:desk :counter/button ?button)
 ```
 
 The handler is a command value. Reading the button never increments the
@@ -30,7 +30,7 @@ counter. The same rule also handles the button click.
 (concept :counter/increment :the demo.counter/increment :as {:subject entity})
 (rule (_ :counter/increment! {:subject ?this})
   (?this :counter/count ?old)
-  ({:of ?old :with 1} math-sum ?next)
+  ([?old 1] math-sum ?next)
   (assert (?this :counter/count ?next)))
 (:counter/increment! {:subject counter:desk})
 ```
@@ -39,7 +39,7 @@ Query the count in a new request. Don't replay a click to verify it.
 
 ```clj
 (concept :counter/count :the demo.counter/count :as integer)
-(select (counter:desk :counter/count ?count))
+(counter:desk :counter/count ?count)
 ```
 
 ## Toggle a flag

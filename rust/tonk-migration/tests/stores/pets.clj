@@ -4,8 +4,8 @@
 (concept :ban/who :the xyz.pets.ban/who :as entity)
 (concept :pets/ban :the xyz.pets/ban :as {:food text :who entity})
 (rule (deduce (?this :pets/ban {:food ?food :who ?who}))
-  (?this :ban/food ?food :in _)
-  (?this :ban/who ?who :in _))
+  (?this :ban/food ?food)
+  (?this :ban/who ?who))
 ; Its age
 (concept :pet/age :the xyz.pets.pet/age :as natural)
 ; Its name
@@ -13,18 +13,18 @@
 ; A pet
 (concept :pets/pet :the xyz.pets/pet :as {:age (option natural) :name text})
 (rule (deduce (?this :pets/pet {:age (option ?age) :name ?name}))
-  (?this :pet/age (option ?age) :in _)
-  (?this :pet/name ?name :in _))
+  (?this :pet/age (option ?age))
+  (?this :pet/name ?name))
 ; D
 (concept :bowl/note :the xyz.pets.bowl/note :as text)
 (concept :bowl/note-record :the xyz.pets.bowl/note-record :as {:text text})
 (rule (deduce (?this :bowl/note-record {:text ?text}))
-  (?this :bowl/note ?text :in _))
+  (?this :bowl/note ?text))
 ; Its tags
 (concept :pet/tag :the xyz.pets.pet/tag :as text)
 (concept :pet/tagged :the xyz.pets.pet/tagged :as {})
 (rule (deduce (?this :pet/tagged {}))
-  (?this :pet/tag _ :in _))
+  (?this :pet/tag _))
 ; D
 (concept :bowl/food :the xyz.pets.bowl/food :as text)
 ; D
@@ -33,22 +33,22 @@
 (concept :bowl/owner :the xyz.pets.bowl/owner :as entity)
 (concept :pets/bowl :the xyz.pets/bowl :as {:food text :meals natural :owner entity})
 (rule (deduce (?this :pets/bowl {:food ?food :meals ?meals :owner ?owner}))
-  (?this :bowl/food ?food :in _)
-  (?this :bowl/meals ?meals :in _)
-  (?this :bowl/owner ?owner :in _))
+  (?this :bowl/food ?food)
+  (?this :bowl/meals ?meals)
+  (?this :bowl/owner ?owner))
 ; Fill a bowl
 (concept :pets/feed :the xyz.pets/feed :as {:bowl entity :food text :note (option text)})
-(induce {:when #{({:fallback "nothing said" :source ?source} coalesce ?note)
+(induce {:when #{({:value ?source :default "nothing said"} coalesce ?note)
     (_ :pets/feed! {:bowl ?this :note (option ?source)})}
   :assert #{(?this :bowl/note ?note)}})
 (concept :rule-pdvy9zqq/met-1 :the xyz.tonk.rule-pdvy9zqq/met-1 :as {:food text :owner entity})
 (rule (deduce (?held :rule-pdvy9zqq/met-1 {:food ?food :owner ?owner}))
-  (?held :ban/food ?food :in _)
-  (?held :ban/who ?owner :in _))
-(induce {:when #{({:of ?of :with 1} math-sum ?meals)
-    (?this :bowl/food _ :in _)
-    (?this :bowl/owner ?owner :in _)
-    (?this :bowl/meals ?of :in _)
+  (?held :ban/food ?food)
+  (?held :ban/who ?owner))
+(induce {:when #{([?of 1] math-sum ?meals)
+    (?this :bowl/food _)
+    (?this :bowl/owner ?owner)
+    (?this :bowl/meals ?of)
     (_ :pets/feed! {:food ?food :bowl ?this})
     (?met = {:food ?food :owner ?owner})
     (unless (_ :rule-pdvy9zqq/met-1 ?met))}
@@ -57,6 +57,6 @@
 (concept :pets/label :the xyz.pets/label :as {:pet entity :tag text})
 (induce {:when #{(_ :pets/label! {:tag ?tag :pet ?this})}
   :assert #{(?this :pet/tag* ?tag)}})
-(induce {:when #{(?this :pet/tag* ?tag :in _)
+(induce {:when #{(?this :pet/tag* ?tag)
     (_ :pets/label! {:tag "none" :pet ?this})}
   :retract #{(?this :pet/tag* ?tag)}})

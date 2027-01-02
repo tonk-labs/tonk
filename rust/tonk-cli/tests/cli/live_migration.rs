@@ -37,9 +37,7 @@ async fn it_seeds_installs_a_rule_and_fires_it_on_a_command() -> Result<()> {
         .await?;
 
     // What it concludes is stored...
-    let pong = test
-        .eval_inline("(select (?this :check/pong ?tag))")
-        .await?;
+    let pong = test.eval_inline("(?this :check/pong ?tag)").await?;
     assert!(
         pong.stdout.contains(r#"(check:hello :check/pong "hi")"#),
         "the rule must store a pong for the ping; saw:\n{}",
@@ -47,9 +45,7 @@ async fn it_seeds_installs_a_rule_and_fires_it_on_a_command() -> Result<()> {
     );
 
     // ...and the command itself was swept, never committed.
-    let ping = test
-        .eval_inline("(select (?this :check/ping! {:tag ?tag}))")
-        .await?;
+    let ping = test.eval_inline("(?this :check/ping! {:tag ?tag})").await?;
     assert!(
         ping.response.matches_after[0].results.is_empty(),
         "a command must not outlive the commit that sent it; saw:\n{}",
@@ -83,9 +79,7 @@ async fn it_selects_rows_with_range_predicates() -> Result<()> {
     )
     .await?;
 
-    let alerts = test
-        .eval_inline("(select (?this :alert/count ?count))")
-        .await?;
+    let alerts = test.eval_inline("(?this :alert/count ?count)").await?;
     let mut found: Vec<_> = alerts.response.matches_after[0]
         .results
         .iter()

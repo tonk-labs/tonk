@@ -2900,7 +2900,10 @@ async fn says(garden: &Garden, branch: &Branch, text: &str) -> Result<Vec<String
     if let Some(refused) = checked.refusals().next() {
         anyhow::bail!("{text}: {}", refused.message);
     }
-    if !text.starts_with("(select") {
+    if !dialog_notation::parse(text)?
+        .iter()
+        .all(dialog_notation::is_question)
+    {
         apply(&mut analyzer, branch, &checked, env).await?;
         branch.refresh(env).await?;
         return Ok(Vec::new());
@@ -2948,9 +2951,9 @@ async fn it_converts_the_rest_of_a_space_that_a_member_wrote_into() -> Result<()
         assert!(!main().migration_pending(env).await?, "{earlier}");
 
         let main = garden.branch("main").await?;
-        let pets = says(&garden, &main, "(select (?p :pets/pet ?pet))").await?;
+        let pets = says(&garden, &main, "(?p :pets/pet ?pet)").await?;
         assert!(pets.len() >= 3, "{earlier}: {pets:?}");
-        let notes = says(&garden, &main, "(select (?n :note/title ?title))").await?;
+        let notes = says(&garden, &main, "(?n :note/title ?title)").await?;
         assert_eq!(notes, ["(id:note :note/title \"Milk\")"], "{earlier}");
         let [_, concepts, _] = holds(&garden).await?;
         assert!(concepts.len() > 100, "{earlier}: the library is put in");

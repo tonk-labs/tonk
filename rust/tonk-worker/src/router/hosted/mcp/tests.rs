@@ -921,7 +921,7 @@ mod against_a_service {
 
     /// Asks for every concept a space holds.
     const CONCEPTS: &str =
-        "(select (:memory claim-many {:the :dialog.concept/value :of ?claim :is ?definition}))";
+        "(:memory claim-many {:the :dialog.concept/value :of ?claim :is ?definition})";
 
     const SCHEMA: &str = "(concept :mcp-note/title :the mcp.note/title :as text)\n";
 
@@ -1557,7 +1557,7 @@ mod against_a_service {
         let note = |label: &str| {
             format!("(assert (urn:mcp:{run}:{label} :mcp-note/title \"note {label}\"))")
         };
-        let find = |label: &str| format!("(select (urn:mcp:{run}:{label} :mcp-note/title ?title))");
+        let find = |label: &str| format!("(urn:mcp:{run}:{label} :mcp-note/title ?title)");
         // The shelf holds a note before the agent is let in.
         seed(&shelf, &remote, &[SCHEMA.to_owned(), note("shelved")]).await;
         approve(
@@ -1939,7 +1939,7 @@ mod against_a_service {
         let name = format!("Renamed {run}");
         let rename = format!("(:tonk/rename-repository! {{:space {space} :name \"{name}\"}})");
         let renamed = || {
-            let find = format!("(select ({space} :repo/name ?name))");
+            let find = format!("({space} :repo/name ?name)");
             let client = &client;
             let space = space.clone();
             let name = name.clone();
@@ -2020,7 +2020,7 @@ mod against_a_service {
         let (found, _) = client
             .call(
                 "tonk_query",
-                json!({ "space": space, "document": format!("(select ({space} :repo/name ?name))") }),
+                json!({ "space": space, "document": format!("({space} :repo/name ?name)") }),
             )
             .await;
         assert!(
@@ -2045,7 +2045,7 @@ mod against_a_service {
 
         // A query beside it could bind its inputs to other values by the
         // time the person answers: refused, and nothing runs.
-        let queried = format!("(select ({space} :repo/name ?name))\n{rename}");
+        let queried = format!("({space} :repo/name ?name)\n{rename}");
         let (refused, error) = client
             .call(
                 "tonk_evaluate",
@@ -2100,7 +2100,7 @@ mod against_a_service {
         assert_eq!(seeded["isError"], false, "{seeded}");
         let run: u64 = rand::random();
         let name = format!("Plans \"{run}\"}})\n(assert (x:1 :repo/name \"other\"))");
-        let find = format!("(select ({space} :repo/name ?name))");
+        let find = format!("({space} :repo/name ?name)");
         let current = || {
             let client = &client;
             let space = space.clone();
@@ -2257,7 +2257,7 @@ mod against_a_service {
             format!("(assert (urn:mcp:{run}:{label} :mcp-note/title \"note {label}\"))")
         };
         let holds = |label: &str| {
-            let find = format!("(select (urn:mcp:{run}:{label} :mcp-note/title ?title))");
+            let find = format!("(urn:mcp:{run}:{label} :mcp-note/title ?title)");
             let client = &client;
             let space = space.clone();
             let label = label.to_owned();
@@ -2426,7 +2426,7 @@ mod against_a_service {
                 "tonk_evaluate",
                 json!({
                     "space": space,
-                    "document": format!("(select (urn:mcp:{run}:asked :mcp-note/title ?title))"),
+                    "document": format!("(urn:mcp:{run}:asked :mcp-note/title ?title)"),
                     "confirm": true,
                 }),
             )

@@ -120,11 +120,7 @@ impl Space {
     }
 
     fn titles(&self) -> String {
-        String::from_utf8(
-            self.ok(&["eval", "-c", "(select (?n :note/title ?title))"])
-                .stdout,
-        )
-        .unwrap()
+        String::from_utf8(self.ok(&["eval", "-c", "(?n :note/title ?title)"]).stdout).unwrap()
     }
 
     /// Every revision `tonk log` lists, as `<edition>@<origin>`.

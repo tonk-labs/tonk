@@ -176,7 +176,7 @@ async fn it_converts_an_export_of_0_5_into_a_new_space() -> Result<()> {
         concludes("on:xyz.pets/bowl") && concludes("on:xyz.pets.pet/mood"),
         "{rules:?}"
     );
-    let asked = "(select (?pet :pet/name ?name :pet/age ?age))".to_owned();
+    let asked = "(?pet :pet/name ?name :pet/age ?age)".to_owned();
     let asked = Source::Inline(asked);
     let rows = eval::run_against_site(&site, asked, eval::Options::default()).await?;
     assert!(rows.stdout.contains("Ann"), "{}", rows.stdout);

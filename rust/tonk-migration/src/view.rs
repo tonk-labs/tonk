@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::concept::{own, quoted, variable};
 use crate::html::{Element, Node, Segment, parse, segments, spelled};
-use crate::names::{Claim, Field, HOME, Names, Picture, Record};
+use crate::names::{Claim, Field, HOME, Names, Picture, Place, Record};
 use crate::{Converted, Event, Kept, Note, Origin, Outcome, Space, View};
 
 /// Where an element or a text is: its place among its parent's children,
@@ -279,8 +279,10 @@ impl<'a> Facet<'a> {
             let claim = self.claim(name)?;
             let (short, name) = (self.short, own(name));
             text += &format!(
-                "(concept :{short}-{name} :the {}-{name} :as text)\n(rule (deduce (?this :{short}-{name} \"\")) (?this :{} true :in _))\n",
-                self.long, claim.short
+                "(concept :{short}-{name} :the {}-{name} :as text)\n(rule (deduce (?this :{short}-{name} \"\")) (?this :{} true{}))\n",
+                self.long,
+                claim.short,
+                claim.anywhere()
             );
         }
         text += &format!(
@@ -791,10 +793,10 @@ impl<'a> Facet<'a> {
                     false => "_",
                 };
                 out += "\n  ";
-                out += &claim.read("?this", field.pick, there, " :in _");
+                out += &claim.read("?this", field.pick, there, Place::Anywhere);
             }
             out += "\n  ";
-            out += &claim.read("?this", field.pick, &value, " :in _");
+            out += &claim.read("?this", field.pick, &value, Place::Anywhere);
         }
         if self.home {
             out += &format!("\n  (id:{HOME} :name/referent ?home-of-space)");

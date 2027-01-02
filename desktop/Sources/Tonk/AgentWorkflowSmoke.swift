@@ -150,11 +150,11 @@ enum AgentWorkflowSmoke {
         (concept :task/done :the integration.task/done :as boolean)
 
         """
-      let title = names + "(select (urn:test:task:one :task/title ?title))"
-      let done = names + "(select (urn:test:task:one :task/done ?done))"
+      let title = names + "(urn:test:task:one :task/title ?title)"
+      let done = names + "(urn:test:task:one :task/done ?done)"
       let isDone = ["(urn:test:task:one :task/done true)"]
       let concepts =
-        "(select (:memory claim-many {:the :dialog.concept/value :of ?concept :is ?definition}))"
+        "(:memory claim-many {:the :dialog.concept/value :of ?concept :is ?definition})"
       func rendered(_ text: String) async throws -> JSONValue {
         var found: JSONValue = .null
         try await wait("rendered " + text) {
@@ -194,7 +194,7 @@ enum AgentWorkflowSmoke {
           "Checkbox write survives process restart")
         _ = try await rendered("Updated first task")
         let name = try await query(
-          "(select (:memory claim-one {:the :xyz.tonk.repo/name :of \(space.subject) :is ?name}))")
+          "(:memory claim-one {:the :xyz.tonk.repo/name :of \(space.subject) :is ?name})")
         try check(
           rows(name).first?.contains("\"Workflow renamed\"") == true,
           "Space rename survives process restart")
@@ -242,7 +242,7 @@ enum AgentWorkflowSmoke {
         try check(!rows(try await query(concepts)).isEmpty, "Schema discovery through query")
         try await evaluate(try String(contentsOfFile: fixturePath, encoding: .utf8))
         try check(
-          rows(try await query(names + "(select (?task :task/title ?title))")).count == 3,
+          rows(try await query(names + "(?task :task/title ?title)")).count == 3,
           "Schema and three records built through evaluate")
         let views = try await call("tonk_guide", .object(["topic": .string("views")]))
         guard let manual = views["text"].string else {

@@ -7,7 +7,7 @@ A **concept** names a relation and declares a type for its values.
 ```clj
 (concept :task/title :the demo.task/title :as text)
 (assert (task:one :task/title "Read the guide"))
-(select (?item :task/title ?title))
+(?item :task/title ?title)
 ```
 
 The **assertion** writes a text value. A **retraction** removes a fact from

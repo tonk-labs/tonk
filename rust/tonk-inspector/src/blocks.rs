@@ -982,7 +982,7 @@ mod tests {
     /// Trailing blank lines inside a fence.
     #[dialog_common::test]
     fn it_preserves_trailing_blank_lines_inside_a_fence() {
-        let doc = "```dialog\n(select (?c :counter/count ?n))\n\n\n```";
+        let doc = "```dialog\n(?c :counter/count ?n)\n\n\n```";
         assert_eq!(project(&split(doc)), doc);
     }
 
@@ -1085,12 +1085,12 @@ mod tests {
     #[dialog_common::test]
     fn it_carries_markdown_verbatim() {
         for source in [
-            "```dialog\n(select (?n :notebook/title ?t))\n```",
+            "```dialog\n(?n :notebook/title ?t)\n```",
             "    indented code\nnot indented",
             "  - nested item\n- top item",
             "?looks-like-a-variable",
             "trailing spaces   ",
-            "```dialog\n(select\n\n\n```",
+            "```dialog\n(query\n\n\n```",
             "```dialog\n\"\\\" ; }) not a comment\n```",
             "tab\tand \"quotes\" and \\ backslash \\n",
             "# Heading: with a colon",
@@ -1606,7 +1606,7 @@ mod tests {
         // paragraph it introduces.
         let seeded = vec![
             "# Scratch\n\nA `dialog` fence is a live cell.".to_owned(),
-            "```dialog\n(select (?n :notebook/title ?title))\n```".to_owned(),
+            "```dialog\n(?n :notebook/title ?title)\n```".to_owned(),
             "Query cells run on their own.".to_owned(),
         ];
         assert_eq!(split(&project(&seeded)), seeded);

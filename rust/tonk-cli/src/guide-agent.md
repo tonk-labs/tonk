@@ -24,7 +24,7 @@ and sync behavior are described by that host's help. When a host requires a
 Read stored concept claims to discover the schema.
 
 ```clj
-(select (:memory claim-many {:the :dialog.concept/value :of ?claim :is ?definition}))
+(:memory claim-many {:the :dialog.concept/value :of ?claim :is ?definition})
 ```
 
 A definition alone tells you nothing about the number of records. Check the
@@ -32,11 +32,11 @@ stored relation of interest and use the exact returned entity when editing.
 For example, find the space name and compare the subject with the authorized DID.
 
 ```clj
-(select (:memory claim-one {:the :xyz.tonk.repo/name :of ?repo :is ?name}))
+(:memory claim-one {:the :xyz.tonk.repo/name :of ?repo :is ?name})
 ```
 
-Use `select` with a shared variable for a join. Use `option` for a value that
-can be missing. Count with `(count ?x)` in the record after `select`. Narrow
+Use `query` with a shared variable for a join. Use `option` for a value that
+can be missing. Count with `(count ?x)` in the fact after `deduce`. Narrow
 oversized queries. Quote text and leave entity URIs unquoted. Resolve a person
 by name first, then match the exact URI. If several match, ask which one.
 

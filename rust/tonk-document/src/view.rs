@@ -557,7 +557,7 @@ async fn find<E: Reader>(
     // some name.
     let text = format!(
         "(concept :page/view :the {view} :as {{:html any}})\n\
-         (select (?this :page/view {{:html ?view}}))"
+         (?this :page/view {{:html ?view}})"
     );
     let checked = checked(stack, &text, env).await?;
     let subscribed = checked.steps().iter().find_map(|step| match step {
@@ -620,7 +620,7 @@ async fn every<E: Reader>(
            (?view = [:wa-carousel {{:class \"vertical seamless\" :pagination true \
              :orientation \"vertical\"}} ... \
              (distinct [:wa-carousel-item [:tonk-display {{:model :{model} :entity ?this}}]])]))\n\
-         (select (?this :page/view {{:html ?view}}))",
+         (?this :page/view {{:html ?view}})",
         claim.value.form()
     );
     let checked = checked(stack, &text, env).await?;

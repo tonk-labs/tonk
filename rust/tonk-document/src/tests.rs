@@ -86,7 +86,7 @@ async fn it_answers_each_question_and_writes_nothing() {
     .await
     .unwrap();
     let head = stack.head();
-    let text = "(select (?t :todo/title ?title))\n(select (?t :todo/card ?card))";
+    let text = "(?t :todo/title ?title)\n(?t :todo/card ?card)";
     let document = Document::check(&stack, text, &env).await.unwrap();
     assert!(!document.writes());
     let answered = document.ask(&stack, &env).await;
@@ -106,7 +106,7 @@ async fn it_answers_each_question_and_writes_nothing() {
 #[dialog_common::test]
 async fn it_shows_what_a_question_answered_before_and_after() {
     let (stack, env) = holding(TODO).await;
-    let text = "(assert (todo:1 :todo/title \"Milk\"))\n(select (?t :todo/title ?title))";
+    let text = "(assert (todo:1 :todo/title \"Milk\"))\n(?t :todo/title ?title)";
     let done = run(&stack, text, &env).await.unwrap();
     let milk = r#"(todo:1 :todo/title "Milk")"#;
     assert_eq!(
@@ -151,7 +151,7 @@ async fn it_defines_a_concept_and_asks_of_it_in_one_document() {
     let (stack, env) = holding("").await;
     let text = "(concept :note/body :the app.note/body :as text)
 (assert (note:1 :note/body \"a\"))
-(select (?n :note/body ?body))";
+(?n :note/body ?body)";
     let done = run(&stack, text, &env).await.unwrap();
     assert_eq!(
         rows(&done.after),
@@ -165,7 +165,7 @@ async fn it_defines_a_concept_and_asks_of_it_in_one_document() {
         ]
     );
     // A document that comes later finds it on the branch.
-    let later = run(&stack, "(select (?n :note/body ?body))", &env).await;
+    let later = run(&stack, "(?n :note/body ?body)", &env).await;
     assert_eq!(later.unwrap().after[0].results.len(), 1);
 }
 
@@ -182,10 +182,10 @@ async fn it_says_the_relation_each_row_is_of() {
     let text = r#"(assert (todo:1 :todo/card {:title "Milk" :size 2}))
 (concept :mine/card :the my.own/thing :as {:title text})
 (assert (mine:1 :mine/card {:title "Mine"}))
-(select (?t :todo/card {:title ?title}))
-(select (?m :mine/card {:title ?title}))
-(select (?t :todo/card* {:title ?title}))
-(select (todo:1 :todo/title ?title))"#;
+(?t :todo/card {:title ?title})
+(?m :mine/card {:title ?title})
+(?t :todo/card* {:title ?title})
+(todo:1 :todo/title ?title)"#;
     let done = run(&stack, text, &env).await.unwrap();
     let (todo, mine) = (Some("app.todo/card".into()), Some("my.own/thing".into()));
     assert_eq!(
@@ -200,14 +200,14 @@ async fn it_says_the_relation_each_row_is_of() {
         ]
     );
     // Asked alone, it is told by what the branch declares.
-    let asked = "(select (?m :mine/card {:title ?title}))";
+    let asked = "(?m :mine/card {:title ?title})";
     let later = run(&stack, asked, &env).await.unwrap();
     assert_eq!(relations(&later.after), [mine]);
     // A row of two facts is a row of neither concept.
     run(&stack, r#"(assert (todo:1 :todo/title "Milk"))"#, &env)
         .await
         .unwrap();
-    let both = "(select (?t :todo/title ?title :todo/card ?card))";
+    let both = "(?t :todo/title ?title :todo/card ?card)";
     let both = run(&stack, both, &env).await.unwrap();
     assert_eq!(relations(&both.after), [None]);
 }
@@ -216,7 +216,7 @@ async fn it_says_the_relation_each_row_is_of() {
 async fn it_sends_a_command_which_a_rule_reads() {
     let (stack, env) = holding(TODO).await;
     let sent = r#"(:todo/add! {:title "Eggs"})"#;
-    let text = format!("{sent}\n(select (?t :todo/title ?title))");
+    let text = format!("{sent}\n(?t :todo/title ?title)");
     let done = run(&stack, &text, &env).await.unwrap();
     assert!(done.after[0].results[0].transient);
     assert_eq!(done.after[0].results[0].text, sent);
@@ -243,7 +243,7 @@ async fn it_refuses_a_document_whole_and_says_where_each_fault_is() {
     let head = stack.head();
     let text = "(assert (todo:1 :todo/title \"Milk\"))
 (assert (todo:1 :todo/title 3))
-  (select (?t :todo/none ?x))";
+  (?t :todo/none ?x)";
     let said = refusals(run(&stack, text, &env).await.err().expect("refused"));
     let at: Vec<_> = said
         .iter()
@@ -257,15 +257,12 @@ async fn it_refuses_a_document_whole_and_says_where_each_fault_is() {
 #[dialog_common::test]
 async fn it_counts_columns_as_an_editor_does() {
     let (stack, env) = holding(TODO).await;
-    let text = "(assert (todo:1 :todo/title \"😀\")) (select (?t :todo/none ?x))";
+    let text = "(assert (todo:1 :todo/title \"😀\")) (?t :todo/none ?x)";
     let said = refusals(run(&stack, text, &env).await.err().expect("refused"));
     let start = said[0].range.unwrap().start.character as usize;
     let units: Vec<u16> = text.encode_utf16().collect();
     let from = String::from_utf16(&units[start..]).unwrap();
-    assert!(
-        from.starts_with("(select") || from.starts_with(":todo/none"),
-        "{from}"
-    );
+    assert!(from.starts_with(":todo/none"), "{from}");
 }
 
 /// A cell half typed is refused with a place, and is not an empty document.
@@ -273,7 +270,7 @@ async fn it_counts_columns_as_an_editor_does() {
 async fn it_refuses_a_form_that_is_not_closed() {
     let (stack, env) = holding(TODO).await;
     let said = refusals(
-        run(&stack, "(select (?t :todo/title", &env)
+        run(&stack, "(query (?t :todo/title", &env)
             .await
             .err()
             .unwrap(),
@@ -313,8 +310,8 @@ async fn it_previews_what_a_document_would_leave_and_writes_nothing() {
     let card = r#"(todo:1 :todo/card {:size 2 :title "Milk"})"#;
     let text = format!(
         "(assert {milk}) (assert {card})
-(select (?t :todo/title ?title)) (select (?t :todo/card ?card))
-(select (todo:1 :todo/card {{:title ?title}}))"
+(?t :todo/title ?title) (?t :todo/card ?card)
+(todo:1 :todo/card {{:title ?title}})"
     );
     let document = Document::check(&stack, &text, &env).await.unwrap();
     let would = document.preview(&stack, &env).await.unwrap();
@@ -439,7 +436,7 @@ async fn it_commits_over_what_another_writer_left() {
         .commit(&stack, Changes::new(), |_, _| false, &env)
         .await;
     done.unwrap();
-    let left = run(&stack, "(select (?t :todo/title ?title))", &env).await;
+    let left = run(&stack, "(?t :todo/title ?title)", &env).await;
     assert_eq!(left.unwrap().after[0].results.len(), 2);
 }
 
@@ -725,8 +722,8 @@ async fn it_gives_each_member_a_spoken_command_needs_a_role() {
             let rows = blocks.into_iter().flat_map(|block| block.results);
             rows.map(|row| row.text).collect::<Vec<_>>()
         };
-        let spoken = ask("(select (?c :action/name* ?word))").await;
-        let roles = ask("(select (?c :action/role* {:member ?m :role ?r}))").await;
+        let spoken = ask("(?c :action/name* ?word)").await;
+        let roles = ask("(?c :action/role* {:member ?m :role ?r})").await;
         let mut played = BTreeMap::<&str, BTreeSet<&str>>::new();
         for role in &roles {
             let (of, member) = role.split_once(" :action/role* {:member \"").unwrap();
@@ -945,7 +942,7 @@ async fn it_draws_a_view_that_is_uninstalled_and_put_back() {
     )
     .await
     .unwrap();
-    let rules = "(select (?rule :rule/derives on:app.todo.view/ui))";
+    let rules = "(?rule :rule/derives on:app.todo.view/ui)";
     let rules = run(&stack, rules, &env).await.unwrap().after;
     let rule = rules[0].results[0].text.trim_start_matches('(').split(' ');
     let rule = rule.take(1).collect::<String>();
@@ -1086,12 +1083,9 @@ async fn it_finds_an_issue_a_table_and_a_notebook_by_name() {
     let text = format!("{}\n{facts}", library(&files.concat()).await);
     let (stack, env) = holding(&text).await;
     for (name, asked) in [
-        ("issue", "(select (issue:1 :tonk/issue {:title ?title}))"),
-        ("table", "(select (table:1 :tonk/table {:name ?name}))"),
-        (
-            "notebook",
-            "(select (note:1 :tonk/notebook {:title ?title}))",
-        ),
+        ("issue", "(issue:1 :tonk/issue {:title ?title})"),
+        ("table", "(table:1 :tonk/table {:name ?name})"),
+        ("notebook", "(note:1 :tonk/notebook {:title ?title})"),
     ] {
         let relation = format!("xyz.tonk/{name}");
         let done = run(&stack, asked, &env).await.unwrap();

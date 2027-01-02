@@ -77,7 +77,7 @@ const DEFINITIONS: &[&str] = &[
     "deduce",
     "deduce*",
     "induce",
-    "select",
+    "query",
     "syntax",
     "view/html",
     "expand",
@@ -312,8 +312,8 @@ mod tests {
     /// A word that heads a form is one only there.
     #[test]
     fn it_tells_a_head_by_its_place() {
-        assert_eq!(words("select"), [("select", Decoration::Name)]);
-        assert_eq!(words("(select"), [("select", Decoration::Keyword)]);
+        assert_eq!(words("query"), [("query", Decoration::Name)]);
+        assert_eq!(words("(query"), [("query", Decoration::Keyword)]);
     }
 
     /// The renderer slices the text by the marks in order.

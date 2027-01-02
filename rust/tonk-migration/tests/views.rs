@@ -409,7 +409,7 @@ fn it_shows_a_flag_by_its_being_there() {
     attribute.kind = "boolean:".into();
     let text = shown(&space).expect("a text").text;
     for part in [
-        r#"(rule (deduce (?this :door-view/ui-name "")) (?this :door/name true :in _))"#,
+        r#"(rule (deduce (?this :door-view/ui-name "")) (?this :door/name true))"#,
         "\n  (?this :door-view/ui-name (option ?name-holds))",
         "[:b {:data-lit (option ?name-holds) :hidden ?name} \"x\"]",
     ] {

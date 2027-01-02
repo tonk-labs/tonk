@@ -9,7 +9,7 @@ use tonk_access_service::helpers::{AccessServiceSettings, access_service};
 use tonk_invite::connection::{AgentInvite, candidate_build_scopes};
 use tonk_worker::AgentLinkWorker;
 
-const ASK: &str = "(select (?this :spike/title ?title))";
+const ASK: &str = "(?this :spike/title ?title)";
 /// As `mcp/integration/agent-link-client.mjs` declares it, in the same space.
 const DEFINED: &str = "(concept :spike/title :the integration.spike/title :as text)";
 
@@ -256,7 +256,7 @@ async fn agent_link_syncs_and_reads_back_from_an_independent_replica() -> anyhow
         .call(
             "tonk_query",
             &link,
-            "(select (?this :spike/title \"Valid publication after semantic rejection\"))",
+            "(?this :spike/title \"Valid publication after semantic rejection\")",
         )
         .await
         .map_err(anyhow::Error::msg)?;

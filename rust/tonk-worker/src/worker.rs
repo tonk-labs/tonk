@@ -2986,9 +2986,7 @@ mod native_host_tests {
                         "/api/repository/{key}/branch/main/evaluate?transact=false"
                     ))
                     .header("content-type", "text/plain")
-                    .body(::axum::body::Body::from(
-                        "(select (?block :block/source ?source))",
-                    ))
+                    .body(::axum::body::Body::from("(?block :block/source ?source)"))
                     .unwrap(),
             )
             .await

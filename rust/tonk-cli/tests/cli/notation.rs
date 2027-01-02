@@ -37,21 +37,17 @@ mod when_evaluating_a_document {
         )
         .await?;
         assert_eq!(
-            found(
-                &test,
-                "(select (?t :tonk/task {:title ?title :done false}))"
-            )
-            .await?,
+            found(&test, "(?t :tonk/task {:title ?title :done false})").await?,
             [r#"(task:milk :tonk/task {:done false :title "Buy milk"})"#]
         );
         // Two premises that share `?t` keep what both hold of.
         assert_eq!(
             found(
                 &test,
-                "(select [?t ?title] (?t :task/title ?title) (?t :task/done true))"
+                "(query (deduce (?t :my/finished ?title)) (?t :task/title ?title) (?t :task/done true))"
             )
             .await?,
-            [r#"[task:tea "Make tea"]"#]
+            [r#"(task:tea :my/finished "Make tea")"#]
         );
         Ok(())
     }
@@ -60,7 +56,7 @@ mod when_evaluating_a_document {
     async fn it_names_each_question_of_a_document() -> Result<()> {
         let test = tasks(r#"(assert (task:milk :task/title "Buy milk"))"#).await?;
         let answer = test
-            .eval_inline("(select (?t :task/title ?title))\n(select (?t :task/done ?done))")
+            .eval_inline("(?t :task/title ?title)\n(?t :task/done ?done)")
             .await?;
         let blocks = answer.response.matches_after.iter();
         let counts: Vec<_> = blocks.map(|block| block.results.len()).collect();
@@ -73,13 +69,9 @@ mod when_evaluating_a_document {
         let test = tasks(r#"(assert (task:milk :task/title "Buy milk" :task/done false))"#).await?;
         test.eval_inline("(retract (task:milk :task/title _))")
             .await?;
-        assert!(
-            found(&test, "(select (?t :task/title ?title))")
-                .await?
-                .is_empty()
-        );
+        assert!(found(&test, "(?t :task/title ?title)").await?.is_empty());
         assert_eq!(
-            found(&test, "(select (?t :task/done ?done))").await?,
+            found(&test, "(?t :task/done ?done)").await?,
             ["(task:milk :task/done false)"]
         );
         Ok(())
@@ -100,7 +92,7 @@ mod when_evaluating_a_document {
         let sent = "(:light/switch! {:lamp lamp:1})\n(:light/break! {:lamp lamp:1})";
         let outcome = test.eval_inline(sent).await?;
         assert_eq!(outcome.unheard, ["app.light/break"]);
-        let lit = test.eval_inline("(select (?lamp :light/on true))").await?;
+        let lit = test.eval_inline("(?lamp :light/on true)").await?;
         assert!(lit.stdout.contains("lamp:1"), "{}", lit.stdout);
         assert!(lit.unheard.is_empty());
         Ok(())
@@ -126,7 +118,7 @@ mod when_evaluating_a_document {
         assert_eq!(test.tree_root().await?, before);
 
         let asked = test
-            .eval_inline_with("(select (?t :task/title ?title))", dry_run())
+            .eval_inline_with("(?t :task/title ?title)", dry_run())
             .await?;
         assert_eq!(asked.response.matches_after[0].results.len(), 1);
         Ok(())
@@ -163,7 +155,7 @@ mod when_reporting_errors {
     #[dialog_common::test]
     async fn it_says_where_a_document_does_not_read() -> Result<()> {
         let test = TestSite::new().await?;
-        let error = test.eval_inline("\n  (select (?x").await.unwrap_err();
+        let error = test.eval_inline("\n  (query (?x").await.unwrap_err();
         assert!(matches!(error, EvalError::Parse(_)), "{error:?}");
         assert_eq!(error.exit_code(), ExitCode::ParseError);
         assert!(error.to_string().contains("<inline>:2:"), "{error}");
@@ -204,7 +196,7 @@ mod when_rendering_query_output {
         test.eval_inline(CONCEPT_DECL).await?;
         test.eval_inline(r#"(assert (task:ax :task/title "Buy \"milk\"" :task/done false))"#)
             .await?;
-        let outcome = test.eval_inline("(select (?t :task/title ?title))").await?;
+        let outcome = test.eval_inline("(?t :task/title ?title)").await?;
         let rows: Vec<&str> = outcome.stdout.lines().collect();
         let rows: Vec<&str> = rows
             .into_iter()
@@ -324,7 +316,7 @@ mod when_serving_the_guide {
         test.eval_inline(&rename.replace("urn:example:authorized-space", &space))
             .await?;
         let named = test
-            .eval_inline(&format!("(select ({space} :repo/name ?name))"))
+            .eval_inline(&format!("({space} :repo/name ?name)"))
             .await?;
         assert!(
             named.stdout.contains("\"New space name\""),

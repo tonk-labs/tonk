@@ -76,7 +76,7 @@ Read the agent guide for schema discovery and the spaces guide for rename
 authority. To inspect stored definitions with `tonk_query` send this document.
 
 ```clj
-(select (:memory claim-many {:the :dialog.concept/value :of ?claim :is ?definition}))
+(:memory claim-many {:the :dialog.concept/value :of ?claim :is ?definition})
 ```
 
 Use the ordinary evaluator for authorized library installation. `tonk_guide` and `tonk://guide/<topic>` serve the same manuals.

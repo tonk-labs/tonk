@@ -161,8 +161,8 @@ async fn it_writes_what_a_branch_takes() {
     let mut records = vec![&*first, r#"(todo:2 :tonk/todo {:done true :title "Call"})"#];
     records.sort();
     let (errand, shop) = (
-        format!(r#"[{one} :todo/tag* "errand"]"#),
-        format!(r#"[{one} :todo/tag* "shop"]"#),
+        format!(r#"({one} :todo/tag* "errand")"#),
+        format!(r#"({one} :todo/tag* "shop")"#),
     );
     assert_eq!(all, [records, vec![&*errand, &*shop]]);
 
@@ -170,8 +170,7 @@ async fn it_writes_what_a_branch_takes() {
     let open = run(&stack, &shape.query(None, &open).unwrap(), &env).await;
     let mut open = rows(&open);
     open.iter_mut().for_each(|rows| rows.sort());
-    let narrowed = super::answer(&first);
-    assert_eq!(open, [vec![&*narrowed], vec![&*errand, &*shop]]);
+    assert_eq!(open, [vec![&*first], vec![&*errand, &*shop]]);
 
     // One field changed leaves the others.
     let done = shape.assert(&one, &pairs(&[("done", "true")])).unwrap();
@@ -371,11 +370,11 @@ async fn it_asks_for_the_entries_of_a_collection() {
 (concept :shelf/name :the my.shelf/name :as text)
 (concept :my/shelf :the my.space/shelf :as {:name text})
 (rule (deduce (?this :my/shelf {:name ?name}))
-  (?this :shelf/name ?name :in _)
-  (?this :label/at* {_ _} :in _))
+  (?this :shelf/name ?name)
+  (?this :label/at* {_ _}))
 (concept :my/label :the my.space/label :as {})
 (rule (deduce (?this :my/label {}))
-  (?this :label/at* {_ _} :in _))"#;
+  (?this :label/at* {_ _}))"#;
     run(&stack, text, &env).await;
     let saved = r#"(assert (l:1 :shelf/name "Milk" :label/at* {"en" "milk"}))
 (assert (l:1 :label/at* {"nl" "melk"}))"#;
@@ -394,13 +393,7 @@ async fn it_asks_for_the_entries_of_a_collection() {
         let found = run(&stack, &shape.query(None, &[]).unwrap(), &env).await;
         let mut found: Vec<&str> = rows(&found).into_iter().flatten().collect();
         found.sort();
-        // Beside a record an entry is asked for under a condition.
-        let under = |entry: &str| match record {
-            Some(_) => super::answer(entry),
-            None => entry.to_owned(),
-        };
-        let mut expected: Vec<String> = entries.into_iter().map(under).collect();
-        expected.extend(record.map(str::to_owned));
+        let mut expected: Vec<&str> = entries.into_iter().chain(record).collect();
         expected.sort();
         assert_eq!(found, expected, "{name}");
     }
@@ -410,8 +403,8 @@ const HABIT: &str = r#"(concept :habit/name :the bench.habit/name :as text)
 (concept :habit/target :the bench.habit/target :as text)
 (concept :space/habit :the xyz.tonk.space/habit :as {:name text :target text})
 (rule (deduce (?this :space/habit {:name ?name :target ?target}))
-  (?this :habit/name ?name :in _)
-  (?this :habit/target ?target :in _))"#;
+  (?this :habit/name ?name)
+  (?this :habit/target ?target))"#;
 
 const CHECKLIST: &str = r#"(concept :checklist/build :the tonk.checklist/build :as text)
 (concept :checklist/connect :the tonk.checklist/connect :as text)
@@ -419,17 +412,17 @@ const CHECKLIST: &str = r#"(concept :checklist/build :the tonk.checklist/build :
 (concept :checklist/verify :the tonk.checklist/verify :as text)
 (concept :checklist/tonk-checklist :the tonk.checklist/tonk-checklist :as {:build text :connect text :title text :verify text})
 (rule (deduce (?this :checklist/tonk-checklist {:build ?build :connect ?connect :title ?title :verify ?verify}))
-  (?this :checklist/build ?build :in _)
-  (?this :checklist/connect ?connect :in _)
-  (?this :checklist/title ?title :in _)
-  (?this :checklist/verify ?verify :in _))"#;
+  (?this :checklist/build ?build)
+  (?this :checklist/connect ?connect)
+  (?this :checklist/title ?title)
+  (?this :checklist/verify ?verify))"#;
 
 const NOTE: &str = r#"(concept :note/body :the xyz.example.note/body :as text)
 (concept :note/title :the xyz.example.note/title :as text)
 (concept :example/note :the xyz.example/note :as {:body text :title text})
 (rule (deduce (?this :example/note {:body ?body :title ?title}))
-  (?this :note/body ?body :in _)
-  (?this :note/title ?title :in _))"#;
+  (?this :note/body ?body)
+  (?this :note/title ?title))"#;
 
 /// Two of the claims have names of other concepts, and a tile must be there.
 const COLUMN: &str = r#"(concept :column/order :the xyz.tonk.column/order :as text)
@@ -437,14 +430,14 @@ const COLUMN: &str = r#"(concept :column/order :the xyz.tonk.column/order :as te
 (concept :tonk-column/width :the xyz.tonk.column/width :as natural)
 (concept :column/column-view :the xyz.tonk.column/column-view :as {:order text :width natural})
 (rule (deduce (?this :column/column-view {:order ?order :width ?width}))
-  (?this :column/order ?order :in _)
-  (?this :tonk-column/width ?width :in _)
-  (?this :column/tile _ :in _))"#;
+  (?this :column/order ?order)
+  (?this :tonk-column/width ?width)
+  (?this :column/tile _))"#;
 
 const PROFILE: &str = r#"(concept :roster/name :the xyz.tonk.roster/name :as text)
 (concept :roster-device/profile :the xyz.tonk.roster.device/profile :as {:name text})
 (rule (deduce (?this :roster-device/profile {:name ?name}))
-  (?this :roster/name ?name :in _))"#;
+  (?this :roster/name ?name))"#;
 
 const MEMBER: &str = r#"(concept :membership/member :the xyz.tonk.membership/member :as entity)
 (concept :membership/role :the xyz.tonk.membership/role :as entity)
@@ -466,9 +459,9 @@ async fn it_reads_how_a_field_is_kept() {
 (concept :score/seen :the app.score/seen :as text)
 (concept :app/thing :the app.list/thing :as {:best natural :note (option text) :seen text})
 (rule (deduce (?this :app/thing {:best ?best :note (option ?note) :seen ?seen}))
-  (?this :score/best* ?one :in _)
+  (?this :score/best* ?one)
   (?best = (max ?one))
-  (?this :score/note (option ?note) :in _)
+  (?this :score/note (option ?note))
   (?this :score/seen ?seen :in :session))"#;
     run(&stack, text, &env).await;
     let shape = find(&claims(text), &rules(&stack, &env).await, "thing");
@@ -550,7 +543,7 @@ async fn it_draws_a_concept() {
     let all = "[:ul ... (distinct [:li {:subject ?this} ?title])]";
     run(&stack, &shape.view("directory", all).unwrap(), &env).await;
 
-    let one = run(&stack, "(select (todo:1 :todo-view/ui ?view))", &env).await;
+    let one = run(&stack, "(todo:1 :todo-view/ui ?view)", &env).await;
     let one = &rows(&one)[0];
     assert_eq!(one.len(), 1);
     assert!(
@@ -559,7 +552,7 @@ async fn it_draws_a_concept() {
             .all(|part| one[0].contains(part)),
         "{one:?}"
     );
-    let ask = "(select (tonk:tonk/todo :todo-view/directory ?view))";
+    let ask = "(tonk:tonk/todo :todo-view/directory ?view)";
     let all = run(&stack, ask, &env).await;
     let all = &rows(&all)[0];
     assert_eq!(all.len(), 1);
@@ -617,8 +610,8 @@ async fn it_defines_an_element() {
         ..Texts::default()
     };
     run(&stack, &element("tally-box", None, texts), &env).await;
-    let ask = "(select [?e ?d] (id:tally-box :name/referent ?e) (?e :element/description ?d))
-(select (tonk:element/tally-box :element/method {?name ?source}))";
+    let ask = "(query (deduce (my:row :my/row* [?e ?d])) (id:tally-box :name/referent ?e) (?e :element/description ?d))
+(tonk:element/tally-box :element/method {?name ?source})";
     let answer = run(&stack, ask, &env).await;
     let answer = rows(&answer);
     assert_eq!(answer[0].len(), 1);

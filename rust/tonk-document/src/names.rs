@@ -295,7 +295,9 @@ fn spell(kind: &Value) -> Option<String> {
         Value::Composite(held) => held,
         _ => return None,
     };
-    if held.is_set() {
+    // In the order written, which ranks them. A concept stored before that had
+    // a rank holds them as a set.
+    if held.is_tuple() || held.is_set() {
         let cases = held.items().map(|case| match case {
             Value::Entity(case) => Some(format!(":{}", case.as_str().strip_suffix(':')?)),
             _ => None,

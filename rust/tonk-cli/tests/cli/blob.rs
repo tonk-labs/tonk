@@ -257,8 +257,8 @@ mod when_assets_and_legacy_blobs_meet {
         Ok(out.stdout.contains(entity))
     }
 
-    const AS_ASSET: &str = "(select (?a :tonk/asset {:media-type ?type :name ?name}))";
-    const AS_BLOB: &str = "(select (?b :tonk/blob {:content-type ?type :name ?name}))";
+    const AS_ASSET: &str = "(?a :tonk/asset {:media-type ?type :name ?name})";
+    const AS_BLOB: &str = "(?b :tonk/blob {:content-type ?type :name ?name})";
 
     #[dialog_common::test]
     async fn a_legacy_blob_is_an_asset_and_still_a_blob() -> Result<()> {

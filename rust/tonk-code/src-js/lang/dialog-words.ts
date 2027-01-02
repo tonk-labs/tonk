@@ -11,7 +11,7 @@ import {
 /** The heads that define something or ask: a form that opens with one
  *  has a body, indented under it. */
 const DEFINITIONS = new Set([
-  "concept", "command", "rule", "deduce", "deduce*", "induce", "select",
+  "concept", "command", "rule", "deduce", "deduce*", "induce", "query",
   "syntax", "view/html", "expand", "refusal", "quote", "quasiquote",
 ]);
 

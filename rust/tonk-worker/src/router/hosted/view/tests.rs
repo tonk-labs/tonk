@@ -1023,7 +1023,7 @@ mod against_a_service {
             view.call(request(
                 Method::POST,
                 &format!("{base}/evaluate?transact=false"),
-                "(select (?note :view-note/title ?title))",
+                "(?note :view-note/title ?title)",
             ))
             .await,
         )
@@ -1125,7 +1125,7 @@ mod against_a_service {
             peer.call(request(
                 Method::POST,
                 &format!("{base}/evaluate?transact=false"),
-                "(select (?note :view-note/title ?title))",
+                "(?note :view-note/title ?title)",
             ))
             .await,
         )
@@ -1157,7 +1157,7 @@ mod against_a_service {
             view.call(request(
                 Method::POST,
                 &format!("{base}/evaluate?transact=false"),
-                "(select (?note :view-note/title ?title))",
+                "(?note :view-note/title ?title)",
             ))
             .await,
         )
@@ -1196,7 +1196,7 @@ mod against_a_service {
             view.call(request(
                 Method::POST,
                 &format!("{base}/evaluate?transact=false"),
-                "(select (?note :view-note/title ?title))",
+                "(?note :view-note/title ?title)",
             ))
             .await,
         )

@@ -230,7 +230,7 @@ mod when_one_account_is_signed_in {
                 "garden",
                 "eval",
                 "-c",
-                "(select (?space :repo/name ?name))",
+                "(?space :repo/name ?name)",
             ],
             &[],
         );

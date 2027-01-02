@@ -50,11 +50,11 @@ fn page(name: &str) -> String {
     )
 }
 
-const ROUTES: &str = "(select (?page :page/path* '[:probe]))";
-const HOME: &str = "(select (id:tonk/space :name/referent ?entity))";
+const ROUTES: &str = "(?page :page/path* '[:probe])";
+const HOME: &str = "(id:tonk/space :name/referent ?entity)";
 
 fn label(name: &str) -> String {
-    format!("(select (id:probe :probe/{name} ?label))")
+    format!("(id:probe :probe/{name} ?label)")
 }
 
 /// The branch `main` of a repository, and the state it is in.
@@ -192,17 +192,14 @@ async fn a_space_has_its_library_whole_and_a_name_of_its_own() {
     }
     let space_id = space_entity(space.key()).unwrap().to_string();
     assert!(!installed.iter().any(|fact| fact.contains(&space_id)));
-    let shell = space
-        .read("(select (?page :page/path* '[]))")
-        .await
-        .unwrap();
+    let shell = space.read("(?page :page/path* '[])").await.unwrap();
     assert!(shell[0].contains(":workspace/shell"), "{shell:?}");
     let home = space.read(HOME).await.unwrap();
     assert!(home[0].contains(":xyz.tonk/blank"), "{home:?}");
     // The blank canvas is of the space itself, which dialog says and no library.
-    let blank = space.read("(select (?blank :tonk/blank {:subject ?subject}))");
+    let blank = space.read("(?blank :tonk/blank {:subject ?subject})");
     assert_eq!(blank.await.unwrap().len(), 1);
-    let refused = space.read("(select (?blank :tonk/share-blocked {:detail ?detail}))");
+    let refused = space.read("(?blank :tonk/share-blocked {:detail ?detail})");
     assert_eq!(refused.await.unwrap(), [] as [&str; 0]);
     let command = "xyz.tonk.seed/name:";
     assert!(!installed.iter().any(|fact| fact.starts_with(command)));
@@ -360,7 +357,7 @@ async fn a_component_and_a_library_are_replaced_each_on_its_own() {
 
     // Core's `:site/concept` is one the notebook reads: without it the
     // notebook's own page is none.
-    let titles = "(select (?notebook :notebook/title ?title))";
+    let titles = "(?notebook :notebook/title ?title)";
     let said = space.read(titles).await.unwrap();
     assert_eq!(said.len(), 1);
     assert!(
@@ -384,7 +381,7 @@ async fn a_component_and_a_library_are_replaced_each_on_its_own() {
     .await;
     assert!(updated.unwrap());
     assert_eq!(space.read(titles).await, None);
-    let shell = "(select (?page :page/path* '[]))";
+    let shell = "(?page :page/path* '[])";
     assert_eq!(space.read(shell).await.unwrap().len(), 1, "core's stays");
 }
 
@@ -422,7 +419,7 @@ async fn a_component_installs_beside_a_persons_concepts_of_the_same_short_names(
     let written = evaluate_body(&tonk, space.key(), CONTENT_BRANCH, declared, true).await;
     written.unwrap();
     // Text that names one of them alone is refused now.
-    assert_eq!(space.read("(select (?site :site/drawn ?is))").await, None);
+    assert_eq!(space.read("(?site :site/drawn ?is)").await, None);
 
     let mut count = 0;
     let mut refused = Vec::new();
@@ -460,7 +457,7 @@ async fn a_component_installs_beside_a_persons_concepts_of_the_same_short_names(
 #[dialog_common::test]
 async fn no_rule_of_the_libraries_is_set_aside() {
     const ASIDE: &str = "(concept :rule/aside :the dialog.rule/quarantined :as entity)\n\
-                         (select (?rule :rule/aside* ?concept))";
+                         (?rule :rule/aside* ?concept)";
     let tonk = test_state().await;
     let shipped = library::document(library::SPACE).await.unwrap();
     let space = Branch::space(&tonk, &shipped).await;
@@ -516,8 +513,8 @@ async fn the_profiles_library_replaces_the_last_and_keeps_the_rest() {
     assert_eq!(profile.read(&label("y")).await, None);
     assert_eq!(profile.installs().await, 1);
     for (written, rows) in [
-        ("(select (?person :person/name ?name))", 1),
-        ("(select (?page :page/path '[:own]))", 1),
+        ("(?person :person/name ?name)", 1),
+        ("(?page :page/path '[:own])", 1),
         (ROUTES, 1),
     ] {
         assert_eq!(
@@ -670,7 +667,7 @@ fn the_version_in_a_record_reads_back() {
 /// as nothing waiting.
 #[dialog_common::test]
 async fn a_check_says_whether_an_update_waits() {
-    const WAITS: &str = "(select (?seed :seed/available {:source ?source}))";
+    const WAITS: &str = "(?seed :seed/available {:source ?source})";
     let tonk = test_state().await;
     let shipped = library::document(library::SPACE).await.unwrap();
     let earlier = format!("{shipped}\n; the release before\n");
