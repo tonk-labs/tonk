@@ -133,9 +133,9 @@ The first question requires both facts. The second keeps a titled item even if i
 
 An ordinary stored fact is read from `:memory` by default. Tonk supplies the current replica's subject in `:session`. Check the library definition when a question that looks right comes back empty.
 
-A command passes through `:channel`. Use `:in _` to read across layers.
-The usual choice of one or many still applies. Here the first question
-asks for one value across the layers, the second for all the values.
+A command passes through `:channel`. Use `:in _` to read in any layer:
+each layer that holds a value answers with its own. A name with a star
+answers with each value once, whichever layers hold it.
 
 ```clj
 (concept :task/title :the demo.task/title :as text)

@@ -6,7 +6,7 @@ use std::ops::Range;
 use dialog_notation::read as read_forms;
 use serde_json::{Map, Value};
 
-use crate::names::{Claim, Names, Pick, Picture, Record, body, kind, many, stored};
+use crate::names::{Claim, Names, Pick, Picture, Place, Record, body, kind, many, stored};
 use crate::{Converted, Kept, Note, Origin, Outcome, Rule, Space};
 
 /// A rule by its address, and what became of it.
@@ -211,6 +211,7 @@ fn declare(names: &Names, relation: &str, declared: &mut BTreeSet<String>) -> St
         return String::new();
     }
     let Claim { short, kind, .. } = claim;
+    let anywhere = claim.anywhere();
     let mut text = described(claim.description.as_deref());
     text += &format!("(concept :{short} :the {relation} :as {kind})\n");
     let beside = relation.replacen('/', ".", 1);
@@ -219,7 +220,7 @@ fn declare(names: &Names, relation: &str, declared: &mut BTreeSet<String>) -> St
         text += &format!(
             "(concept :{short}-{word} :the {beside}/{word} :as {kind})\n\
              (rule (deduce (?this :{short}-{word} ?value))\n  \
-             (?this :{short}* ?value/any :in _)\n  \
+             (?this :{short}* ?value/any{anywhere})\n  \
              (?value = ({word} ?value/any)))\n"
         );
     }
@@ -237,13 +238,13 @@ fn declare(names: &Names, relation: &str, declared: &mut BTreeSet<String>) -> St
         };
         text += &format!(
             "(rule (deduce (?this :{short}-ranked* {{:rank {rank} :value {value}}}))\n  \
-             (?this :{short}* {value} :in _))\n"
+             (?this :{short}* {value}{anywhere}))\n"
         );
     }
     // One that is not listed is read where none of the listed is there.
     text + &format!(
         "(rule (deduce (?this :{short}-ranked* {{:rank {} :value ?value}}))\n  \
-         (?this :{short}* ?value :in _))\n\
+         (?this :{short}* ?value{anywhere}))\n\
          (rule (deduce (?this :{short}-first (min ?value :by ?rank)))\n  \
          (?this :{short}-ranked* {{:rank ?rank :value ?value}}))\n",
         claim.among.len()
@@ -277,8 +278,8 @@ fn concept(
             plain.fields.remove(label);
             if !field.optional {
                 there.push(match claim.keyed {
-                    true => format!("\n  (?this :{}* {{_ _}} :in _)", claim.short),
-                    false => format!("\n  (?this :{} _ :in _)", claim.short),
+                    true => format!("\n  (?this :{}* {{_ _}}{})", claim.short, claim.anywhere()),
+                    false => format!("\n  (?this :{} _{})", claim.short, claim.anywhere()),
                 });
             }
         }
@@ -302,7 +303,7 @@ fn concept(
         let claim = &names.claims[&field.relation];
         let value = variable(label, field.optional);
         text += "\n  ";
-        text += &claim.read("?this", field.pick, &value, " :in _");
+        text += &claim.read("?this", field.pick, &value, Place::Anywhere);
     }
     text + &there.concat() + ")\n"
 }
@@ -560,20 +561,20 @@ fn word(relation: &str) -> &str {
     relation.rsplit(['/', '.']).next().unwrap_or(relation)
 }
 
-/// Where a stored attribute is read or written, ` :in :session`, or `none`
-/// where it does not say.
-fn layer(attribute: &Value, none: &str) -> Result<String, Kept> {
+/// Where a stored attribute is read or written, ` :in :session`, nothing where
+/// it says `:memory`, or `None` where it does not say.
+fn layer(attribute: &Value) -> Result<Option<&'static str>, Kept> {
     let layer = match &attribute["in"] {
-        Value::Null => return Ok(none.into()),
+        Value::Null => return Ok(None),
         Value::String(name) => name.as_str(),
         typed => typed["entity:"].as_str().ok_or_else(|| Kept::Unreadable {
             found: typed.to_string(),
         })?,
     };
     match layer {
-        "session:" => Ok(" :in :session".into()),
-        "control:" => Ok(" :in :channel".into()),
-        "memory:" => Ok(String::new()),
+        "session:" => Ok(Some(" :in :session")),
+        "control:" => Ok(Some(" :in :channel")),
+        "memory:" => Ok(Some("")),
         other => Err(Kept::NoCounterpart {
             said: format!("the layer {other}"),
         }),
@@ -652,7 +653,7 @@ fn converted(
     text += &described(rule.description.as_deref());
     if let Some(head) = body.get("deduce") {
         let mut forms = String::new();
-        for fact in facts(head, names, &mut variables)? {
+        for (fact, _) in facts(head, names, &mut variables)? {
             forms += &format!("(rule (deduce {fact})\n  {})\n", when.join("\n  "));
         }
         return Ok(text + &forms);
@@ -662,17 +663,16 @@ fn converted(
         if let Some(head) = body.get(stored) {
             let facts = facts(head, names, &mut variables)?;
             // What a premise reads and the head only repeats is not written.
-            let changed: Vec<String> = facts
+            let changed: Vec<(String, String)> = facts
                 .iter()
-                .filter(|fact| {
-                    stored == "retract!" || !when.contains(&fact.replace(")", " :in _)"))
-                })
+                .filter(|(_, read)| stored == "retract!" || !when.contains(read))
                 .cloned()
                 .collect();
             let facts = match changed.is_empty() {
                 true => facts,
                 false => changed,
             };
+            let facts: Vec<String> = facts.into_iter().map(|(fact, _)| fact).collect();
             effects += &format!("\n  {word} #{{{}}}", facts.join("\n    "));
         }
     }
@@ -682,9 +682,13 @@ fn converted(
     ))
 }
 
-/// The facts a head says, one for each of its attributes. A stored head
-/// names its variables as its fields.
-fn facts(head: &Value, names: &Names, variables: &mut Variables) -> Result<Vec<String>, Kept> {
+/// The facts a head says, one for each of its attributes, each with the form
+/// that reads it. A stored head names its variables as its fields.
+fn facts(
+    head: &Value,
+    names: &Names,
+    variables: &mut Variables,
+) -> Result<Vec<(String, String)>, Kept> {
     let mut facts = Vec::new();
     for (name, attribute) in attributes(head) {
         if attribute["optional"] == true && !variables.held.contains_key(name) {
@@ -697,12 +701,17 @@ fn facts(head: &Value, names: &Names, variables: &mut Variables) -> Result<Vec<S
             let key = variables.name(&format!("{name}/key"), "key");
             value = format!("{{{key} {value}}}");
         }
-        facts.push(format!(
+        let fact = format!(
             "(?this :{}{} {value}{})",
             claim.short,
             star(claim.keyed || many(attribute)),
-            layer(attribute, "")?
-        ));
+            layer(attribute)?.unwrap_or_default()
+        );
+        let pick = match many(attribute) {
+            true => Pick::All,
+            false => Pick::Last,
+        };
+        facts.push((fact, claim.read("?this", pick, &value, Place::Anywhere)));
     }
     Ok(facts)
 }
@@ -802,8 +811,9 @@ fn read(premise: &Value, names: &Names, variables: &mut Variables) -> Result<Vec
             false => value,
         };
         let pick = Pick::read(attribute);
-        let layer = &layer(attribute, " :in _")?;
-        if optional && matches!(pick, Pick::Max | Pick::Min) && layer != " :in _" {
+        let layer = layer(attribute)?;
+        let place = layer.map_or(Place::Anywhere, Place::Said);
+        if optional && matches!(pick, Pick::Max | Pick::Min) && place != Place::Anywhere {
             return Err(Kept::NoCounterpart {
                 said: format!("the {} of one layer, where there may be none", pick.word()),
             });
@@ -811,11 +821,11 @@ fn read(premise: &Value, names: &Names, variables: &mut Variables) -> Result<Vec
         // The greatest is picked, and then asked whether it is this one.
         if matches!(pick, Pick::Max | Pick::Min) && !value.starts_with(['?', '_', '(']) {
             let picked = variables.fresh(word(relation));
-            forms.extend(claim.forms(&this, pick, &picked, layer));
+            forms.extend(claim.forms(&this, pick, &picked, place));
             forms.push(format!("({picked} = {value})"));
             continue;
         }
-        forms.extend(claim.forms(&this, pick, &value, layer));
+        forms.extend(claim.forms(&this, pick, &value, place));
     }
     Ok(forms)
 }

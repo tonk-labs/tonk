@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 
 use crate::concept::{own, quoted};
-use crate::names::{Field, Names, Pick, Picture, Record};
+use crate::names::{Field, Names, Pick, Picture, Place, Record};
 use crate::view::constant;
 use crate::{Converted, Kept, Origin, Outcome, Space};
 
@@ -364,7 +364,11 @@ fn premise(space: &Space, names: &Names, asked: &Asked, this: &str) -> Result<Ve
             let claim = names.claims.get(&relation);
             let claim = claim.ok_or(Kept::Missing { name: relation })?;
             let value = term(space, names, value, Some(&claim.kind))?;
-            Ok(format!("({this} :{} {value} :in _)", claim.short))
+            Ok(format!(
+                "({this} :{} {value}{})",
+                claim.short,
+                claim.anywhere()
+            ))
         })
         .collect()
 }
@@ -447,7 +451,7 @@ fn claimed(names: &Names, field: &Field, value: &str, this: &str) -> Result<Stri
         true => format!("{{_ {value}}}"),
         false => value.to_string(),
     };
-    Ok(claim.read(this, field.pick, &value, " :in _"))
+    Ok(claim.read(this, field.pick, &value, Place::Said(claim.anywhere())))
 }
 
 /// A value as it is written there: a variable, a text in quotes, a number, a

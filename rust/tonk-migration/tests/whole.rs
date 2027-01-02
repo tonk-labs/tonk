@@ -13,7 +13,9 @@ use std::sync::Mutex;
 use anyhow::{Context as _, Result};
 use dialog_capability::Subject;
 use dialog_corpus::history::Version;
-use dialog_corpus::{Cardinality, Entity, Fact, Instruction, Selector, Statement, Update, Value};
+use dialog_corpus::{
+    Cardinality, Changes, Entity, Fact, Instruction, Selector, Statement, Update, Value,
+};
 use dialog_effects::storage::{Directory, Location};
 use dialog_notation::phase::Claim;
 use dialog_notation::{Analyzer, Syntax, answer, apply, check_on, parse};
@@ -26,9 +28,9 @@ use dialog_varsig::Principal as _;
 use futures_util::{FutureExt as _, TryStreamExt as _};
 use tempfile::TempDir;
 use tonk_migration::{
-    Changed, Entry, Install, Kept, Library, MigrationError, Note, Origin, Outcome, Report, Space,
-    Standing, beside, changed, convert, is_document, migrate, migrate_and_push, moved, needed,
-    space, standing, yielding,
+    Attribute, Changed, Concept, Entry, Install, Kept, Library, MigrationError, Note, Origin,
+    Outcome, Report, Rule, Space, Standing, beside, changed, convert, is_document, migrate,
+    migrate_and_push, moved, needed, space, standing, yielding,
 };
 
 const GARDEN: &[u8] = include_bytes!("stores/garden.json.zst");
@@ -4176,5 +4178,135 @@ async fn it_finds_what_has_lists_alone() -> Result<()> {
     assert_eq!(asked, "(select (?m :songs/mix {:note (option ?note)}))");
     let found = garden.says(&new, asked).await?;
     assert_eq!(found.len(), 2, "{found:?}");
+    Ok(())
+}
+
+/// A person's space with a route of their own, `/plant/{plant}`: its page reads
+/// the tab, which is in the session, and names no layer, as a page copied from
+/// tonk's does not. A rule keeps the note of a tab in the session as well.
+fn routed() -> Space {
+    let attribute = |id: &str| Attribute {
+        id: id.into(),
+        kind: "text:".into(),
+        pick: "last:".into(),
+        ..Attribute::default()
+    };
+    let concept = |fields: [(&str, &str); 2]| Concept {
+        fields: fields.map(|(name, of)| (name.into(), of.into())).into(),
+        ..Concept::default()
+    };
+    let note = serde_json::json!({"format": 3, "rule": {
+        "deduce": {"with": {"note": {
+            "the": "app.garden/note", "as": "text:", "in": "session:",
+        }}},
+        "when": [{
+            "assert": {"with": {"is": {"the": "app.garden/nick", "as": "text:"}}},
+            "where": {"this": {"?": {"name": "this"}}, "is": {"?": {"name": "note"}}},
+        }],
+    }});
+    Space {
+        names: [("tab", "concept:tab"), ("plant", "concept:plant")]
+            .map(|(name, of)| (name.into(), of.into()))
+            .into(),
+        concepts: [
+            ("concept:tab", [("plant", "the:tab"), ("note", "the:note")]),
+            (
+                "concept:plant",
+                [("name", "the:name"), ("nick", "the:nick")],
+            ),
+        ]
+        .map(|(of, fields)| (of.into(), concept(fields)))
+        .into(),
+        attributes: [
+            ("the:tab", "xyz.tonk.site/plant"),
+            ("the:note", "app.garden/note"),
+            ("the:name", "app.garden/name"),
+            ("the:nick", "app.garden/nick"),
+        ]
+        .map(|(of, id)| (of.into(), attribute(id)))
+        .into(),
+        rules: [(
+            "rule:note".into(),
+            Rule {
+                source: note,
+                description: None,
+            },
+        )]
+        .into(),
+        ..Space::default()
+    }
+}
+
+/// 0.5 read a field that names no layer in all of them, one value of all it
+/// found, and the page of a moved space does too: it finds what the session
+/// holds, and has one row where another layer holds a value as well. A name that
+/// is stored and concluded, which is in one layer, has the one value too.
+#[tokio::test]
+async fn it_reads_what_the_session_holds_where_a_field_names_no_layer() -> Result<()> {
+    let garden = Garden::open().await?;
+    let branch = garden.branch("routed").await?;
+    for outcome in convert(&routed()) {
+        let text = outcome.result.map_err(|kept| anyhow::anyhow!("{kept:?}"))?;
+        garden.says(&branch, &text.text).await?;
+    }
+    garden
+        .says(
+            &branch,
+            r#"(rule (deduce (?this :garden/name ?nick)) (?this :garden/nick ?nick))
+               (assert (id:fig :garden/name "Fig"))
+               (assert (id:fig :garden/nick "Figgy")) (assert (id:oak :garden/nick "Oaky"))"#,
+        )
+        .await?;
+    let stack = branch.stack().perform(&garden.session).await?;
+    for (layer, the, of, is) in [
+        ("memory:", "app.garden/note", "id:tab", "a note"),
+        ("session:", "xyz.tonk.site/plant", "id:tab", "fern"),
+        ("memory:", "app.garden/note", "id:here", "stored"),
+        ("session:", "app.garden/note", "id:here", "here"),
+        ("session:", "xyz.tonk.site/plant", "id:here", "here"),
+        ("memory:", "xyz.tonk.site/plant", "id:here", "stored"),
+    ] {
+        let mut changes = Changes::new();
+        let is = Value::String(is.into());
+        changes.associate_in(
+            layer.parse()?,
+            the.parse()?,
+            of.parse()?,
+            is,
+            Cardinality::One,
+        );
+        stack.assert(changes).perform(&garden.session).await?;
+    }
+
+    let analyzer = fresh()?;
+    for (select, expected) in [
+        (
+            "(select (?tab :space/tab ?held))",
+            vec![
+                r#"(id:here :space/tab {:note "here" :plant "here"})"#,
+                r#"(id:tab :space/tab {:note "a note" :plant "fern"})"#,
+            ],
+        ),
+        (
+            "(select [?this ?name] (?this :garden/plant {:name ?name}))",
+            vec![r#"[id:fig "Fig"]"#, r#"[id:oak "Oaky"]"#],
+        ),
+        (
+            "(select [?this ?name] (?this :garden/nick _)
+               (_ claim-one {:the :app.garden/name :of ?this :is (text ?name)}))",
+            vec![r#"[id:fig "Fig"]"#, r#"[id:oak "Oaky"]"#],
+        ),
+    ] {
+        let checked = check_on(&analyzer, &branch, select, &garden.session).await?;
+        if let Some(refused) = checked.refusals().next() {
+            anyhow::bail!("{select}: {}", refused.message);
+        }
+        let mut rows = Vec::new();
+        for form in answer(&stack, &checked, &garden.session).await.forms {
+            rows.extend(form.answered?.iter().map(ToString::to_string));
+        }
+        rows.sort();
+        assert_eq!(rows, expected, "{select}");
+    }
     Ok(())
 }

@@ -38,7 +38,61 @@ pub(crate) struct Claim {
     /// What picks from it where there may be none: `(option …)` holds no
     /// pick, so the greatest or the least is concluded beside it.
     pub picked: BTreeSet<Pick>,
+    /// Whether 0.5 holds it in the session too ([`IN_THE_SESSION`]).
+    pub seated: bool,
 }
+
+/// Where a fact is read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Place<'a> {
+    /// Wherever 0.5 found it: its attribute names no layer, and it read one
+    /// value of all it held, whichever layer that was in.
+    Anywhere,
+    /// Where this says, ` :in :session`, or nothing for `:memory`.
+    Said(&'a str),
+}
+
+/// The domains of what tonk and Dialog 0.5 write into the session, and what
+/// that read without naming it: the open tab, the state of a command, and what
+/// a page shows of an invitation or a handoff. A person's own route is there
+/// with them, `xyz.tonk.site/plant` of `/plant/{plant}`.
+const IN_THE_SESSION: [&str; 35] = [
+    "dialog.branch",
+    "dialog.replica",
+    "dialog.session",
+    "router.dialog",
+    "tonk.dialog.intent",
+    "tonk.dialog.intent.answer",
+    "tonk.dialog.intent.expression",
+    "tonk.dialog.intent.reading",
+    "xyz.tonk.account",
+    "xyz.tonk.agent-handoff",
+    "xyz.tonk.agent-invite",
+    "xyz.tonk.ceremony",
+    "xyz.tonk.credential",
+    "xyz.tonk.email-invitation-status",
+    "xyz.tonk.email-status",
+    "xyz.tonk.identity",
+    "xyz.tonk.invitation-execution",
+    "xyz.tonk.invocation",
+    "xyz.tonk.join",
+    "xyz.tonk.link",
+    "xyz.tonk.personal-invite",
+    "xyz.tonk.profile",
+    "xyz.tonk.profile-rename",
+    "xyz.tonk.repository-rename",
+    "xyz.tonk.resend-activation",
+    "xyz.tonk.roster",
+    "xyz.tonk.share",
+    "xyz.tonk.site",
+    "xyz.tonk.space",
+    "xyz.tonk.space-creation",
+    "xyz.tonk.space-removal",
+    "xyz.tonk.state",
+    "xyz.tonk.sync",
+    "xyz.tonk.tree-inspector.exploration",
+    "xyz.tonk.tree-inspector.node",
+];
 
 /// Which of the values an entity has a field reads. What a save does is
 /// another question: in 0.5 it replaced the one value that was read, whatever
@@ -88,22 +142,58 @@ impl Pick {
 
 impl Claim {
     /// `(?this :todo/title ?title)`: the values of `this` that a field with
-    /// this `pick` reads, in `layer`, ` :in _` where it is any.
-    pub fn read(&self, this: &str, pick: Pick, value: &str, layer: &str) -> String {
-        self.forms(this, pick, value, layer).join("\n  ")
+    /// this `pick` reads at `place`.
+    pub fn read(&self, this: &str, pick: Pick, value: &str, place: Place) -> String {
+        self.forms(this, pick, value, place).join("\n  ")
     }
 
     /// The forms of [`read`](Self::read), all of which hold. The greatest and
     /// the least take two: `(?this :thing/best* ?best/any)` for each value, and
     /// `(?best = (max ?best/any))`. No field has a `/` in its name.
-    pub fn forms(&self, this: &str, pick: Pick, value: &str, layer: &str) -> Vec<String> {
+    pub fn forms(&self, this: &str, pick: Pick, value: &str, place: Place) -> Vec<String> {
+        let layer = match place {
+            Place::Anywhere => self.anywhere(),
+            Place::Said(layer) => layer,
+        };
         if matches!(pick, Pick::Max | Pick::Min) && value.starts_with('?') {
             return vec![
                 format!("({this} :{}* {value}/any{layer})", self.short),
                 format!("({value} = ({} {value}/any))", pick.word()),
             ];
         }
+        if place == Place::Anywhere && self.seated && !self.keyed && value != "_" {
+            let ranked = pick == Pick::Top && !self.among.is_empty();
+            if matches!(pick, Pick::Last | Pick::Top) && !ranked {
+                return vec![self.picked_anywhere(this, value)];
+            }
+        }
         vec![self.form(this, pick, value, layer)]
+    }
+
+    /// The layer a fact is read in wherever 0.5 found it, where every value is
+    /// read or whether there is one: `:memory`, which is not written, holds what
+    /// is stored and what rules conclude, and ` :in _` finds the session's too.
+    pub fn anywhere(&self) -> &'static str {
+        match self.seated {
+            true => " :in _",
+            false => "",
+        }
+    }
+
+    /// The one value 0.5 picks among those of every layer, the newest. `:in _`
+    /// reads one of each layer, and this is how 0.6 says 0.5's.
+    fn picked_anywhere(&self, this: &str, value: &str) -> String {
+        let typed = |value: &str| match self.kind.as_str() {
+            "any" => value.to_string(),
+            kind => format!("({kind} {value})"),
+        };
+        let within = value.strip_prefix("(option ");
+        let is = match within.and_then(|value| value.strip_suffix(')')) {
+            Some(value) => format!("(option {})", typed(value)),
+            None if value.starts_with('?') => typed(value),
+            None => value.to_string(),
+        };
+        format!("(_ claim-one {{:the :{} :of {this} :is {is}}})", self.long)
     }
 
     fn form(&self, this: &str, pick: Pick, value: &str, layer: &str) -> String {
@@ -435,6 +525,29 @@ impl Names {
                 names.claim(&library, &relation, key, kind, None, &[]);
             }
         }
+        // What a rule of the space keeps in a layer of its own is there too for
+        // one that names none.
+        let apart = space.rules.values().flat_map(|rule| {
+            let body = body(&rule.source);
+            let stored = stored(&body).into_iter().filter(|attribute| {
+                let layer = &attribute["in"];
+                let layer = layer.as_str().or(layer["entity:"].as_str());
+                layer.is_some_and(|layer| layer != "memory:")
+            });
+            let relations = stored.filter_map(|attribute| {
+                let the = &attribute["the"];
+                the.as_str().or(the["domain"].as_str()).map(Into::into)
+            });
+            relations.collect::<Vec<String>>()
+        });
+        let apart: BTreeSet<String> = apart.collect();
+        for (relation, claim) in &mut names.claims {
+            let domain = match claim.keyed {
+                true => relation,
+                false => relation.split('/').next().unwrap_or_default(),
+            };
+            claim.seated = IN_THE_SESSION.contains(&domain) || apart.contains(relation);
+        }
         let of_concepts = names.records().flat_map(|record| record.fields.values());
         let of_concepts = of_concepts
             .filter(|field| field.optional)
@@ -489,6 +602,7 @@ impl Names {
                         description: None,
                         among: Vec::new(),
                         picked: BTreeSet::new(),
+                        seated: false,
                     },
                 );
             }
@@ -716,6 +830,7 @@ impl Names {
                 description: description.map(Into::into),
                 among: among.to_vec(),
                 picked: BTreeSet::new(),
+                seated: false,
             },
             None => Claim {
                 short: tail(&long, 1),
@@ -725,6 +840,7 @@ impl Names {
                 description: description.map(Into::into),
                 among: among.to_vec(),
                 picked: BTreeSet::new(),
+                seated: false,
             },
         };
         self.claims

@@ -38,7 +38,7 @@ fn it_converts_a_query() {
     for (old, new) in [
         (
             "plant:",
-            "(select {:this ?this :plant ?plant :tag ?tag}\n  (?this :pets/plant ?plant)\n  (?this :plant/tag* ?tag :in _))",
+            "(select {:this ?this :plant ?plant :tag ?tag}\n  (?this :pets/plant ?plant)\n  (?this :plant/tag* ?tag))",
         ),
         (
             "plant:\n  this: ?p\n  name: ?n # its name",
@@ -54,7 +54,7 @@ fn it_converts_a_query() {
         ),
         (
             "plant:\n  this: p:2\n  name: ?n\n  tag: ?t",
-            "(select {:n ?n :t ?t}\n  (p:2 :pets/plant {:name ?n})\n  (p:2 :plant/tag* ?t :in _))",
+            "(select {:n ?n :t ?t}\n  (p:2 :pets/plant {:name ?n})\n  (p:2 :plant/tag* ?t))",
         ),
         (
             "plant:\n  this: rose\n  note: _",
@@ -66,7 +66,7 @@ fn it_converts_a_query() {
         ),
         (
             "xyz.pets.plant:\n  this: ?p\n  name: 'Rose'",
-            "(select (?p :plant/name \"Rose\" :in _))",
+            "(select (?p :plant/name \"Rose\"))",
         ),
         (
             "concept:",
@@ -84,7 +84,7 @@ fn it_keeps_what_is_around_a_cell() {
     );
     assert_eq!(
         text.expect("a text").text,
-        "# Plants\n\n~~~js\nplant:\n~~~\n\n````dialog live\n(select {:this ?this :plant ?plant :tag ?tag}\n  (?this :pets/plant ?plant)\n  (?this :plant/tag* ?tag :in _))\n````\n\n\
+        "# Plants\n\n~~~js\nplant:\n~~~\n\n````dialog live\n(select {:this ?this :plant ?plant :tag ?tag}\n  (?this :pets/plant ?plant)\n  (?this :plant/tag* ?tag))\n````\n\n\
          All of them: `dialog`.\n"
     );
 }
