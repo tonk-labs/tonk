@@ -1698,12 +1698,7 @@ pub(crate) mod tests {
             let spaces = space_subjects(&state).await;
             assert_eq!(spaces.len(), 1);
             assert_eq!(
-                read(
-                    &state,
-                    spaces[0].repo_key(),
-                    "(select (id:seeded :seed/body ?body))"
-                )
-                .await,
+                read(&state, spaces[0].repo_key(), "(id:seeded :seed/body ?body)").await,
                 ["(id:seeded :seed/body \"hello from a seed\n\")"]
             );
         }
@@ -1760,7 +1755,7 @@ pub(crate) mod tests {
             (state, repo)
         }
 
-        const NAME: &str = "(select (?space :repo/name ?name))";
+        const NAME: &str = "(?space :repo/name ?name)";
 
         /// What changes who may use a space or what it is called waits for the
         /// person, and what else the document says waits with it.
@@ -1783,7 +1778,7 @@ pub(crate) mod tests {
                 let document = format!("(assert (id:1 :demo/title \"Beside\"))\n{command}");
                 let refused = write(&state, &repo, &document).await;
                 assert!(refused.is_err(), "{command}");
-                let beside = read(&state, &repo, "(select (id:1 :demo/title ?title))").await;
+                let beside = read(&state, &repo, "(id:1 :demo/title ?title)").await;
                 assert_eq!(beside, [] as [&str; 0], "{command}");
                 assert_eq!(read(&state, &repo, NAME).await, named, "{command}");
             }
@@ -1828,7 +1823,7 @@ pub(crate) mod tests {
             let install = "(:library/install! {:component tonk:library/notebook :time 1.0})";
             write(&state, &repo, install).await.unwrap();
             let tonk = state.read().await;
-            let query = "(select (?notebook :notebook/title ?title))".to_owned();
+            let query = "(?notebook :notebook/title ?title)".to_owned();
             let answer = evaluate_body(&tonk, &repo, "main", query, false)
                 .await
                 .unwrap();

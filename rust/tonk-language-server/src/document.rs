@@ -199,7 +199,7 @@ fn in_list(names: &Names, cursor: &Cursor<'_>, frame: &Frame<'_>) -> Vec<Complet
             }));
             // A command is sent with no subject: `(:todo/create! {…})`.
             // A question sends none.
-            if cursor.frames[0].items.first() != Some(&"select") {
+            if cursor.frames[0].items.first() != Some(&"query") {
                 items.extend(commands(names));
             }
             if nested {

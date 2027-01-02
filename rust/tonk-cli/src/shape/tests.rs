@@ -161,8 +161,8 @@ async fn it_writes_what_a_branch_takes() {
     let mut records = vec![&*first, r#"(todo:2 :tonk/todo {:done true :title "Call"})"#];
     records.sort();
     let (errand, shop) = (
-        format!(r#"[{one} :todo/tag* "errand"]"#),
-        format!(r#"[{one} :todo/tag* "shop"]"#),
+        format!(r#"({one} :todo/tag* "errand")"#),
+        format!(r#"({one} :todo/tag* "shop")"#),
     );
     assert_eq!(all, [records, vec![&*errand, &*shop]]);
 
@@ -170,8 +170,7 @@ async fn it_writes_what_a_branch_takes() {
     let open = run(&stack, &shape.query(None, &open).unwrap(), &env).await;
     let mut open = rows(&open);
     open.iter_mut().for_each(|rows| rows.sort());
-    let narrowed = super::answer(&first);
-    assert_eq!(open, [vec![&*narrowed], vec![&*errand, &*shop]]);
+    assert_eq!(open, [vec![&*first], vec![&*errand, &*shop]]);
 
     // One field changed leaves the others.
     let done = shape.assert(&one, &pairs(&[("done", "true")])).unwrap();
@@ -394,13 +393,7 @@ async fn it_asks_for_the_entries_of_a_collection() {
         let found = run(&stack, &shape.query(None, &[]).unwrap(), &env).await;
         let mut found: Vec<&str> = rows(&found).into_iter().flatten().collect();
         found.sort();
-        // Beside a record an entry is asked for under a condition.
-        let under = |entry: &str| match record {
-            Some(_) => super::answer(entry),
-            None => entry.to_owned(),
-        };
-        let mut expected: Vec<String> = entries.into_iter().map(under).collect();
-        expected.extend(record.map(str::to_owned));
+        let mut expected: Vec<&str> = entries.into_iter().chain(record).collect();
         expected.sort();
         assert_eq!(found, expected, "{name}");
     }
@@ -550,7 +543,7 @@ async fn it_draws_a_concept() {
     let all = "[:ul ... (distinct [:li {:subject ?this} ?title])]";
     run(&stack, &shape.view("directory", all).unwrap(), &env).await;
 
-    let one = run(&stack, "(select (todo:1 :todo-view/ui ?view))", &env).await;
+    let one = run(&stack, "(todo:1 :todo-view/ui ?view)", &env).await;
     let one = &rows(&one)[0];
     assert_eq!(one.len(), 1);
     assert!(
@@ -559,7 +552,7 @@ async fn it_draws_a_concept() {
             .all(|part| one[0].contains(part)),
         "{one:?}"
     );
-    let ask = "(select (tonk:tonk/todo :todo-view/directory ?view))";
+    let ask = "(tonk:tonk/todo :todo-view/directory ?view)";
     let all = run(&stack, ask, &env).await;
     let all = &rows(&all)[0];
     assert_eq!(all.len(), 1);
@@ -617,8 +610,8 @@ async fn it_defines_an_element() {
         ..Texts::default()
     };
     run(&stack, &element("tally-box", None, texts), &env).await;
-    let ask = "(select [?e ?d] (id:tally-box :name/referent ?e) (?e :element/description ?d))
-(select (tonk:element/tally-box :element/method {?name ?source}))";
+    let ask = "(query (deduce (my:row :my/row* [?e ?d])) (id:tally-box :name/referent ?e) (?e :element/description ?d))
+(tonk:element/tally-box :element/method {?name ?source})";
     let answer = run(&stack, ask, &env).await;
     let answer = rows(&answer);
     assert_eq!(answer[0].len(), 1);

@@ -43,7 +43,7 @@ async () => {
   const endpoint = `/api/repository/${encodeURIComponent(state.subject)}/branch/main/evaluate`;
   const concept = '(concept :direct-build/status :the tonk.direct-build/status :as text)\n';
   const says = status => `(id:direct-build-task :direct-build/status "${status}")`;
-  const query = () => request(endpoint + '?transact=false', concept + '(select (?task :direct-build/status ?status))');
+  const query = () => request(endpoint + '?transact=false', concept + '(?task :direct-build/status ?status)');
   const texts = answer => answer.matches_after.flatMap(block => block.results).map(row => row.text);
   const before = await query();
   assert(same(texts(before), [says('Waiting for direct apply')]), 'Unexpected fixture state');

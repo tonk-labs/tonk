@@ -369,7 +369,7 @@ async fn a_guest_redeems_a_passlink_without_an_account() {
             assert!(guest.run(true, note).await.is_err());
         }
         let found = guest
-            .run(false, "(select (?note :guest-note/title ?title))")
+            .run(false, "(?note :guest-note/title ?title)")
             .await
             .unwrap();
         assert!(found["matches_after"].to_string().contains("shared note"));

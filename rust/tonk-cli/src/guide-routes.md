@@ -108,9 +108,9 @@ The page places what it reads in an element of its own.
 (concept :page/path :the router.dialog/path :as any)
 (concept :site/concept :the xyz.tonk.site/concept :as entity)
 (concept :route/at :the router.dialog/at :as any)
-(select (?page :page/path* ?path))
-(select (?site :site/concept ?page :in :session))
-(select (?site :route/at ?path :in :session))
+(?page :page/path* ?path)
+(?site :site/concept ?page :in :session)
+(?site :route/at ?path :in :session)
 ```
 
 A path is a fact of its page's name. The star adds one beside those the page

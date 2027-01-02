@@ -88,11 +88,11 @@ async fn home<H: Host>(host: &H, route: &RenderRoute) -> Result<RenderRoute, Ren
 /// question here does: a short name alone is refused where a person has a
 /// concept that shortens to the same.
 const NAMED: &str = "(concept :name/referent :the db.name/referent :as entity)\n\
-                     (select (id:tonk/space :name/referent ?home))";
+                     (id:tonk/space :name/referent ?home)";
 
 /// The replica that is read.
 const REPLICA: &str = "(concept :replica/subject :the dialog.replica/subject :as entity)\n\
-                       (select (?replica :replica/subject ?space :in :session))";
+                       (?replica :replica/subject ?space :in :session)";
 
 /// What a space's home is called: its name refers to the concept that is it.
 pub const HOME: &str = "tonk/space";
@@ -359,14 +359,14 @@ fn find<'a>(concepts: &'a Concepts, name: &str) -> Result<Option<&'a Concept>, R
 fn question(claim: &Claim) -> String {
     let declared = claim.spelled();
     let Type::Record(members) = &claim.value else {
-        return format!("{declared}\n(select (?this :{} ?value))", claim.name);
+        return format!("{declared}\n(?this :{} ?value)", claim.name);
     };
     let members = members.iter().map(|(name, member)| match member.optional {
         true => format!(":{name} (option ?{name})"),
         false => format!(":{name} ?{name}"),
     });
     let members = members.collect::<Vec<_>>().join(" ");
-    format!("{declared}\n(select (?this :{} {{{members}}}))", claim.name)
+    format!("{declared}\n(?this :{} {{{members}}})", claim.name)
 }
 
 /// The entity the row `text` is of.

@@ -24,7 +24,7 @@ test('browser tools and MCP share definitions, results and authoring context', a
   const browser = createAgentTools(options);
   assert.deepEqual(browser.tools, selectTools(['tonk_query', 'tonk_evaluate', 'tonk_guide']));
   assert.deepEqual(
-    await browser.call('tonk_query', { document: '(select (?one :example/title ?title))' }),
+    await browser.call('tonk_query', { document: '(?one :example/title ?title)' }),
     result,
   );
   const backend = { capabilities: browser.tools.map((t) => t.name), call: browser.call };
@@ -43,7 +43,7 @@ test('browser tools and MCP share definitions, results and authoring context', a
     assert.equal(guide.structuredContent.text, guides.notation);
     const query = await client.callTool({
       name: 'tonk_query',
-      arguments: { document: '(select (?one :example/title ?title))' },
+      arguments: { document: '(?one :example/title ?title)' },
     });
     assert.deepEqual(query.structuredContent, result);
     assert.equal(requests, 2); // Reading guides does not touch the worker.
@@ -72,7 +72,7 @@ test('browser host authority disables writes without changing the core contract'
   );
   await assert.rejects(
     browser.call('tonk_query', {
-      document: '(select (?one :example/title ?title))',
+      document: '(?one :example/title ?title)',
       url: 'https://other',
     }),
     /one inline/,

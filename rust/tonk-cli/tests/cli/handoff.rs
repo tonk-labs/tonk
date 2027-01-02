@@ -16,8 +16,7 @@ async fn pending_handoff_does_not_resolve_as_a_copyable_prompt() -> anyhow::Resu
     let waiting = "Create an account to connect an agent.";
     test.eval_inline(&state(waiting, "", "did:key:device-placeholder"))
         .await?;
-    let query =
-        "(select (id:test:pending-handoff :tonk/agent-invite {:link ?link :name _ :account _}))";
+    let query = "(id:test:pending-handoff :tonk/agent-invite {:link ?link :name _ :account _})";
     let pending = test.eval_inline(query).await?;
     assert!(
         pending.response.matches_after[0].results.is_empty(),
@@ -41,7 +40,7 @@ async fn pending_handoff_does_not_resolve_as_a_copyable_prompt() -> anyhow::Resu
 async fn connection_receipt_is_visible_only_in_the_connected_space() -> anyhow::Result<()> {
     let connected = common::TestSite::new().await?;
     let other = common::TestSite::new().await?;
-    let query = "(select (id:tonk:agent-connection :tonk/agent-connection {:status ?status}))";
+    let query = "(id:tonk:agent-connection :tonk/agent-connection {:status ?status})";
     let before = connected.eval_inline(query).await?;
     assert!(before.response.matches_after[0].results.is_empty());
     tonk_cli::handoff::record_connection(&connected.site).await?;
@@ -250,7 +249,7 @@ async fn confirmation_publishes_the_receipt_to_the_upstream() -> anyhow::Result<
         local.handle().revision().unwrap().tree
     );
     let receipt = test
-        .eval_inline("(select (id:tonk:agent-connection :tonk/agent-connection {:status ?status}))")
+        .eval_inline("(id:tonk:agent-connection :tonk/agent-connection {:status ?status})")
         .await?;
     assert_eq!(receipt.response.matches_after[0].results.len(), 1);
     Ok(())
@@ -265,7 +264,7 @@ async fn failed_pull_does_not_record_a_connection() -> anyhow::Result<()> {
             .is_err()
     );
     let receipt = test
-        .eval_inline("(select (id:tonk:agent-connection :tonk/agent-connection {:status ?status}))")
+        .eval_inline("(id:tonk:agent-connection :tonk/agent-connection {:status ?status})")
         .await?;
     assert!(receipt.response.matches_after[0].results.is_empty());
     Ok(())
@@ -302,7 +301,7 @@ async fn connection_uses_the_space_name_and_avoids_local_collisions() -> anyhow:
         "test-garden-2"
     );
     let displayed = test
-        .eval_inline("(select (?this :tonk/repository {:name ?name}))")
+        .eval_inline("(?this :tonk/repository {:name ?name})")
         .await?;
     assert!(
         displayed.stdout.contains("Test Garden"),

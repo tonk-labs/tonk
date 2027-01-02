@@ -44,7 +44,7 @@
           :issue/status ?status))
 
 ; An issue by the name an address and a cell call it: `/issue`,
-; `i:1@issue`, `(select (?issue :tonk/issue {:title ?title}))`.
+; `i:1@issue`, `(?issue :tonk/issue {:title ?title})`.
 (concept :tonk/issue @description "An issue, as an address and a notebook name it." :the xyz.tonk/issue
   :as {:title text :description text :type entity :priority entity :status entity})
 (rule (deduce (?issue :tonk/issue {:title ?title :description ?description :type ?type

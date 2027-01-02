@@ -18,7 +18,7 @@ says what to write. The view supplies the item when someone clicks.
             [:button {:onclick (:counter/increment! {:subject ?this})} ?count])
   (?this :counter/count ?count))
 (assert (counter:desk :counter/count 0))
-(select (counter:desk :counter/button ?button))
+(counter:desk :counter/button ?button)
 ```
 
 The handler is a command value. Reading the button never increments the
@@ -39,7 +39,7 @@ Query the count in a new request. Don't replay a click to verify it.
 
 ```clj
 (concept :counter/count :the demo.counter/count :as integer)
-(select (counter:desk :counter/count ?count))
+(counter:desk :counter/count ?count)
 ```
 
 ## Toggle a flag

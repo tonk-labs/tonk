@@ -1034,7 +1034,7 @@ mod tests {
   (assert (?who :person/card {:name ?name :age ?age})))";
 
     /// Every card.
-    const PEOPLE: &str = "(select (?person :person/card ?card))";
+    const PEOPLE: &str = "(?person :person/card ?card)";
 
     /// The card of `person`, asserted.
     fn card(person: &str, name: &str, age: u8) -> String {
@@ -1137,7 +1137,7 @@ mod tests {
         );
         assert_eq!(sent.matches_after[0].label, "person/enter!");
 
-        let again = evaluate(&state, repo, "(select (?c :person/enter! ?sent))", false).await;
+        let again = evaluate(&state, repo, "(?c :person/enter! ?sent)", false).await;
         assert_eq!(again.matches_after[0].results, []);
     }
 
@@ -1172,7 +1172,7 @@ mod tests {
         let (state, repo) = state_with_repo("test-evaluate-refused").await;
         let before = evaluate(&state, &repo, CONCEPTS, true).await.revision_after;
         let text = format!(
-            "{}\n(assert (id:b :person/card 3))\n(select (?p :person/none ?x))",
+            "{}\n(assert (id:b :person/card 3))\n(?p :person/none ?x)",
             card("id:a", "A", 1)
         );
         let tonk = state.read().await;

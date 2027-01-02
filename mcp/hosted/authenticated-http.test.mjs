@@ -209,7 +209,7 @@ test('oversized evaluate response fails once without replaying the write', async
       client.callTool({
         name: 'tonk_evaluate',
         arguments: {
-          document: '(select (:memory claim-one {:the :demo.book/title :of ?book :is ?title}))',
+          document: '(:memory claim-one {:the :demo.book/title :of ?book :is ?title})',
         },
       }),
     );
@@ -265,7 +265,7 @@ test(
           params: {
             name: 'tonk_evaluate',
             arguments: {
-              document: '(select (:memory claim-one {:the :demo.book/title :of ?book :is ?title}))',
+              document: '(:memory claim-one {:the :demo.book/title :of ?book :is ?title})',
             },
           },
         }),

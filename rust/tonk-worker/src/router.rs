@@ -2797,7 +2797,7 @@ pub mod tests {
         assert!(made.commits.entities.contains("id:alice"), "{made:?}");
         assert_ne!(made.revision_before, made.revision_after);
 
-        let asked = "(select (?p :person/name ?name :person/age ?age))";
+        let asked = "(?p :person/name ?name :person/age ?age)";
         let answer = run(&app, &repo, asked).await;
         assert_eq!(answer.matches_after[0].label, "person/name");
         assert_eq!(answer.commits.claims, 0);
@@ -2824,7 +2824,7 @@ pub mod tests {
         let mut held = rows(
             &app,
             &repo,
-            "(select (?p :person/age ?age))\n(select (?p :person/nick* ?nick))",
+            "(?p :person/age ?age)\n(?p :person/nick* ?nick)",
         )
         .await;
         held[1].sort();
@@ -2849,7 +2849,7 @@ pub mod tests {
         let held = rows(
             &app,
             &repo,
-            "(select (?p :person/name ?name))\n(select (?p :person/age ?age))",
+            "(?p :person/name ?name)\n(?p :person/age ?age)",
         )
         .await;
         assert_eq!(held[0], [r#"(id:gina :person/name "Gina")"#]);
@@ -4108,7 +4108,7 @@ pub mod tests {
         assert_eq!(status, StatusCode::OK, "{answer}");
         assert_eq!(answer["commits"]["claims"], 0);
         assert_eq!(answer["revision_before"], answer["revision_after"]);
-        let asked = "(select (?p :person/name ?name))";
+        let asked = "(?p :person/name ?name)";
         let (status, _) = evaluate(&app, &repo, "", asked).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "it was not declared");
     }
@@ -4119,7 +4119,7 @@ pub mod tests {
     async fn it_answers_a_fault_with_its_place() {
         let (app, _lsp) = api_router(test_state().await);
         let repo = put_repo(&app, "evaluate-fault").await;
-        for body in ["\n(select (?p :person/none ?x))", "\n(assert (id:a"] {
+        for body in ["\n(?p :person/none ?x)", "\n(assert (id:a"] {
             let (status, answer) = evaluate(&app, &repo, "", body).await;
             assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
             let error = &answer["error"];

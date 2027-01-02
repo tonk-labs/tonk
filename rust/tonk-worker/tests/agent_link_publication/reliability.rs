@@ -97,7 +97,7 @@ fn ask(operations: usize) -> String {
     ["artifact-id".to_owned(), "shared".to_owned()]
         .into_iter()
         .chain(fields)
-        .map(|field| format!("(select (?this :reliability/{field} ?value))\n"))
+        .map(|field| format!("(?this :reliability/{field} ?value)\n"))
         .collect()
 }
 

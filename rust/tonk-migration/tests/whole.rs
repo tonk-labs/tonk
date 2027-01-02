@@ -89,7 +89,7 @@ const NOTEBOOK: &str = r##"
     (assert (id:notebook/scratch :notebook/at* {"N5" id:notebook/scratch/2}))
     (assert (id:notebook/scratch :notebook/at* {"N9" id:notebook/scratch/3}))
     (assert (id:notebook/scratch/1 :block/source "# Scratch, anew"))
-    (assert (id:notebook/scratch/2 :block/source "```dialog\n(select (?a :app/title ?t))\n```"))
+    (assert (id:notebook/scratch/2 :block/source "```dialog\n(?a :app/title ?t)\n```"))
     (assert (id:notebook/scratch/3 :block/source "The last, anew"))"##;
 
 /// The branch as it was before the last pet, by the name tonk gave it.
@@ -297,7 +297,7 @@ impl Garden {
         if let Some(refused) = checked.refusals().next() {
             anyhow::bail!("{text}: {}", refused.message);
         }
-        if !text.starts_with("(select") {
+        if !parse(text)?.iter().all(dialog_notation::is_question) {
             apply(&mut analyzer, branch, &checked, &self.session).await?;
             branch.refresh(&self.session).await?;
             return Ok(Vec::new());
@@ -420,7 +420,7 @@ async fn it_brings_a_whole_space_over() -> Result<()> {
     // A person's facts, by names that the space holds.
     for (asked, rows) in [
         (
-            "(select (?p :pets/pet ?r))",
+            "(?p :pets/pet ?r)",
             &[
                 r#"(p:1 :pets/pet {:age 3 :name "Ann"})"#,
                 r#"(p:2 :pets/pet {:name "Bob"})"#,
@@ -428,14 +428,14 @@ async fn it_brings_a_whole_space_over() -> Result<()> {
             ][..],
         ),
         (
-            "(select (?b :pets/bowl ?r))",
+            "(?b :pets/bowl ?r)",
             &[
                 r#"(b:1 :pets/bowl {:food "fish" :meals 2 :owner p:1})"#,
                 r#"(b:2 :pets/bowl {:food "hay" :meals 5 :owner p:2})"#,
             ],
         ),
         // By a rule that reads no command, which Dialog moved.
-        ("(select (?p :pet/mood ?m))", &[r#"(p:1 :pet/mood "glad")"#]),
+        ("(?p :pet/mood ?m)", &[r#"(p:1 :pet/mood "glad")"#]),
     ] {
         assert_eq!(garden.says(&main, asked).await?, rows, "{asked}");
     }
@@ -444,12 +444,12 @@ async fn it_brings_a_whole_space_over() -> Result<()> {
     garden
         .says(&main, r#"(:pets/feed! {:bowl b:2 :food "fish"})"#)
         .await?;
-    let fed = garden.says(&main, "(select (b:2 :pets/bowl ?r))").await?;
+    let fed = garden.says(&main, "(b:2 :pets/bowl ?r)").await?;
     assert_eq!(
         fed,
         [r#"(b:2 :pets/bowl {:food "fish" :meals 6 :owner p:2})"#]
     );
-    let glad = garden.says(&main, "(select (?p :pet/mood ?m))").await?;
+    let glad = garden.says(&main, "(?p :pet/mood ?m)").await?;
     assert_eq!(
         glad,
         [r#"(p:1 :pet/mood "glad")"#, r#"(p:2 :pet/mood "glad")"#]
@@ -461,7 +461,7 @@ async fn it_brings_a_whole_space_over() -> Result<()> {
     let cell = cells.iter().find(|cell| cell.starts_with("id:note/1"));
     let cell = cell.context("the cell")?;
     assert!(
-        cell.contains("```dialog\\n(select (?p :pets/pet {:name ?n}))"),
+        cell.contains("```dialog\\n(?p :pets/pet {:name ?n})"),
         "{cell}"
     );
     assert!(
@@ -509,10 +509,10 @@ async fn it_converts_what_dialog_moved_alone() -> Result<()> {
         garden.facts(&whole, "dialog.rule/derives").await?
     );
     for read in [
-        "(select (?p :pets/pet ?pet))",
-        "(select (?k :shortcut/command ?c))",
-        "(select (?k :feeder/letter ?l))",
-        "(select (?this :app/label ?label))",
+        "(?p :pets/pet ?pet)",
+        "(?k :shortcut/command ?c)",
+        "(?k :feeder/letter ?l)",
+        "(?this :app/label ?label)",
     ] {
         assert_eq!(
             garden.says(&moved, read).await?,
@@ -670,9 +670,7 @@ async fn it_brings_the_routes_of_pages_over() -> Result<()> {
     let page = |fact: &&String| fact.starts_with(&format!("{called} "));
     assert!(declared.iter().any(|fact| page(&fact)), "{called}");
     assert!(called.contains("notes/page") && !called.starts_with("id:"));
-    garden
-        .says(&main, "(select (?p :notes/page ?page))")
-        .await?;
+    garden.says(&main, "(?p :notes/page ?page)").await?;
 
     let mut routes = report
         .entries
@@ -681,7 +679,7 @@ async fn it_brings_the_routes_of_pages_over() -> Result<()> {
     assert!(routes.all(|entry| entry.became.is_ok()));
     let relation = "(concept :page/path :the router.dialog/path :as any)";
     garden.says(&main, relation).await?;
-    let paths = "(select (?page :page/path* ?path))";
+    let paths = "(?page :page/path* ?path)";
     assert_eq!(
         garden.says(&main, paths).await?,
         [
@@ -726,17 +724,13 @@ async fn it_brings_over_what_names_a_definition() -> Result<()> {
     assert!(words.iter().any(|word| word.starts_with(FEED)), "{words:?}");
     garden.migrate(&main, LIBRARY).await?.context("a report")?;
     assert_eq!(
-        garden
-            .says(&main, "(select (?k :shortcut/command ?c))")
-            .await?,
+        garden.says(&main, "(?k :shortcut/command ?c)").await?,
         [
             "(k:1 :shortcut/command :xyz.pets/feed)",
             "(k:2 :shortcut/command :xyz.pets/pet)",
         ]
     );
-    let feeder = garden
-        .says(&main, "(select (?k :feeder/letter ?l))")
-        .await?;
+    let feeder = garden.says(&main, "(?k :feeder/letter ?l)").await?;
     assert_eq!(feeder, [r#"(k:1 :feeder/letter "f")"#]);
     // The old name leads to the address of 0.5, and that to the name of now.
     let referent = garden.facts(&main, "db.name/referent").await?;
@@ -752,9 +746,7 @@ async fn it_brings_over_what_names_a_definition() -> Result<()> {
             r#"(assert (k:3 :shortcut/key "g")) (assert (k:3 :shortcut/command :xyz.pets/feed))"#,
         )
         .await?;
-    let feeder = garden
-        .says(&main, "(select (k:3 :feeder/letter ?l))")
-        .await?;
+    let feeder = garden.says(&main, "(k:3 :feeder/letter ?l)").await?;
     assert_eq!(feeder, [r#"(k:3 :feeder/letter "g")"#]);
     let words = garden.facts(&main, WORDS).await?;
     let said = |of: &str| words.iter().filter(|word| word.starts_with(of)).count();
@@ -767,7 +759,7 @@ async fn it_brings_over_what_names_a_definition() -> Result<()> {
 #[tokio::test]
 async fn it_keeps_a_persons_change_of_a_view_of_tonk() -> Result<()> {
     let garden = Garden::open().await?;
-    let views = "(select (?r :syntax `(view/html (_ :member-view/ui _) ... _)))";
+    let views = "(?r :syntax `(view/html (_ :member-view/ui _) ... _))";
     let member = Origin::View("tonk:member".into(), "ui".into());
 
     let main = garden.branch("main").await?;
@@ -835,9 +827,7 @@ async fn it_keeps_what_a_person_made_of_the_first_notebook() -> Result<()> {
     let (report, _) = garden.install(&main, &library, &seeded()?).await?;
     report.context("a report")?;
     assert_eq!(
-        garden
-            .says(&main, "(select (?n :notebook/title ?t))")
-            .await?,
+        garden.says(&main, "(?n :notebook/title ?t)").await?,
         [r#"(id:notebook/scratch :notebook/title "My notes")"#]
     );
     let blocks = garden
@@ -854,9 +844,7 @@ async fn it_keeps_what_a_person_made_of_the_first_notebook() -> Result<()> {
         "{asked}"
     );
     assert_eq!(block("3"), Some(r#"String("The last, anew")"#));
-    let placed = garden
-        .says(&main, "(select (?n :notebook/at* {?k ?b}))")
-        .await?;
+    let placed = garden.says(&main, "(?n :notebook/at* {?k ?b})").await?;
     assert_eq!(placed.len(), 2, "{placed:?}");
     assert!(!placed.concat().contains("N9"), "{placed:?}");
 
@@ -1035,20 +1023,14 @@ async fn it_keeps_a_persons_field_of_a_concept_of_tonk() -> Result<()> {
         |kept: &Kept| matches!(kept, Kept::Undeclared { relation } if relation == lacks);
     assert!(kept.len() == 1 && is_lacking(kept[0].1), "{kept:?}");
     assert_eq!(
-        garden
-            .says(&main, "(select (?r :repository/motto ?m))")
-            .await?,
+        garden.says(&main, "(?r :repository/motto ?m)").await?,
         [r#"(id:repo/mine :repository/motto "Grow slowly")"#]
     );
     assert_eq!(
-        garden
-            .says(&main, "(select (?r :tonk/repository-own ?own))")
-            .await?,
+        garden.says(&main, "(?r :tonk/repository-own ?own)").await?,
         [r#"(id:repo/mine :tonk/repository-own {:motto "Grow slowly" :name "Garden"})"#]
     );
-    let tables = garden
-        .says(&main, "(select (?t :space/table-own _))")
-        .await?;
+    let tables = garden.says(&main, "(?t :space/table-own _)").await?;
     assert_eq!(tables.len(), 1, "{tables:?}");
     assert!(tables[0].contains("Zoë"), "{tables:?}");
     assert_eq!(garden.migrate(&main, LIBRARY).await?.map(drop), None);
@@ -1312,14 +1294,14 @@ async fn it_leaves_the_library_its_short_names() -> Result<()> {
 
         let said = format!("(assert (theirs:1 :{short} \"Theirs\"))");
         garden.says(&main, &said).await?;
-        let read = format!("(select (?this :{short} ?is))");
+        let read = format!("(?this :{short} ?is)");
         let read = garden.says(&main, &read).await?;
         assert_eq!(read, [format!("(theirs:1 :{short} \"Theirs\")")]);
         let became = garden.became(&main, "space:own").await?;
         assert_ne!(became, full);
         let (domain, own) = became.split_once('/').context("a full name")?;
         let domain = domain.trim_start_matches("com.").replace('.', "-");
-        let read = format!("(select (?this :{domain}/{own} ?is))");
+        let read = format!("(?this :{domain}/{own} ?is)");
         let read = garden.says(&main, &read).await?;
         assert!(
             read.iter().any(|row| row.contains("Mine")),
@@ -1384,11 +1366,7 @@ async fn it_tells_apart_two_names_that_meet_later() -> Result<()> {
                 let (_, name) = name.split_once("\"").context("a name")?;
                 let name = name.trim_end_matches("\")");
                 let name = name.trim_start_matches("xyz.");
-                read.extend(
-                    garden
-                        .says(device, &format!("(select (?this :{name} ?is))"))
-                        .await?,
-                );
+                read.extend(garden.says(device, &format!("(?this :{name} ?is)")).await?);
             }
             assert_eq!(read.len(), 2, "{first} {both} {read:?}");
             ended.push(became);
@@ -1627,11 +1605,9 @@ async fn it_leaves_a_name_with_the_definition_it_was_given_to() -> Result<()> {
                     "xyz.my.late/pet-name",
                     "{case}"
                 );
-                let seen = garden.says(device, "(select (?z :my/seen ?r))").await?;
+                let seen = garden.says(device, "(?z :my/seen ?r)").await?;
                 assert_eq!(seen, [r#"(plant:1 :my/seen "yes")"#], "{case}");
-                let read = garden
-                    .says(device, "(select (?z :late/pet-name ?r))")
-                    .await?;
+                let read = garden.says(device, "(?z :late/pet-name ?r)").await?;
                 assert_eq!(
                     read,
                     [r#"(plant:1 :late/pet-name {:name "Fern"})"#],
@@ -1654,7 +1630,7 @@ async fn it_leaves_a_name_with_the_definition_it_was_given_to() -> Result<()> {
                     format!("xyz.my.{later}"),
                     "{case}"
                 );
-                let seen = garden.says(device, "(select (?z :my/pots ?r))").await?;
+                let seen = garden.says(device, "(?z :my/pots ?r)").await?;
                 assert_eq!(seen, [r#"(pot:1 :my/pots "yes")"#], "{case}");
                 assert!(!needed(device, &garden.session).await?, "{case}");
             }
@@ -1725,15 +1701,15 @@ async fn it_leaves_no_name_to_two_that_were_given_it_apart() -> Result<()> {
                 let name = garden.became(device, of).await?;
                 assert!(name.starts_with("xyz.my.late/pet-name-"), "{case}: {name}");
                 let name = name.trim_start_matches("xyz.my.");
-                let read = format!("(select (?z :{name} ?r))");
+                let read = format!("(?z :{name} ?r)");
                 let read = garden.says(device, &read).await?;
                 assert!(read.len() == 1 && read[0].contains(row), "{case}: {read:?}");
             }
-            let read = garden.says(device, "(select (?z :late/pet-name ?r))").await;
+            let read = garden.says(device, "(?z :late/pet-name ?r)").await;
             let refused = read.expect_err("a refusal").to_string();
             assert!(refused.contains("no concept declares"), "{case}: {refused}");
             if reads {
-                let seen = garden.says(device, "(select (?z :my/seen ?r))").await?;
+                let seen = garden.says(device, "(?z :my/seen ?r)").await?;
                 let both = [r#"(plant:1 :my/seen "yes")"#, r#"(pot:1 :my/seen "yes")"#];
                 assert_eq!(seen, both, "{case}");
             }
@@ -1800,9 +1776,7 @@ async fn it_says_what_was_drawn_by_a_name_that_two_facets_were_given_apart() -> 
     garden.pull(&a, &b).await?;
     garden.migrate(&a, LIBRARY).await?;
     for device in [&a, &b] {
-        let read = garden
-            .says(device, "(select (?p :zoo-view/my-view ?drawn))")
-            .await;
+        let read = garden.says(device, "(?p :zoo-view/my-view ?drawn)").await;
         let refused = read.expect_err("a refusal").to_string();
         assert!(refused.contains("no concept declares"), "{refused}");
         assert!(!needed(device, &garden.session).await?);
@@ -1833,7 +1807,7 @@ async fn it_says_what_answered_a_name_that_two_commands_were_given_apart() -> Re
     garden.says(&a, mine).await?;
     let sent = r#"(assert (sent:1 :late/pet-name! {:name "Fern"}))"#;
     garden.says(&a, sent).await?;
-    let seen = "(select (?z :my/seen ?r))";
+    let seen = "(?z :my/seen ?r)";
     assert_eq!(
         garden.says(&a, seen).await?,
         [r#"(sent:1 :my/seen "Fern")"#]
@@ -1919,7 +1893,7 @@ async fn it_passes_over_a_name_that_no_run_gives() -> Result<()> {
                 brings_from(&garden, "peer", &a, &forged).await?;
                 garden.migrate(&a, LIBRARY).await?;
             }
-            let read = garden.says(&a, "(select (?z :late/pet-name ?r))").await?;
+            let read = garden.says(&a, "(?z :late/pet-name ?r)").await?;
             let row = r#"(plant:1 :late/pet-name {:name "Fern"})"#;
             assert_eq!(read, [row], "{case}");
             assert!(!needed(&a, &garden.session).await?, "{case}");
@@ -1983,7 +1957,7 @@ async fn it_passes_over_a_name_that_its_views_cannot_have() -> Result<()> {
             notes.any(|note| matches!(note, Note::Passed { said } if names.contains(said)))
         });
         assert_eq!(entries.count(), 1, "{name}");
-        let read = "(select (plant:1 :zoo-view/my-view ?drawn))";
+        let read = "(plant:1 :zoo-view/my-view ?drawn)";
         let read = garden.says(&a, read).await?;
         assert!(
             read.len() == 1 && read[0].contains("[:b "),
@@ -2049,12 +2023,10 @@ async fn it_leaves_a_name_with_what_was_edited() -> Result<()> {
                 let beside = garden.became(device, beside).await?;
                 assert!(beside.starts_with("xyz.my.late/pet-name-"), "{beside}");
             }
-            let seen = garden.says(device, "(select (?z :my/seen ?r))").await?;
+            let seen = garden.says(device, "(?z :my/seen ?r)").await?;
             let both = [r#"(plant:1 :my/seen "yes")"#, r#"(plant:2 :my/seen "yes")"#];
             assert_eq!(seen, both, "{other}");
-            let read = garden
-                .says(device, "(select (?z :late/pet-name ?r))")
-                .await?;
+            let read = garden.says(device, "(?z :late/pet-name ?r)").await?;
             assert_eq!(read.len(), 2, "{read:?}");
             assert!(!needed(device, &garden.session).await?, "{other}");
         }
@@ -2123,7 +2095,7 @@ async fn it_leaves_a_name_with_the_facet_and_the_command_it_was_given_to() -> Re
                 let drawn = drawn.filter(|rule| !rule.contains("my-view-"));
                 assert_eq!(drawn.count(), usize::from(!gone), "{first} {gone}");
                 if !gone {
-                    let read = "(select (plant:1 :zoo-view/my-view ?drawn))";
+                    let read = "(plant:1 :zoo-view/my-view ?drawn)";
                     let read = garden.says(device, read).await?;
                     assert!(
                         read.len() == 1 && read[0].contains("[:b "),
@@ -2152,7 +2124,7 @@ async fn it_leaves_what_was_changed_since() -> Result<()> {
         [r#"concept:GWkBJ3vauHLZyib9dkhNUyEHtSxuXyrSVqKu7MLF3Xfq String("feeling")"#]
     );
     let rules = garden.facts(&main, "dialog.rule/derives").await?;
-    let bowl = "(select (?r :syntax `(view/html (_ :bowl-view/ui _) ... _)))";
+    let bowl = "(?r :syntax `(view/html (_ :bowl-view/ui _) ... _))";
     let view = garden.says(&main, bowl).await?;
     let [view] = &view[..] else {
         anyhow::bail!("one view of a bowl: {view:?}");
@@ -2179,7 +2151,7 @@ async fn it_leaves_what_was_changed_since() -> Result<()> {
     assert_eq!(garden.facts(&main, "dialog.rule/derives").await?, without);
     let kept = garden.facts(&main, "xyz.tonk.migration/kept").await?;
     assert_eq!(kept.len(), 2, "{kept:?}");
-    let pets = garden.says(&main, "(select (p:3 :pets/pet ?r))").await?;
+    let pets = garden.says(&main, "(p:3 :pets/pet ?r)").await?;
     assert_eq!(pets, [r#"(p:3 :pets/pet {:name "Cat"})"#]);
     Ok(())
 }
@@ -2205,7 +2177,7 @@ async fn it_sets_aside_what_the_library_leaves_no_room_for() -> Result<()> {
         !refused.contains(&&Origin::Concept(PET.into())),
         "{refused:?}"
     );
-    let pets = garden.says(&main, "(select (p:1 :pets/pet ?r))").await?;
+    let pets = garden.says(&main, "(p:1 :pets/pet ?r)").await?;
     assert_eq!(pets, [r#"(p:1 :pets/pet {:age 3 :name "Ann"})"#]);
     Ok(())
 }
@@ -2281,7 +2253,7 @@ async fn it_reads_every_pick_as_it_was_read() -> Result<()> {
     assert_eq!(kept(&report), []);
     assert_eq!(report.migrated.set_aside.len(), 0);
     for (concept, rows) in RANKED_ROWS {
-        let asked = format!("(select (?t :{concept} ?r))");
+        let asked = format!("(?t :{concept} ?r)");
         assert_eq!(ranked.says(&main, &asked).await?, *rows, "{concept}");
     }
     Ok(())
@@ -2341,13 +2313,11 @@ async fn it_replaces_what_a_field_that_picks_holds() -> Result<()> {
         ),
     ] {
         ranked.says(&main, written).await?;
-        let rows = one(ranked
-            .says(&main, &format!("(select ({asked} ?r))"))
-            .await?);
+        let rows = one(ranked.says(&main, &format!("({asked} ?r)")).await?);
         assert!(rows.contains(read), "{written}: {rows}");
     }
     // The rule that reads the best score reads the one that is held now.
-    let champions = "(select (?t :ranked/champion ?r))";
+    let champions = "(?t :ranked/champion ?r)";
     assert_eq!(ranked.says(&main, champions).await?, Vec::<String>::new());
     Ok(())
 }
@@ -2359,7 +2329,7 @@ async fn it_asks_of_what_was_picked() -> Result<()> {
     let ranked = Garden::of(RANKED).await?;
     let main = ranked.branch("main").await?;
     ranked.migrate(&main, &[]).await?.context("a report")?;
-    let cheered = "(select (?t :cheered/cheered ?r))";
+    let cheered = "(?t :cheered/cheered ?r)";
     ranked.says(&main, "(assert (t:2 :thing/best* 9))").await?;
     ranked.says(&main, "(assert (t:2 :thing/best* 11))").await?;
     ranked.says(&main, "(:ranked/cheer! {:thing t:2})").await?;
@@ -2407,20 +2377,20 @@ async fn it_picks_among_what_two_devices_saved() -> Result<()> {
     for branch in [&main, &other] {
         for (asked, rows) in [
             (
-                "(select (t:2 :thing/best* ?b))",
+                "(t:2 :thing/best* ?b)",
                 &["(t:2 :thing/best* 4)", "(t:2 :thing/best* 9)"][..],
             ),
-            ("(select (t:2 :thing/best ?b))", &["(t:2 :thing/best 4)"]),
+            ("(t:2 :thing/best ?b)", &["(t:2 :thing/best 4)"]),
             (
-                "(select (t:2 :ranked/thing ?r))",
+                "(t:2 :ranked/thing ?r)",
                 &[r#"(t:2 :ranked/thing {:best 9 :name "Two"})"#],
             ),
             (
-                "(select (o:1 :ranked/offer ?r))",
+                "(o:1 :ranked/offer ?r)",
                 &["(o:1 :ranked/offer {:bid 8 :price 1.5})"],
             ),
             (
-                "(select (t:2 :ranked/champion ?r))",
+                "(t:2 :ranked/champion ?r)",
                 &["(t:2 :ranked/champion {:of 9})"],
             ),
         ] {
@@ -2619,7 +2589,7 @@ async fn it_draws_a_change_that_comes_late() -> Result<()> {
     late.refresh(&garden.session).await?;
 
     garden.migrate(&late, LIBRARY).await?.context("a report")?;
-    let views = "(select (?r :syntax `(view/html (_ :member-view/ui _) ... _)))";
+    let views = "(?r :syntax `(view/html (_ :member-view/ui _) ... _))";
     let drawn = garden.says(&late, views).await?;
     assert!(drawn.len() == 1 && !drawn[0].contains("mine"), "{drawn:?}");
     assert!(changed(&late, &garden.session).await?.is_empty());
@@ -2725,7 +2695,7 @@ async fn new(garden: &Garden) -> Result<Branch> {
 /// Where a field of a person's own is stored.
 const STRAY: &str = "the:7cVfgArCheMR6Cs4t6vz5rfnqd56vZq4ndaBrY5xkxXy";
 
-const TITLES: &str = "(select (?this :app/title ?title))";
+const TITLES: &str = "(?this :app/title ?title)";
 
 /// A field of 0.5 that a peer brings to a space of 0.6 does not make it one of
 /// 0.5: it is set aside, with why, and the space goes on (#2563).
@@ -2808,9 +2778,7 @@ async fn it_converts_a_concept_that_comes_late() -> Result<()> {
     assert_eq!(standing(&main, session).await?, Standing::Late);
     let report = garden.migrate(&main, LIBRARY).await?.context("a report")?;
     assert_eq!(of_it(&report), Some(Ok(Vec::new())));
-    let plants = garden
-        .says(&main, "(select (?p :late/plant ?plant))")
-        .await?;
+    let plants = garden.says(&main, "(?p :late/plant ?plant)").await?;
     assert!(
         plants.len() == 1 && plants[0].contains("Fern"),
         "{plants:?}"
@@ -3306,17 +3274,13 @@ async fn it_keeps_what_a_later_rule_needs_of_what_was_removed() -> Result<()> {
     garden.migrate(&sent, LIBRARY).await?;
     for device in [&sent, &unsent] {
         let name = device.name();
-        let drawn = garden
-            .says(device, "(select (?z :old-view/ui ?drawn))")
-            .await?;
+        let drawn = garden.says(device, "(?z :old-view/ui ?drawn)").await?;
         assert_eq!(
             drawn,
             [r#"(plant:1 :old-view/ui {:html [:h1 "Fern"]})"#],
             "{name}"
         );
-        let seen = garden
-            .says(device, "(select (?this :my/seen ?seen))")
-            .await?;
+        let seen = garden.says(device, "(?this :my/seen ?seen)").await?;
         assert_eq!(seen, [r#"(plant:1 :my/seen "yes")"#], "{name}");
         assert!(!needed(device, session).await?, "{name}");
     }
@@ -3368,7 +3332,7 @@ async fn it_brings_back_no_rule_of_a_command_that_was_removed() -> Result<()> {
             assert!(!needed(device, &garden.session).await?, "{first} {name}");
 
             // The command is there and nothing answers it.
-            let meals = "(select (?bowl :bowl/meals ?meals))";
+            let meals = "(?bowl :bowl/meals ?meals)";
             let was = garden.says(device, meals).await?;
             let bowl = was.first().context("a bowl")?.split(' ').next();
             let bowl = bowl.context("a bowl")?.trim_start_matches('(');
@@ -3578,7 +3542,7 @@ async fn it_moves_a_shared_space_on_one_device_alone() -> Result<()> {
     for device in [&main, &other, &shared] {
         device.refresh(session).await?;
         assert_eq!(standing(device, session).await?, Standing::Current);
-        let pets = garden.says(device, "(select (?p :pets/pet ?r))").await?;
+        let pets = garden.says(device, "(?p :pets/pet ?r)").await?;
         for pet in ["Ann", "Bob", "Cat", "Main", "Other"] {
             let named = pets.iter().filter(|said| said.contains(pet)).count();
             assert_eq!(named, 1, "{pet}: {pets:?}");
@@ -3673,10 +3637,10 @@ async fn it_gives_a_name_to_the_device_whose_move_is_taken() -> Result<()> {
                 garden.became(device, longer).await?,
                 format!("xyz.my.{later}")
             );
-            let seen = garden.says(device, "(select (?z :my/seen ?r))").await?;
+            let seen = garden.says(device, "(?z :my/seen ?r)").await?;
             assert_eq!(seen, [format!("({row} :my/seen \"yes\")")]);
             for (name, row) in [("late/pet-name", row), (later, theirs)] {
-                let read = format!("(select (?z :{name} ?r))");
+                let read = format!("(?z :{name} ?r)");
                 let read = garden.says(device, &read).await?;
                 assert!(read.len() == 1 && read[0].contains(row), "{name}: {read:?}");
             }
@@ -3868,18 +3832,18 @@ async fn it_reads_a_definition_that_was_changed_on_another_device() -> Result<()
         garden.pull(one, two).await?;
         for device in [&first, &main] {
             let case = format!("{both} {other} {}", device.name());
-            let plants = garden.says(device, "(select (?p :late/plant ?is))").await?;
+            let plants = garden.says(device, "(?p :late/plant ?is)").await?;
             assert!(
                 plants.len() == 1 && plants[0].contains(":size \"big\""),
                 "{case} {plants:?}"
             );
             // The rule that reads the concept of before answers still.
-            let tall = garden.says(device, "(select (?p :late/tall ?is))").await?;
+            let tall = garden.says(device, "(?p :late/tall ?is)").await?;
             assert!(
                 tall.len() == 1 && tall[0].contains("Rose"),
                 "{case} {tall:?}"
             );
-            let views = "(select (?r :syntax `(view/html (_ :pot-view/ui _) ... _)))";
+            let views = "(?r :syntax `(view/html (_ :pot-view/ui _) ... _))";
             let drawn = garden.says(device, views).await?;
             assert!(
                 drawn.len() == 1 && drawn[0].contains("second"),
@@ -3914,7 +3878,7 @@ async fn it_keeps_the_picture_that_was_uploaded() -> Result<()> {
         kept[0].starts_with("the view wrap of ") && kept[0].contains("`.detail.blob`"),
         "{kept:?}"
     );
-    let views = "(select (?r :syntax `(view/html (_ :card-view/ui _) ... _)))";
+    let views = "(?r :syntax `(view/html (_ :card-view/ui _) ... _))";
     let drawn = garden.says(&main, views).await?;
     let sends = ":ontonk-upload (:card/show! {:card ?this :picture .detail.blob})";
     assert!(drawn.len() == 1 && drawn[0].contains(sends), "{drawn:?}");
@@ -3922,7 +3886,7 @@ async fn it_keeps_the_picture_that_was_uploaded() -> Result<()> {
     let stored = "(assert (blob:one :asset/address \"blob:one\"))
                   (assert (blob:two :asset/address \"blob:two\"))";
     garden.says(&main, stored).await?;
-    let shown = "(select (id:card/1 :card/picture ?picture))";
+    let shown = "(id:card/1 :card/picture ?picture)";
     for (at, picture) in ["blob:one", "blob:two"].into_iter().enumerate() {
         let sent =
             format!("(assert (sent:{at} :card/show! {{:card id:card/1 :picture \"{picture}\"}}))");
@@ -3937,9 +3901,7 @@ async fn it_keeps_the_picture_that_was_uploaded() -> Result<()> {
     assert_eq!(read, ["(id:card/1 :card/picture blob:two)"]);
     let wrap = "(assert (sent:wrap :card/wrap! {:card id:card/1 :cover blob:one}))";
     garden.says(&main, wrap).await?;
-    let read = garden
-        .says(&main, "(select (id:card/1 :card/cover ?cover))")
-        .await?;
+    let read = garden.says(&main, "(id:card/1 :card/cover ?cover)").await?;
     assert_eq!(read, ["(id:card/1 :card/cover blob:one)"]);
     Ok(())
 }
@@ -3978,7 +3940,7 @@ async fn it_keeps_the_rule_of_a_command_on_a_device_that_moves_later() -> Result
                 let lost: Vec<_> = before.difference(&held).collect();
                 assert!(lost.is_empty(), "{both} {} {the} {lost:?}", device.name());
             }
-            let meals = "(select (?bowl :bowl/meals ?meals))";
+            let meals = "(?bowl :bowl/meals ?meals)";
             let was = garden.says(device, meals).await?;
             let bowl = was.first().context("a bowl")?.split(' ').next();
             let bowl = bowl.context("a bowl")?.trim_start_matches('(');
@@ -4056,7 +4018,7 @@ async fn answers(garden: &Garden, device: &Branch, by_label: bool) -> Result<()>
         // It has what the rule of `cmd-a` asks for, which answers both.
         ("h", ":box id:box/1 :by 1 :why \"x\"", true),
     ];
-    let count = "(select (id:box/1 :box/count ?count))";
+    let count = "(id:box/1 :box/count ?count)";
     let mut held = 0;
     for (at, (command, says, adds)) in sent.into_iter().enumerate() {
         let send = format!("(assert (sent:n{at} :changed/cmd-{command}! {{{says}}}))");
@@ -4077,7 +4039,7 @@ async fn answers(garden: &Garden, device: &Branch, by_label: bool) -> Result<()>
         ("high", vec!["id:gauge/1", "id:src/1"]),
     ];
     for (concept, of) in concluded {
-        let ask = format!("(select (?this :changed/{concept} ?held))");
+        let ask = format!("(?this :changed/{concept} ?held)");
         let rows = garden.says(device, &ask).await?;
         let rows = rows.iter().filter_map(|row| row.split(' ').next());
         let rows: Vec<&str> = rows.map(|row| row.trim_start_matches('(')).collect();
@@ -4169,13 +4131,13 @@ async fn it_finds_what_has_lists_alone() -> Result<()> {
             vec![r#"(m:1 :songs/mix {:note "Loud"})"#, "(m:2 :songs/mix {})"],
         ),
     ] {
-        let all = format!("(select (?this :{concept} ?is))");
+        let all = format!("(?this :{concept} ?is)");
         assert_eq!(garden.says(&new, &all).await?, rows, "{concept}");
     }
     // A question of the text alone finds the mix that has none.
     let asked = asked.trim_start_matches("```dialog\n");
     let asked = asked.trim_end_matches("\n```");
-    assert_eq!(asked, "(select (?m :songs/mix {:note (option ?note)}))");
+    assert_eq!(asked, "(?m :songs/mix {:note (option ?note)})");
     let found = garden.says(&new, asked).await?;
     assert_eq!(found.len(), 2, "{found:?}");
     Ok(())
@@ -4281,20 +4243,26 @@ async fn it_reads_what_the_session_holds_where_a_field_names_no_layer() -> Resul
     let analyzer = fresh()?;
     for (select, expected) in [
         (
-            "(select (?tab :space/tab ?held))",
+            "(?tab :space/tab ?held)",
             vec![
                 r#"(id:here :space/tab {:note "here" :plant "here"})"#,
                 r#"(id:tab :space/tab {:note "a note" :plant "fern"})"#,
             ],
         ),
         (
-            "(select [?this ?name] (?this :garden/plant {:name ?name}))",
-            vec![r#"[id:fig "Fig"]"#, r#"[id:oak "Oaky"]"#],
+            "(query (deduce (?this :my/row* {:name ?name})) (?this :garden/plant {:name ?name}))",
+            vec![
+                r#"(id:fig :my/row* {:name "Fig"})"#,
+                r#"(id:oak :my/row* {:name "Oaky"})"#,
+            ],
         ),
         (
-            "(select [?this ?name] (?this :garden/nick _)
+            "(query (deduce (?this :my/row* {:name ?name})) (?this :garden/nick _)
                (_ claim-one {:the :app.garden/name :of ?this :is (text ?name)}))",
-            vec![r#"[id:fig "Fig"]"#, r#"[id:oak "Oaky"]"#],
+            vec![
+                r#"(id:fig :my/row* {:name "Fig"})"#,
+                r#"(id:oak :my/row* {:name "Oaky"})"#,
+            ],
         ),
     ] {
         let checked = check_on(&analyzer, &branch, select, &garden.session).await?;

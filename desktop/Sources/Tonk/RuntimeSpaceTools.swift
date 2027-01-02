@@ -22,7 +22,7 @@ extension RuntimeModel {
       space, tool: "tonk_query",
       arguments: .object([
         "document": .string(
-          "(select (:memory claim-one {:the :xyz.tonk.repo/name :of \(space.subject) :is ?name}))")
+          "(:memory claim-one {:the :xyz.tonk.repo/name :of \(space.subject) :is ?name})")
       ]))
     return String(decoding: try JSONEncoder().encode(result), as: UTF8.self)
   }
@@ -32,7 +32,7 @@ extension RuntimeModel {
       space, tool: "tonk_query",
       arguments: .object([
         "document": .string(
-          "(select (:memory claim-many {:the :dialog.concept/value :of ?concept :is ?definition}))")
+          "(:memory claim-many {:the :dialog.concept/value :of ?concept :is ?definition})")
       ]))
     return String(decoding: try JSONEncoder().encode(result), as: UTF8.self)
   }

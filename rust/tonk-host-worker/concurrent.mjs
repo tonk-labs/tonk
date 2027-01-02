@@ -35,7 +35,7 @@ for (const r of results) {
   if (r.status !== 200) console.log("  ", r.text);
   else console.log(`   issuer=${r.revision?.issuer} edition=${r.revision?.edition}`);
 }
-const read = await post("api/query", `(select (?note :note/tag "concurrent-${run}"))`);
+const read = await post("api/query", `(?note :note/tag "concurrent-${run}")`);
 const body = await read.json();
 const found = new Set(JSON.stringify(body.matches_after ?? body).match(/urn:spike:concurrent:\d+:\d+/g) ?? []).size;
 console.log(`read back: ${found} of ${n}`);

@@ -575,10 +575,10 @@ mod tests {
     use super::*;
 
     /// What a branch holds of the one relation these tests write.
-    const ASK: &str = "(select (?this :spike/title ?title))";
+    const ASK: &str = "(?this :spike/title ?title)";
     /// The same, on a branch that never heard of it.
     const EVERY: &str = "(concept :spike/title :the example.spike/title :as text)\n\
-                         (select (?this :spike/title ?title))";
+                         (?this :spike/title ?title)";
 
     use dialog_credentials::Signer;
     use dialog_ucan_core::{DelegationBuilder, DelegationChain};
@@ -665,7 +665,7 @@ mod tests {
             .execute(
                 "tonk_query",
                 &agent_link,
-                "(select (?this :retained/title ?title))",
+                "(?this :retained/title ?title)",
                 false,
             )
             .await
@@ -904,9 +904,9 @@ mod tests {
         // malformed queries may fail, but must not poison a later valid read.
         let revision = query["revision_after"].clone();
         for document in [
-            "(select (?this :no/such ?name))",
+            "(?this :no/such ?name)",
             "(select",
-            "(select (?this :spike/title))",
+            "(?this :spike/title)",
             "concept:",
         ] {
             let _ = spike

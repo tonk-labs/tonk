@@ -38,40 +38,34 @@ fn it_converts_a_query() {
     for (old, new) in [
         (
             "plant:",
-            "(select {:this ?this :plant ?plant :tag ?tag}\n  (?this :pets/plant ?plant)\n  (?this :plant/tag* ?tag))",
+            "(query (deduce (?this :my/row* {:plant ?plant :tag ?tag}))\n  (?this :pets/plant ?plant)\n  (?this :plant/tag* ?tag))",
         ),
         (
             "plant:\n  this: ?p\n  name: ?n # its name",
-            "(select (?p :pets/plant {:name ?n}))",
+            "(?p :pets/plant {:name ?n})",
         ),
         (
             "plant: { this: ?p, name: \"Fern\", done: ?d }",
-            "(select (?p :pets/plant {:done (option ?d) :name \"Fern\"}))",
+            "(?p :pets/plant {:done (option ?d) :name \"Fern\"})",
         ),
         (
             "plant:\n  this: ?p\n  count: 3",
-            "(select (?p :pets/plant {:count 3}))",
+            "(?p :pets/plant {:count 3})",
         ),
         (
             "plant:\n  this: p:2\n  name: ?n\n  tag: ?t",
-            "(select {:n ?n :t ?t}\n  (p:2 :pets/plant {:name ?n})\n  (p:2 :plant/tag* ?t))",
+            "(query (deduce (p:2 :my/row* {:n ?n :t ?t}))\n  (p:2 :pets/plant {:name ?n})\n  (p:2 :plant/tag* ?t))",
         ),
-        (
-            "plant:\n  this: rose\n  note: _",
-            "(select (p:1 :pets/plant _))",
-        ),
+        ("plant:\n  this: rose\n  note: _", "(p:1 :pets/plant _)"),
         (
             "plant:\n  this: ?a\n  name: ?n\n---\nplant:\n  this: ?b\n  name: ?n",
-            "(select {:a ?a :n ?n :b ?b}\n  (?a :pets/plant {:name ?n})\n  (?b :pets/plant {:name ?n}))",
+            "(query (deduce (?a :my/row* {:n ?n :b ?b}))\n  (?a :pets/plant {:name ?n})\n  (?b :pets/plant {:name ?n}))",
         ),
         (
             "xyz.pets.plant:\n  this: ?p\n  name: 'Rose'",
-            "(select (?p :plant/name \"Rose\"))",
+            "(?p :plant/name \"Rose\")",
         ),
-        (
-            "concept:",
-            "(select (?this :syntax `(concept _ :the _ :as _)))",
-        ),
+        ("concept:", "(?this :syntax `(concept _ :the _ :as _))"),
     ] {
         assert_eq!(asked(old).as_deref(), Ok(new), "{old}");
     }
@@ -84,7 +78,7 @@ fn it_keeps_what_is_around_a_cell() {
     );
     assert_eq!(
         text.expect("a text").text,
-        "# Plants\n\n~~~js\nplant:\n~~~\n\n````dialog live\n(select {:this ?this :plant ?plant :tag ?tag}\n  (?this :pets/plant ?plant)\n  (?this :plant/tag* ?tag))\n````\n\n\
+        "# Plants\n\n~~~js\nplant:\n~~~\n\n````dialog live\n(query (deduce (?this :my/row* {:plant ?plant :tag ?tag}))\n  (?this :pets/plant ?plant)\n  (?this :plant/tag* ?tag))\n````\n\n\
          All of them: `dialog`.\n"
     );
 }
@@ -98,7 +92,7 @@ fn it_leaves_a_converted_cell_alone() {
         "```dialog-yaml\nplant:\n  this: ?p\n  name: ?n\n```",
         "Text.\n\n```dialog\n# all\nplant:\n```\n\n```dialog\n```\n",
         // One block with a cell of each.
-        "```dialog\n(select (?p :pets/plant _))\n```\n\n```dialog\nplant:\n```\n",
+        "```dialog\n(?p :pets/plant _)\n```\n\n```dialog\nplant:\n```\n",
         "~~~dialog-yaml\n\n~~~\n",
     ] {
         let new = cell(old).expect("a text").text;
@@ -106,7 +100,7 @@ fn it_leaves_a_converted_cell_alone() {
         assert_eq!(outcome(&new), None, "{new}");
     }
     for new in [
-        "```dialog\n; all plants\n(select (?p :pets/plant _))\n```",
+        "```dialog\n; all plants\n(?p :pets/plant _)\n```",
         "```dialog\n\n  (assert (p:1 :plant/name \"Fern\"))\n```",
         "```dialog\n```",
         "```clojure\nplant:\n```",

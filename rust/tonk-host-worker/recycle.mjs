@@ -45,7 +45,7 @@ for (let start = 0; start < records; start += BATCH) {
 }
 let ok = true;
 for (let scan = 0; scan < scans; scan++) {
-  const { text, ms } = await tool("tonk_query", `(select (?note :note/tag "recycle-${run}"))`);
+  const { text, ms } = await tool("tonk_query", `(?note :note/tag "recycle-${run}")`);
   const found = new Set(text.match(new RegExp(`urn:recycle:${run}:\\d+`, "g")) ?? []).size;
   console.log(`scan ${scan}: ${found} of ${records} (${ms} ms)`);
   ok &&= found === records;

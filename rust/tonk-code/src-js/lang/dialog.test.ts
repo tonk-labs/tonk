@@ -43,7 +43,7 @@ test("each word is what its spelling says", () => {
 (concept :todo/title :the xyz.todo/title :as text) @x
 (assert (todo:1 :todo/title "Buy \\"milk\\"" :todo/done false :todo/n -1.5e3))
 (rule (_ :todo/toggle! {:item ?i}) @name :demo/flip (?d boolean-not ?f) (?a <= ?b))
-[:ul ... (distinct ?row)] #{:a} '(select x) #[:open]`),
+[:ul ... (distinct ?row)] #{:a} '(query x) #[:open]`),
     [
       "Comment ; A title.",
       "Definition concept", "Relation :todo/title", "Key :the", "Attribute xyz.todo/title",
@@ -54,27 +54,27 @@ test("each word is what its spelling says", () => {
       "Said @name", "Relation :demo/flip", "Variable ?d", "Formula boolean-not", "Variable ?f",
       "Variable ?a", "Formula <=", "Variable ?b",
       "Key :ul", "Rest ...", "Operator distinct", "Variable ?row", "Key :a",
-      "Definition select", "Symbol x", "Key :open",
+      "Definition query", "Symbol x", "Key :open",
     ],
   );
 });
 
 test("a word of the notation is one only where it opens a form", () => {
-  assert.deepEqual(words("(?x :a/b select)"), [
-    "Variable ?x", "Relation :a/b", "Symbol select",
+  assert.deepEqual(words("(?x :a/b query)"), [
+    "Variable ?x", "Relation :a/b", "Symbol query",
   ]);
   assert.deepEqual(words("(app/do app/do)"), ["Formula app/do", "Attribute app/do"]);
 });
 
 test("a form left open does not spoil the one after it", () => {
-  const said = words(`(select (?t :todo/title ?x\n(assert (todo:1 :todo/title "x"))`);
+  const said = words(`(query (?t :todo/title ?x\n(assert (todo:1 :todo/title "x"))`);
   assert.ok(said.includes("Write assert"));
   assert.ok(said.includes(`Text "x"`));
 });
 
 test("a text may span lines, and one that never ends takes the rest", () => {
   assert.deepEqual(words(`"one\n; two" ?x`), [`Text "one\n; two"`, "Variable ?x"]);
-  assert.deepEqual(words(`?x "one\n(select`), ["Variable ?x", `Text "one\n(select`]);
+  assert.deepEqual(words(`?x "one\n(query`), ["Variable ?x", `Text "one\n(query`]);
 });
 
 test("brackets match, a set's and one in a text does not count", () => {
@@ -97,7 +97,7 @@ test("a choice's brackets match", () => {
 
 test("Enter indents a body two, and lines up the parts of anything else", () => {
   assert.equal(enter("(rule (deduce (?i :a/b true))|)"), "(rule (deduce (?i :a/b true))\n  |)");
-  assert.equal(enter("(select|"), "(select\n  |");
+  assert.equal(enter("(query|"), "(query\n  |");
   assert.equal(enter("(assert (t:1 :a/b 1|))"), "(assert (t:1 :a/b 1\n             |))");
   assert.equal(enter("(x [:li|])"), "(x [:li\n    |])");
   assert.equal(enter("{:a 1|}"), "{:a 1\n |}");
@@ -110,11 +110,11 @@ test("a line inside a text is left as it is", () => {
 });
 
 test("a comment is a line's, with `;`", () => {
-  assert.match(after(toggleComment as never, "(select x)|"), /^; \(select x\)/);
+  assert.match(after(toggleComment as never, "(query x)|"), /^; \(query x\)/);
 });
 
 test("the caret's form is a node the tree gives", () => {
-  const doc = "(select (?t :todo/title ?x))";
+  const doc = "(?t :todo/title ?x)";
   const node = syntaxTree(stateOf(doc)).resolveInner(doc.indexOf(":todo") + 2, 0);
   assert.equal(node.name, "Relation");
 });

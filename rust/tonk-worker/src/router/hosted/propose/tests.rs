@@ -411,7 +411,7 @@ fn a_document_naming_a_key_command_is_asked_first() {
     assert!(!names_key_command(
         "(assert (note:1 :note/title \"tonk/invite\"))"
     ));
-    assert!(!names_key_command("(select (?space :repo/name ?name))"));
+    assert!(!names_key_command("(?space :repo/name ?name)"));
     // A rule that reads one sends none.
     assert!(!names_key_command(
         "(induce {:when #{(_ :member/expel! {:member ?m})} :assert #{(?m :a/gone true)}})"

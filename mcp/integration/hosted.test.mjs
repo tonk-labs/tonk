@@ -220,7 +220,7 @@ test(
             name: 'tonk_query',
             arguments: {
               space: spaces[index],
-              document: '(select (?task :integration/task {:title ?title}))',
+              document: '(?task :integration/task {:title ?title})',
             },
           });
           assert.ok(JSON.stringify(read.structuredContent).includes('First task'));
@@ -228,7 +228,7 @@ test(
             name: 'tonk_query',
             arguments: {
               space: spaces[1 - index],
-              document: '(select (?task :integration/task {:title ?title}))',
+              document: '(?task :integration/task {:title ?title})',
             },
           });
           assert.equal(denied.isError, true);
@@ -283,7 +283,7 @@ test(
           name: 'tonk_query',
           arguments: {
             space: spaces[1],
-            document: '(select (urn:test:python :integration/task {:title ?title}))',
+            document: '(urn:test:python :integration/task {:title ?title})',
           },
         });
         assert.ok(JSON.stringify(read.structuredContent).includes('Python SDK'));

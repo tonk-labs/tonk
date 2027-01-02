@@ -53,7 +53,7 @@ impl Space {
 
     /// The entries of `notebook`, `(position, block)`, in order.
     async fn entries(&self, notebook: &str) -> Vec<(String, String)> {
-        let query = format!("(select ({notebook} :notebook/at* {{?at ?block}}))");
+        let query = format!("({notebook} :notebook/at* {{?at ?block}})");
         let entry = |entry: &String| {
             let entry = entry.trim_matches(['{', '}']);
             let (at, block) = entry.split_once(' ').unwrap();
@@ -73,7 +73,7 @@ impl Space {
     async fn document(&self, notebook: &str) -> Vec<String> {
         let mut document = Vec::new();
         for (_, block) in self.entries(notebook).await {
-            let query = format!("(select ({block} :block/source ?source))");
+            let query = format!("({block} :block/source ?source)");
             document.extend(self.read(&query).await);
         }
         document
@@ -166,8 +166,8 @@ async fn it_removes_a_block_from_every_entry_it_held() {
 async fn it_positions_a_block_at_its_first_entry() {
     let space = Space::new().await;
     space.write(TWICE).await;
-    let stray = "(select (id:notebook/scratch/1 :block/stray-at* ?at))";
-    let at = "(select (id:notebook/scratch/1 :block/at* ?at))";
+    let stray = "(id:notebook/scratch/1 :block/stray-at* ?at)";
+    let at = "(id:notebook/scratch/1 :block/at* ?at)";
     assert_eq!(space.read(stray).await, ["NZ"]);
     assert_eq!(space.read(at).await, ["N1"]);
     // And so a block typed after it stands after the entry the page shows.
@@ -221,7 +221,7 @@ async fn it_creates_a_notebook_from_what_the_page_writes() {
     space
         .write(&create_notation("notebook:probe", title, draft).unwrap())
         .await;
-    let named = "(select (notebook:probe :notebook/title ?title))";
+    let named = "(notebook:probe :notebook/title ?title)";
     assert_eq!(space.read(named).await, [title]);
     assert_eq!(
         space.document("notebook:probe").await,
@@ -255,10 +255,9 @@ async fn a_followed_retitle_says_which_notebook_it_renamed() {
     let response = app.oneshot(request).await.unwrap();
     assert!(response.status().is_success(), "{}", response.status());
 
-    let titles = "(select (?notebook :notebook/title ?title))";
+    let titles = "(?notebook :notebook/title ?title)";
     assert_eq!(space.read(titles).await, ["Renamed"]);
-    let output =
-        |layer: &str| format!("(select (cmd:retitle :notebook/retitled ?notebook :in {layer}))");
+    let output = |layer: &str| format!("(cmd:retitle :notebook/retitled ?notebook :in {layer})");
     assert_eq!(space.read(&output(":session")).await, [SCRATCH]);
     assert_eq!(space.read(&output(":memory")).await, [] as [&str; 0]);
 }

@@ -1242,7 +1242,7 @@ mod tests {
         let changed = page.drawn().await;
         assert_eq!(value(&changed), Some("Oats"));
         assert_eq!(answer["upto"], count(&drawn) + count(&changed));
-        let asked = host.rows("(select (todo:1 :todo/title ?title))").await;
+        let asked = host.rows("(todo:1 :todo/title ?title)").await;
         assert_eq!(asked, [r#"(todo:1 :todo/title "Oats")"#]);
     }
 
@@ -1280,7 +1280,7 @@ mod tests {
         assert!(why.contains("can only be read here"), "{why}");
         assert!(answer.get("saved").is_none(), "{answer}");
         for host in [&reads, &host] {
-            let asked = host.rows("(select (todo:1 :todo/title ?title))").await;
+            let asked = host.rows("(todo:1 :todo/title ?title)").await;
             assert_eq!(asked, [r#"(todo:1 :todo/title "Milk")"#]);
         }
     }
@@ -1364,7 +1364,7 @@ mod tests {
         let back = page.drawn().await;
         assert_eq!(value(&back), Some("Milk"));
         assert_eq!(answer["upto"], count(&drawn) + count(&back));
-        let asked = host.rows("(select (todo:1 :todo/title ?title))").await;
+        let asked = host.rows("(todo:1 :todo/title ?title)").await;
         assert_eq!(asked, [r#"(todo:1 :todo/title "Milk")"#]);
     }
 
@@ -1399,7 +1399,7 @@ mod tests {
         assert_ne!(drawn["nonce"], before["nonce"]);
         assert_eq!(send(&drawn).await.status(), StatusCode::OK);
         assert_eq!(value(&page.drawn().await), Some("Oats"));
-        let asked = host.rows("(select (?todo :todo/title ?title))").await;
+        let asked = host.rows("(?todo :todo/title ?title)").await;
         assert_eq!(
             asked,
             [
@@ -1429,7 +1429,7 @@ mod tests {
 
         host.write("(concept :rule/derives :the dialog.rule/derives :as entity)")
             .await;
-        let rules = "(select (?rule :rule/derives on:app.todo.title.view/ui))";
+        let rules = "(?rule :rule/derives on:app.todo.title.view/ui)";
         let rules = host.rows(rules).await;
         let [rule] = &rules[..] else {
             panic!("one rule draws it: {rules:?}");
@@ -1464,7 +1464,7 @@ mod tests {
             }
         };
         tokio::time::timeout(limit, closed).await.expect("in time");
-        let asked = host.rows("(select (todo:1 :todo/title ?title))").await;
+        let asked = host.rows("(todo:1 :todo/title ?title)").await;
         assert_eq!(asked, [r#"(todo:1 :todo/title "Milk")"#]);
     }
 
@@ -1478,7 +1478,7 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(500)).await;
         let answer = host.typed(&drawn, count(&drawn), "Oats").await;
         assert_eq!(answer.status(), StatusCode::OK);
-        let asked = host.rows("(select (todo:1 :todo/title ?title))").await;
+        let asked = host.rows("(todo:1 :todo/title ?title)").await;
         assert_eq!(asked, [r#"(todo:1 :todo/title "Oats")"#]);
     }
 
@@ -1610,7 +1610,7 @@ mod tests {
         }
 
         async fn titles(&self) -> Vec<String> {
-            self.rows("(select (?todo :todo/title ?title))").await
+            self.rows("(?todo :todo/title ?title)").await
         }
     }
 
@@ -1717,7 +1717,7 @@ mod tests {
             drawn = page.drawn().await;
         }
         drop(page);
-        let there = "(select (site:1 :route/path ?path))";
+        let there = "(site:1 :route/path ?path)";
         let before = host.rows(there).await;
         load("/other/one").await;
         let elsewhere = host.rows(there).await;
@@ -1961,7 +1961,7 @@ mod tests {
         assert_eq!(answer.status(), StatusCode::OK);
         let said = async |name: &str| {
             let rows = host
-                .rows(&format!("(select (site:1 :site/{name} ?is :in :session))"))
+                .rows(&format!("(site:1 :site/{name} ?is :in :session)"))
                 .await;
             let [row] = &rows[..] else {
                 panic!("the tab is stamped once: {rows:?}");
@@ -2070,11 +2070,11 @@ mod tests {
                  (concept :tab/drawn :the xyz.tonk.site/drawn :as text)",
             )
             .await;
-            let asked = format!("(select ({site} :tab/shows ?model :in :session))");
+            let asked = format!("({site} :tab/shows ?model :in :session)");
             let row = self.rows(&asked).await.pop().expect("a path matches");
             let model = row.split(" :tab/shows :").nth(1).expect("a model");
             let model = model.split([' ', ')']).next().unwrap();
-            let asked = format!("(select ({site} :tab/drawn ?drawn :in :session))");
+            let asked = format!("({site} :tab/drawn ?drawn :in :session)");
             let row = self.rows(&asked).await.pop().expect("a relation");
             let drawn = row.split('"').nth(1).expect("a relation");
             self.told(json!({

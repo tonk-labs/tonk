@@ -74,32 +74,32 @@ Read only what the task needs. To discover a space's schema, ask for its stored
 concepts: each definition says the exact relation and the type of its value.
 
 ```clj
-(select (:memory claim-many {:the :dialog.concept/value :of ?claim :is ?definition}))
+(:memory claim-many {:the :dialog.concept/value :of ?claim :is ?definition})
 ```
 
-A concept does not prove that records exist: select the relation you need. Read
+A concept does not prove that records exist: ask for the relation you need. Read
 existing records and views before editing. Quote text and leave entity URIs
 unquoted. Use the exact saved URI of an entity. Resolve a named person first,
-then match that person's URI. To count or gather, say so in the record after
-`select`: `(count ?x)`, `(distinct ?x)`, `(max ?x)` or `(min ?x)`. To match either
+then match that person's URI. To count or gather, say so in the fact after
+`deduce`: `(count ?x)`, `(distinct ?x)`, `(max ?x)` or `(min ?x)`. To match either
 of two conditions, ask once for each. If a read is too large, narrow it.
 
-A document writes with `assert`, `retract`, a definition or a command; `select`
-only reads. To update a record, assert only the facts to change on its exact
+A document writes with `assert`, `retract`, a definition or a command; a
+fact by itself and `query` only read. To update a record, assert only the facts to change on its exact
 URI. Read generated identities back before referring to them. Apply only the
 changes the person asked for and query the result afterwards.
 
 ```clj
 (concept :task/title :the demo.task/title :as text)
 (assert (task:one :task/title "Buy milk"))
-(select (?task :task/title ?title))
-(select {:tasks (count ?task)} (?task :task/title _))
+(?task :task/title ?title)
+(query (deduce (my:list :my/tasks (count ?task))) (?task :task/title _))
 ```
 
 A space's own name is data too, a fact of the space's subject:
 
 ```clj
-(select (:memory claim-one {:the :xyz.tonk.repo/name :of ?space :is ?name}))
+(:memory claim-one {:the :xyz.tonk.repo/name :of ?space :is ?name})
 ```
 
 ## Views

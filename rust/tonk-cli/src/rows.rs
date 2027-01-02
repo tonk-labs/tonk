@@ -105,23 +105,17 @@ pub fn render_instances(instances: &[Instance], format: Format, name: &str) -> R
 }
 
 /// The entity a row is of, what it says of it, and the fact it is:
-/// `(todo:1 :todo/title "Milk")`, or the same parts in a list, as a question
-/// with conditions answers.
+/// `(todo:1 :todo/title "Milk")`.
 fn read(row: &str) -> Result<(String, Syntax, String)> {
     let odd = || anyhow!("the branch answered a row this release doesn't read: {row}");
     let forms = parse(row).map_err(|_| odd())?;
-    let (of, said) = match &forms[..] {
-        [Syntax::Application(of, said)] => (&**of, said.items.last()),
-        [Syntax::Tuple(parts)] => (parts.first().ok_or_else(odd)?, parts.last()),
-        _ => return Err(odd()),
-    };
-    let (Syntax::Constant(Value::Entity(of)), Some(said)) = (of, said) else {
+    let [Syntax::Application(of, said)] = &forms[..] else {
         return Err(odd());
     };
-    let row = row.trim();
-    let parts = row.strip_prefix('[').and_then(|row| row.strip_suffix(']'));
-    let fact = parts.map_or_else(|| row.to_owned(), |parts| format!("({parts})"));
-    Ok((of.to_string(), said.clone(), fact))
+    let (Syntax::Constant(Value::Entity(of)), Some(said)) = (&**of, said.items.last()) else {
+        return Err(odd());
+    };
+    Ok((of.to_string(), said.clone(), row.trim().to_owned()))
 }
 
 /// A value of the notation as JSON has it. What JSON has no kind for is the

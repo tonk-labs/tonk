@@ -205,7 +205,7 @@ async fn it_says_what_it_can_do() {
 #[dialog_common::test]
 async fn it_says_nothing_of_a_sound_document_and_echoes_its_version() {
     let env = holding(LIBRARY).await;
-    let text = "(select (?t :todo/title ?title))";
+    let text = "(?t :todo/title ?title)";
     let params = open(&mut server(), text, &env).await;
     assert_eq!(params["diagnostics"], json!([]));
     assert_eq!(params["version"], 7);
@@ -215,7 +215,7 @@ async fn it_says_nothing_of_a_sound_document_and_echoes_its_version() {
 #[dialog_common::test]
 async fn it_answers_a_change_with_the_version_of_the_change() {
     let mut server = server();
-    open(&mut server, "(select", &NoEnv).await;
+    open(&mut server, "(query", &NoEnv).await;
     let change = json!({
         "jsonrpc": "2.0",
         "method": "textDocument/didChange",
@@ -233,7 +233,7 @@ async fn it_answers_a_change_with_the_version_of_the_change() {
 #[dialog_common::test]
 async fn it_says_where_a_name_nothing_declares_is() {
     let env = holding(LIBRARY).await;
-    let text = "(select (?t :todo/title ?x))\n(select (?t :todo/tilte ?x))";
+    let text = "(?t :todo/title ?x)\n(?t :todo/tilte ?x)";
     let said = said(text, &env).await;
     let [(1, at, message)] = said.as_slice() else {
         panic!("{said:?}");
@@ -246,7 +246,7 @@ async fn it_says_where_a_name_nothing_declares_is() {
 #[dialog_common::test]
 async fn it_says_what_is_wrong_with_each_form() {
     let env = holding(LIBRARY).await;
-    let text = "(assert (todo:1 :todo/title 5))\n(select (?t :todo/nothing ?x))\n(foo)";
+    let text = "(assert (todo:1 :todo/title 5))\n(?t :todo/nothing ?x)\n(foo)";
     let said = said(text, &env).await;
     let lines: Vec<_> = said.iter().map(|(_, at, _)| &at[..2]).collect();
     assert_eq!(lines, ["0:", "1:", "2:"], "{said:?}");
@@ -268,7 +268,7 @@ async fn it_counts_columns_as_the_protocol_does() {
 
 #[dialog_common::test]
 async fn it_says_where_a_form_is_left_open() {
-    let said = said("(select (?t :todo/title ?x)", &NoEnv).await;
+    let said = said("(query (?t :todo/title ?x)", &NoEnv).await;
     assert_eq!(said.len(), 1, "{said:?}");
     assert_eq!(said[0].0, 1);
 }
@@ -277,7 +277,7 @@ async fn it_says_where_a_form_is_left_open() {
 /// missing.
 #[dialog_common::test]
 async fn it_does_not_call_a_name_missing_without_a_branch() {
-    let said = said("(select (?t :todo/title ?x))", &NoEnv).await;
+    let said = said("(?t :todo/title ?x)", &NoEnv).await;
     assert_eq!(said, []);
 }
 
@@ -299,14 +299,14 @@ async fn it_offers_forms_where_one_starts() {
         [
             "assert",
             "concept",
+            "query",
             "retract",
             "rule",
-            "select",
             "uninstall",
             "view/html"
         ]
     );
-    assert_eq!(labels("(sel|", &env).await, ["select"]);
+    assert_eq!(labels("(que|", &env).await, ["query"]);
     let inside = labels("(rule (|))", &env).await;
     assert!(inside.contains(&"deduce".to_string()), "{inside:?}");
     assert!(!inside.contains(&"concept".to_string()), "{inside:?}");
@@ -315,7 +315,7 @@ async fn it_offers_forms_where_one_starts() {
 #[dialog_common::test]
 async fn it_offers_the_relations_of_the_branch_and_of_the_document() {
     let env = holding(LIBRARY).await;
-    let text = "(concept :todo/size :the app.todo/size :as natural)\n(select (?t :todo/|))";
+    let text = "(concept :todo/size :the app.todo/size :as natural)\n(?t :todo/|)";
     assert_eq!(
         labels(text, &env).await,
         [
@@ -328,20 +328,16 @@ async fn it_offers_the_relations_of_the_branch_and_of_the_document() {
         ]
     );
     // One after another, of the same subject.
-    let next = labels("(select (?t :todo/title ?x :todo/d|))", &env).await;
+    let next = labels("(?t :todo/title ?x :todo/d|)", &env).await;
     assert_eq!(next, [":todo/done"]);
     // Where a value goes there is no relation.
-    assert!(
-        labels("(select (?t :todo/title :|))", &env)
-            .await
-            .is_empty()
-    );
+    assert!(labels("(?t :todo/title :|)", &env).await.is_empty());
 }
 
 #[dialog_common::test]
 async fn it_shows_the_type_and_the_comment_of_a_relation() {
     let env = holding(LIBRARY).await;
-    let items = offered("(select (?t :todo/ti|))", &env).await;
+    let items = offered("(?t :todo/ti|)", &env).await;
     assert_eq!(items[0]["detail"], "text");
     assert_eq!(items[0]["documentation"], "What is to be done.");
 }
@@ -367,8 +363,8 @@ async fn it_warns_only_of_a_command_no_rule_reads() {
 async fn it_replaces_the_whole_word_typed_so_far() {
     let env = holding(LIBRARY).await;
     assert_eq!(
-        taken("(select (?t :todo/ti|))", ":todo/title", &env).await,
-        "(select (?t :todo/title))"
+        taken("(?t :todo/ti|)", ":todo/title", &env).await,
+        "(?t :todo/title)"
     );
     assert_eq!(
         taken(
@@ -385,11 +381,11 @@ async fn it_replaces_the_whole_word_typed_so_far() {
 async fn it_offers_the_members_of_a_record() {
     let env = holding(LIBRARY).await;
     assert_eq!(
-        labels("(select (?t :todo/card {|}))", &env).await,
+        labels("(?t :todo/card {|})", &env).await,
         [":by", ":due", ":title"]
     );
     assert_eq!(
-        labels("(select (?t :todo/card {:title ?x :|}))", &env).await,
+        labels("(?t :todo/card {:title ?x :|})", &env).await,
         [":by", ":due"]
     );
 }
@@ -403,14 +399,14 @@ async fn it_offers_what_dialog_computes() {
     }
     assert_eq!(
         labels(
-            "(select [?t ?y] (?t :todo/title ?x) ({:|} text-suffix ?y))",
+            "(query (deduce (my:row :my/row* [?t ?y])) (?t :todo/title ?x) ({:|} text-suffix ?y))",
             &env
         )
         .await,
         [":length", ":text"]
     );
     let cells = labels(
-        "(select [?t ?x] (?t :todo/title ?x) (?t tree-node {:|}))",
+        "(query (deduce (my:row :my/row* [?t ?x])) (?t :todo/title ?x) (?t tree-node {:|}))",
         &env,
     )
     .await;
@@ -420,10 +416,10 @@ async fn it_offers_what_dialog_computes() {
 
 #[dialog_common::test]
 async fn it_offers_the_variables_of_the_document() {
-    let text = "(select [?t ?title] (?t :todo/title ?title) (?t :todo/done ?|)) ; ?not";
+    let text = "(query (deduce (my:row :my/row* [?t ?title])) (?t :todo/title ?title) (?t :todo/done ?|)) ; ?not";
     assert_eq!(labels(text, &NoEnv).await, ["?t", "?title"]);
     // Not the one being typed.
-    assert_eq!(labels("(select (?t :a/b ?ti|))", &NoEnv).await, [""; 0]);
+    assert_eq!(labels("(?t :a/b ?ti|)", &NoEnv).await, [""; 0]);
 }
 
 #[dialog_common::test]
@@ -449,7 +445,7 @@ async fn it_offers_nothing_in_a_text_or_a_comment() {
 #[dialog_common::test]
 async fn it_shows_a_concept_as_it_is_written() {
     let env = holding(LIBRARY).await;
-    let shown = hovered("(select (?t :todo/ti|tle ?x))", &env).await;
+    let shown = hovered("(?t :todo/ti|tle ?x)", &env).await;
     let shown = shown.expect("something is known");
     assert!(
         shown.contains("(concept :todo/title :the app.todo/title :as text)"),
@@ -457,18 +453,14 @@ async fn it_shows_a_concept_as_it_is_written() {
     );
     assert!(shown.contains("What is to be done."), "{shown}");
     // Whichever channel a use of it names.
-    assert!(
-        hovered("(select (?t :todo/title|* ?x))", &env)
-            .await
-            .is_some()
-    );
+    assert!(hovered("(?t :todo/title|* ?x)", &env).await.is_some());
     // A stored type is written back as its concept wrote it.
     for (name, kind) in [
         ("state", "[:closed :open]"),
         ("notes", "{text text}"),
         ("card", "(option text)"),
     ] {
-        let shown = hovered(&format!("(select (?t :todo/{name}| ?x))"), &env).await;
+        let shown = hovered(&format!("(?t :todo/{name}| ?x)"), &env).await;
         let shown = shown.expect("something is known");
         assert!(shown.contains(kind), "{shown}");
     }
@@ -477,17 +469,21 @@ async fn it_shows_a_concept_as_it_is_written() {
 #[dialog_common::test]
 async fn it_shows_a_member_and_a_word_of_dialogs_own() {
     let env = holding(LIBRARY).await;
-    let member = hovered("(select (?t :todo/card {:du|e ?x}))", &env).await;
+    let member = hovered("(?t :todo/card {:du|e ?x})", &env).await;
     let member = member.expect("something is known");
     assert!(member.contains(":due (option text)"), "{member}");
     assert!(member.contains(":todo/card"), "{member}");
-    let form = hovered("(sel|ect (?t :todo/title ?x))", &env).await;
-    assert!(form.expect("a form").contains("Asks for"));
+    let form = hovered(
+        "(que|ry (deduce (?t :my/row ?x)) (?t :todo/title ?x))",
+        &env,
+    )
+    .await;
+    assert!(form.expect("a form").contains("Answers what a rule"));
     let kind = hovered("(concept :a/b :the x.a/b :as te|xt)", &env).await;
     assert!(kind.unwrap().contains("Milk"));
 
     let formula = hovered(
-        "(select [?t ?n] (?t :todo/title ?x) (?x text-le|ngth ?n))",
+        "(query (deduce (my:row :my/row* [?t ?n])) (?t :todo/title ?x) (?x text-le|ngth ?n))",
         &env,
     )
     .await;
@@ -496,8 +492,8 @@ async fn it_shows_a_member_and_a_word_of_dialogs_own() {
             .expect("a formula")
             .contains("(?of text-length ?is)")
     );
-    assert_eq!(hovered("(select (?|t :todo/title ?x))", &env).await, None);
-    assert_eq!(hovered("(select (?t :todo/no|ne ?x))", &env).await, None);
+    assert_eq!(hovered("(?|t :todo/title ?x)", &env).await, None);
+    assert_eq!(hovered("(?t :todo/no|ne ?x)", &env).await, None);
 }
 
 /// What the editor teaches is what the checker accepts: every example it
@@ -535,7 +531,11 @@ async fn it_offers_only_types_dialog_has() {
 #[dialog_common::test]
 async fn it_knows_every_formula_dialog_names() {
     let env = holding("(concept :a/any :the x.a/any :as any)").await;
-    let refused = said("(select [?a ?y] (?a :a/any ?x) (?x no-such ?y))", &env).await;
+    let refused = said(
+        "(query (deduce (my:row :my/row* [?a ?y])) (?a :a/any ?x) (?x no-such ?y))",
+        &env,
+    )
+    .await;
     let (_, list) = refused[0]
         .2
         .split_once("the formulas are ")
@@ -622,7 +622,7 @@ async fn it_offers_the_commands_a_space_answers() {
             "{open} {labels:?}"
         );
     }
-    let asked = labels("(select (?t :todo/a|", &env).await;
+    let asked = labels("(query (?t :todo/a|", &env).await;
     assert_eq!(asked, [":todo/add"]);
 
     let text = "(concept :todo/drop :the app.todo/drop :as {:title text})\n\

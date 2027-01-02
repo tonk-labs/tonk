@@ -481,7 +481,7 @@ impl NotebookCell {
             notebook.repo, notebook.branch
         );
         let placeholder = if id == 0 {
-            "(select (?someone :person/name ?name))\n\n; or write a fact:\n; (assert (id:alice :person/name \"Alice\"))"
+            "(?someone :person/name ?name)\n\n; or write a fact:\n; (assert (id:alice :person/name \"Alice\"))"
         } else {
             ""
         };

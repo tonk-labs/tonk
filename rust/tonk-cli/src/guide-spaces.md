@@ -40,7 +40,7 @@ spaces remain local until an authorized remote is configured.
 Read the stored names and match the authorized space DID.
 
 ```clj
-(select (:memory claim-one {:the :xyz.tonk.repo/name :of ?repo :is ?name}))
+(:memory claim-one {:the :xyz.tonk.repo/name :of ?repo :is ?name})
 ```
 
 Send the space's own command. Every space has the declaration already, and

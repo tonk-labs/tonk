@@ -547,7 +547,7 @@ A `dialog` fence is a live cell: it evaluates against this branch and renders it
 
 (assert (id:notebook/scratch/2 :block/notebook id:notebook/scratch
                           :block/source "```dialog
-(select (?notebook :notebook/title ?title))
+(?notebook :notebook/title ?title)
 ```"))
 
 (assert (id:notebook/scratch/3 :block/notebook id:notebook/scratch

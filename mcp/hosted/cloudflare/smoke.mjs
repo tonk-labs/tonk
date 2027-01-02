@@ -26,7 +26,7 @@ async function check() {
       name: 'tonk_query',
       arguments: {
         document:
-          '(select (:memory claim-many {:the :dialog.concept/value :of ?claim :is ?definition}))',
+          '(:memory claim-many {:the :dialog.concept/value :of ?claim :is ?definition})',
       },
     });
     assert.equal(rejected.isError, true);

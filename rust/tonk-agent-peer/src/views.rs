@@ -254,7 +254,7 @@ impl Views {
                     .unwrap_or_default();
                 // Confirms the space is joined before the app loads it.
                 match peer
-                    .call("tonk_query", json!({ "space": space, "document": format!("(select (:memory claim-one {{:the :xyz.tonk.repo/name :of {space} :is ?name}}))") }))
+                    .call("tonk_query", json!({ "space": space, "document": format!("(:memory claim-one {{:the :xyz.tonk.repo/name :of {space} :is ?name}})") }))
                     .await
                 {
                     Ok(_) if items.is_empty() => {

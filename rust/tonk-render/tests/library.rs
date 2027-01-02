@@ -60,7 +60,7 @@ async fn it_has_a_view_for_the_page_of_every_path() {
     for files in [space(), tonk_library::PROFILE.to_vec()] {
         let host = holding(&[(None, &library(&files, "").await)]).await;
         let concepts = host.concepts(None).await.unwrap();
-        let question = "(select (?page :page/path* ?path))";
+        let question = "(?page :page/path* ?path)";
         for row in host.rows(None, question).await.unwrap() {
             count += 1;
             let (page, _) = row.trim_start_matches('(').split_once(' ').unwrap();

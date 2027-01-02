@@ -54,10 +54,10 @@ pub(crate) const FORMS: &[Form] = &[
         "(view/html (?t :todo/view [:li ?title]) (?t :todo/title ?title))",
     ),
     form(
-        "select",
+        "query",
         ALONE,
-        "Asks for every fact that matches, or for a record of what its conditions find.",
-        "(select (?t :todo/title ?title))",
+        "Answers what a rule would deduce, and keeps nothing. A fact by itself asks too, `(?t :todo/title ?title)`.",
+        "(query (deduce (?t :my/open ?title)) (?t :todo/title ?title) (?t :todo/done false))",
     ),
     form(
         "assert",
@@ -87,37 +87,37 @@ pub(crate) const FORMS: &[Form] = &[
         "unless",
         INSIDE,
         "Met where nothing matches the condition in it.",
-        "(select {:todo ?t :title ?title} (?t :todo/title ?title) (unless (?t :todo/done true)))",
+        "(query (deduce (?t :my/open ?title)) (?t :todo/title ?title) (unless (?t :todo/done true)))",
     ),
     form(
         "option",
         INSIDE,
         "A value that may be missing. In a type, one a subject may have none of.",
-        "(select (?t :todo/title ?title :todo/done (option ?done)))",
+        "(?t :todo/title ?title :todo/done (option ?done))",
     ),
     form(
         "distinct",
         INSIDE,
         "Every value there is, each once.",
-        "(select {:titles (distinct ?title)} (?t :todo/title ?title))",
+        "(query (deduce (my:list :my/titles (distinct ?title))) (?t :todo/title ?title))",
     ),
     form(
         "count",
         INSIDE,
         "How many distinct values there are.",
-        "(select {:todos (count ?t)} (?t :todo/title _))",
+        "(query (deduce (my:list :my/todos (count ?t))) (?t :todo/title _))",
     ),
     form(
         "max",
         INSIDE,
         "The greatest value.",
-        "(select (todo:1 :todo/title* (max ?title)))",
+        "(todo:1 :todo/title* (max ?title))",
     ),
     form(
         "min",
         INSIDE,
         "The least value.",
-        "(select (todo:1 :todo/title* (min ?title)))",
+        "(todo:1 :todo/title* (min ?title))",
     ),
 ];
 

@@ -80,16 +80,16 @@ test('generic MCP client authors and queries the ordinary native worker', async 
     };
     await backend.call('tonk_evaluate', { document: example('task-views') });
     await backend.call('tonk_evaluate', { document: example('space-home') });
-    const [home, ...others] = await found('(select (?replica :home-view/ui ?page))');
+    const [home, ...others] = await found('(?replica :home-view/ui ?page)');
     assert.deepEqual(others, []);
     for (const title of ['First task', 'Second task', 'Third task']) {
       assert.ok(home.includes(title), home);
     }
-    const directory = await found('(select (app:tasks :task/directory {:html ?page}))');
+    const directory = await found('(app:tasks :task/directory {:html ?page})');
     assert.equal(directory.length, 1);
     assert.ok(directory[0].includes('checkbox'), directory[0]);
     assert.deepEqual(
-      await found('(select (?task :integration/task {:title ?title :done ?done}))'),
+      await found('(?task :integration/task {:title ?title :done ?done})'),
       [
         '(urn:test:task:one :integration/task {:done false :title "First task"})',
         '(urn:test:task:three :integration/task {:done true :title "Third task"})',
@@ -121,7 +121,7 @@ test('generic MCP client authors and queries the ordinary native worker', async 
     assert.match(await asked.text(), /only tonk's own page may have a space moved/);
 
     // A question writes nothing, whatever it is given.
-    const title = '(select (urn:test:task:one :task/title ?title))';
+    const title = '(urn:test:task:one :task/title ?title)';
     await client.callTool({
       name: 'tonk_query',
       arguments: { document: '(assert (urn:test:task:one :task/title "Must not persist"))' },
@@ -132,14 +132,14 @@ test('generic MCP client authors and queries the ordinary native worker', async 
     await backend.call('tonk_evaluate', {
       document: `(:tonk/rename-repository! {:space ${subject} :name "Workflow renamed"})`,
     });
-    assert.deepEqual(await found(`(select (${subject} :repo/name ?name))`), [
+    assert.deepEqual(await found(`(${subject} :repo/name ?name)`), [
       `(${subject} :repo/name "Workflow renamed")`,
     ]);
     await backend.call('tonk_evaluate', {
       document: '(:library/install! {:component tonk:library/notebook :time 1.0})',
     });
     // Refused until the component declares the name.
-    assert.deepEqual(await found('(select (?notebook :notebook/title ?title))'), [
+    assert.deepEqual(await found('(?notebook :notebook/title ?title)'), [
       '(id:notebook/scratch :notebook/title "Scratch")',
     ]);
   } finally {

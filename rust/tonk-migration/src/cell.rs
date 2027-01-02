@@ -71,7 +71,7 @@ fn block(space: &Space, names: &Names, source: &str) -> Result<String, Kept> {
         match held.trim().is_empty() {
             true => out += &held,
             false => {
-                out += &select(space, names, &held)?;
+                out += &question(space, names, &held)?;
                 out.push('\n');
             }
         }
@@ -243,9 +243,9 @@ fn entry(text: &str) -> Option<(&str, &str)> {
     Some((text[..at].trim(), text[at + 1..].trim()))
 }
 
-/// The expressions of a cell as one `select`: a variable in two of them is
+/// The expressions of a cell as one question: a variable in two of them is
 /// one value, as it was.
-fn select(space: &Space, names: &Names, text: &str) -> Result<String, Kept> {
+fn question(space: &Space, names: &Names, text: &str) -> Result<String, Kept> {
     let mut asked = expressions(text)?;
     let mut premises = Vec::new();
     let several = asked.len() > 1;
@@ -263,12 +263,15 @@ fn select(space: &Space, names: &Names, text: &str) -> Result<String, Kept> {
     }
     Ok(match &premises[..] {
         [] => String::new(),
-        [one] => format!("(select {one})"),
+        [one] => one.clone(),
         _ => several_asked(premises),
     })
 }
 
-/// A `select` of `premises`, whose answers say every variable in them.
+/// A question of `premises`, whose answers say every variable in them: a row
+/// of what the cell is about, `?this` where it has one and else the first
+/// thing it asks of. Each different record is a row, so the relation has a
+/// star.
 ///
 /// A record asked for as a whole is given a variable, so that an answer shows
 /// it as 0.5 did.
@@ -287,8 +290,10 @@ fn several_asked(mut premises: Vec<String>) -> String {
         let name = std::iter::once(short.to_string()).chain(names).find(free);
         premises[at] = format!("{whole} ?{})", name.unwrap_or_default());
     }
+    let about = subject(&premises);
     let mut members: Vec<String> = variables(&premises)
         .into_iter()
+        .filter(|(name, _)| about.strip_prefix('?') != Some(name))
         .map(|(name, optional)| match optional {
             true => format!(":{name} (option ?{name})"),
             false => format!(":{name} ?{name}"),
@@ -299,7 +304,20 @@ fn several_asked(mut premises: Vec<String>) -> String {
         members.push(":found true".into());
     }
     let premises = premises.join("\n  ");
-    format!("(select {{{}}}\n  {premises})", members.join(" "))
+    let members = members.join(" ");
+    format!("(query (deduce ({about} :my/row* {{{members}}}))\n  {premises})")
+}
+
+/// What a row of `premises` is about.
+fn subject(premises: &[String]) -> String {
+    let asked = premises.iter().filter_map(|premise| {
+        let of = premise.strip_prefix('(')?.split(' ').next()?;
+        (of != "_" && !of.starts_with('(')).then_some(of)
+    });
+    let asked: Vec<&str> = asked.collect();
+    let this = asked.iter().find(|of| **of == "?this");
+    let about = this.or(asked.first()).copied();
+    about.unwrap_or("my:row").to_owned()
 }
 
 /// The variables of `premises` in the order they come in, and whether each

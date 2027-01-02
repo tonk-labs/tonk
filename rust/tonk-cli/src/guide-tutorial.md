@@ -55,7 +55,7 @@ Run `tonk eval tasks.clj` once when ready to write.
 (concept :task/list :the demo.task.title.view/directory :as {:html any})
 (view/html (app:tasks :task/list [:ul ... (distinct ?line)])
   (?task :task/line {:html ?line}))
-(select (app:tasks :task/list ?list))
+(app:tasks :task/list ?list)
 ```
 
 Look for the title in the returned list, then open `/task/title` in the space:

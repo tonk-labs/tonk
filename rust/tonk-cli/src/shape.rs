@@ -199,15 +199,6 @@ fn bound(kind: &Type, name: &str) -> String {
     }
 }
 
-/// The parts of `fact` as the head of a question with conditions: a list of
-/// them in their order.
-fn answer(fact: &str) -> String {
-    let parts = fact
-        .strip_prefix('(')
-        .and_then(|fact| fact.strip_suffix(')'));
-    format!("[{}]", parts.unwrap_or(fact))
-}
-
 /// The last part of `name`, which a person may say alone.
 fn last(name: &str) -> &str {
     name.rsplit('/').next().unwrap_or(name)
@@ -475,7 +466,7 @@ impl Shape {
                 _ => "",
             };
             let name = &self.name;
-            return Ok(format!("(select ({subject} :{name}{each} {value}))\n"));
+            return Ok(format!("({subject} :{name}{each} {value})\n"));
         }
         let said = self.said(filters)?;
         let mut members = Vec::new();
@@ -493,21 +484,18 @@ impl Shape {
         for (field, value) in said.iter().filter(|(field, _)| field.many) {
             narrowed += &format!("\n  ({subject} {} {value})", field.relation(self)?);
         }
-        // A question with conditions says what an answer is: here the parts of
-        // the fact it finds, which [`crate::rows`] reads as that fact.
+        // A question with conditions concludes what it answers: here the fact
+        // it finds.
         let mut text = match narrowed.is_empty() {
-            true => format!("(select {record})\n"),
-            false => format!("(select {}\n  {record}{narrowed})\n", answer(&record)),
+            true => format!("{record}\n"),
+            false => format!("(query (deduce {record})\n  {record}{narrowed})\n"),
         };
         for field in self.fields.iter().filter(|field| field.many) {
             let relation = field.relation(self)?;
             // The record's variables are in the same question.
             let value = bound(&field.kind, &format!("each-{}", field.name));
             let fact = format!("({subject} {relation} {value})");
-            text += &format!(
-                "(select {}\n  {fact}\n  {record}{narrowed})\n",
-                answer(&fact)
-            );
+            text += &format!("(query (deduce {fact})\n  {fact}\n  {record}{narrowed})\n");
         }
         Ok(text)
     }
