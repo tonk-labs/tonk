@@ -169,6 +169,7 @@ test('the copy note explains legacy passlinks unavailable in this tab', () => {
     self.shown = (url) => method('space-links', 'shown')(self, url);
     self.askHtml = () => '';
     self.querySelector = () => null;
+    self.afterPress = (draw) => draw();
     method('space-links', 'render', { Intl })(self);
     return /Only legacy passlinks made in this tab can be copied/.test(self.innerHTML);
   };

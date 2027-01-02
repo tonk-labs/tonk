@@ -1,5 +1,6 @@
-(self) => {
-  const s = self._session;
+(self, s = self._session) => self.afterPress(() => {
+  // The row was closed, or shows another space, while this waited.
+  if (self._session !== s) return;
   const esc = value => s.links.esc(value);
   const name = esc(self.dataset.name || 'this space');
   const button = (key, label, main = false) => `<button type="button" class="hub-btn${main ? ' hub-btn--main' : ''}" data-access="${key}" ${self._busy ? 'disabled' : ''}>${label}</button>`;
@@ -28,4 +29,4 @@
   self.filterMembers();
   self.closest('.hub-row')?.querySelector('personal-link')?.refreshLink?.();
   if (!self._busy && s.panel === 'invite') self.querySelector('[name=email]')?.focus();
-}
+})

@@ -6798,6 +6798,156 @@ pub(crate) mod tests {
         Ok(())
     }
 
+    /// Put the pointer down on `selector` and leave it down.
+    async fn hold(driver: &WebDriver, selector: &str) -> Result<()> {
+        let target = wait_for_displayed(driver, selector).await?;
+        driver
+            .execute(
+                "const target = arguments[0];
+                 return (async () => {
+                   const fold = target.closest('.hub-fold');
+                   if (fold) await Promise.allSettled([fold, ...fold.querySelectorAll('.hub-fold-in')]
+                     .flatMap((node) => node.getAnimations()).map((a) => a.finished));
+                   target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+                 })();",
+                vec![target.to_json()?],
+            )
+            .await?;
+        driver
+            .action_chain()
+            .move_to_element_center(&target)
+            .click_and_hold()
+            .perform()
+            .await?;
+        Ok(())
+    }
+
+    /// Press `selector` the way a person does, with `redraw` run while the
+    /// button is held down. The pointer is down and up in two steps, so what
+    /// the browser makes of them is its own.
+    async fn press_over_a_redraw(driver: &WebDriver, selector: &str, redraw: &str) -> Result<()> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            // The row may be drawn again between finding the button and
+            // pressing it: then nothing was pressed, and it is found again.
+            match hold(driver, selector).await {
+                Ok(()) => break,
+                Err(error)
+                    if error
+                        .downcast_ref::<thirtyfour::error::WebDriverError>()
+                        .is_some_and(|error| retryable_element_read_error(error.as_inner()))
+                        && tokio::time::Instant::now() < deadline =>
+                {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                Err(error) => return Err(error).with_context(|| format!("pressing `{selector}`")),
+            }
+        }
+        driver.execute(redraw, Vec::new()).await?;
+        driver.action_chain().release().perform().await?;
+        Ok(())
+    }
+
+    /// The hub's elements draw themselves whole, buttons included, whenever
+    /// what they show is read again. Such a redraw can fall between the press
+    /// of a button and its release, and the press still counts, once. What was
+    /// chosen in the form and the focus outlive it too.
+    #[dialog_common::test]
+    async fn it_keeps_a_press_in_a_hub_row_over_a_redraw(env: TestEnvironment) -> Result<()> {
+        let driver = driver_with_prf(&env).await?;
+        sign_up(&driver, &env, "presser@example.com").await?;
+        let (key, first) = create_hub_space_with_link(&driver, &env, "Pressed Space").await?;
+        let row = format!(".space-card[data-space-subject='{key}']");
+        let links = format!("document.querySelector(\"{row} space-links\")");
+        let redraw = format!("{links}.render();");
+        enter_guest(&driver).await?;
+        wait_for_displayed(&driver, &format!("{row} .hub-link [data-link-copy]")).await?;
+
+        // Copy.
+        driver
+            .execute(r##"window.__tonkWrote = "";"##, Vec::new())
+            .await?;
+        press_over_a_redraw(&driver, &format!("{row} [data-link-copy]"), &redraw).await?;
+        assert_eq!(guest_copied_text(&driver).await?, first);
+        enter_guest(&driver).await?;
+
+        // Make a passlink: the form opens, keeps what was chosen in it and
+        // where the focus is, and is sent once.
+        press_over_a_redraw(&driver, &format!("{row} [data-link-new]"), &redraw).await?;
+        // The radio lies under its words, which a person presses.
+        click(
+            &driver,
+            &format!("{row} .hub-linkform .hub-opt:has([value=read]) span"),
+        )
+        .await?;
+        let kept = driver
+            .execute(
+                &format!(
+                    "{redraw}
+                     return {{ focus: document.activeElement?.value ?? null,
+                       role: {links}.querySelector('[name=role]:checked')?.value ?? null }};"
+                ),
+                Vec::new(),
+            )
+            .await?;
+        assert_eq!(
+            kept.json(),
+            &serde_json::json!({ "focus": "read", "role": "read" })
+        );
+        press_over_a_redraw(&driver, &format!("{row} [data-link-submit]"), &redraw).await?;
+        let remove = format!("{row} .hub-link [data-link-ask='remove']");
+        wait_for_displayed(&driver, &remove).await?;
+        let made = driver
+            .execute(
+                &format!("return {links}.querySelectorAll('.hub-link').length;"),
+                Vec::new(),
+            )
+            .await?;
+        assert_eq!(made.json(), 2, "the default passlink and the one just made");
+
+        // Remove it: the question, its safe answer, and the other one.
+        let safe = format!("{row} .hub-ask [data-link-keep]");
+        press_over_a_redraw(&driver, &remove, &redraw).await?;
+        press_over_a_redraw(&driver, &safe, &redraw).await?;
+        press_over_a_redraw(&driver, &remove, &redraw).await?;
+        let answer = format!("{row} .hub-ask [data-link-do]");
+        press_over_a_redraw(&driver, &answer, &redraw).await?;
+        wait_for_text_containing(
+            &driver,
+            "[data-hub-receipt]",
+            "removed a passlink from Pressed Space",
+        )
+        .await?;
+
+        // Reset the default one.
+        let reset = format!("{row} .hub-link [data-link-ask='reset']");
+        press_over_a_redraw(&driver, &reset, &redraw).await?;
+        press_over_a_redraw(&driver, &answer, &redraw).await?;
+        wait_for_text_containing(
+            &driver,
+            "[data-hub-receipt]",
+            "reset the default passlink of Pressed Space",
+        )
+        .await?;
+
+        // The row's members are drawn by another element, the same way.
+        click(&driver, &format!("{row} button[data-section=members]")).await?;
+        press_over_a_redraw(
+            &driver,
+            &format!("{row} [data-access=agents][aria-pressed=false]"),
+            &format!("document.querySelector(\"{row} space-access\").draw();"),
+        )
+        .await?;
+        wait_for_displayed(
+            &driver,
+            &format!("{row} [data-access=agents][aria-pressed=true]"),
+        )
+        .await?;
+
+        driver.quit().await?;
+        Ok(())
+    }
+
     /// Activation records the provider, and a space created after it
     /// attaches to that provider without the page naming one.
     ///

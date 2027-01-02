@@ -1,4 +1,4 @@
-(self) => {
+(self) => self.afterPress(() => {
   const esc = (text) => self.esc(text);
   const made = self.made();
   const items = (self._rows ?? []).map((row) => {
@@ -30,6 +30,11 @@
     : !rows.length ? ''
     : rows.some(row => row.kind === 'open' && !made.has(row.target)) ? 'Only legacy passlinks made in this tab can be copied.'
     : '';
+  // A redraw nobody here asked for leaves the focus where it was.
+  const at = self.ownerDocument?.activeElement;
+  const focused = !self._focus && at && at !== self && self.contains(at) && at.localName + [...at.attributes]
+    .filter(({ name }) => /^(name|value|data-link-.+|data-target)$/.test(name))
+    .map(({ name, value }) => `[${name}="${CSS.escape(value)}"]`).join('');
   self.innerHTML = `${items ? `<ul class="hub-links">${items}</ul>` : ''}`
     + (note ? `<p class="hub-note">${note}</p>` : '')
     + `<p class="hub-err" data-links-err role="alert">${esc(self._error ?? '')}</p>`
@@ -41,4 +46,5 @@
   self._entering = false;
   self._focus && self.querySelector(self._focus)?.focus();
   self._focus = null;
-}
+  focused && self.querySelector(focused)?.focus({ preventScroll: true });
+})
