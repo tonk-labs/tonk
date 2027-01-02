@@ -270,19 +270,19 @@ impl dialog_capability::Provider<tonk_schema::command::GrantAgentAccess>
     for crate::router::CommandEnv
 {
     async fn execute(&self, command: tonk_schema::command::GrantAgentAccess) -> Outcome {
-        grant_access(self, command.agent, command.space, &command.access.0).await
+        grant_access(self, command.agent, command.space, &command.access).await
     }
 }
 
 async fn grant_access(
     env: &crate::router::CommandEnv,
-    agent: tonk_schema::domain::command::invite_agent::Agent,
-    space: tonk_schema::domain::command::invite_agent::Space,
+    agent: dialog_corpus::Entity,
+    space: dialog_corpus::Entity,
     level: &str,
 ) -> Outcome {
     let (Ok(agent), Ok(space)) = (
-        agent.0.to_string().parse::<Did>(),
-        space.0.to_string().parse::<Did>(),
+        agent.to_string().parse::<Did>(),
+        space.to_string().parse::<Did>(),
     ) else {
         log!("space/invite-agent: the command names no agent or no space; skipping");
         return Err(Failure::new("the invitation names no agent or no space"));
@@ -309,7 +309,7 @@ impl dialog_capability::Provider<tonk_schema::command::InviteByEmail>
     for crate::router::CommandEnv
 {
     async fn execute(&self, command: tonk_schema::command::InviteByEmail) -> Outcome {
-        let Ok(space) = command.space.0.to_string().parse::<Did>() else {
+        let Ok(space) = command.space.to_string().parse::<Did>() else {
             log!("space/invite-email: the command names no space; skipping");
             return Err(Failure::new("the invitation names no space"));
         };
@@ -320,7 +320,7 @@ impl dialog_capability::Provider<tonk_schema::command::InviteByEmail>
                 "a space can only invite to itself, not to another space",
             ));
         }
-        if let Err(error) = invite_by_email(self.state(), command.email.0.trim(), &key).await {
+        if let Err(error) = invite_by_email(self.state(), command.email.trim(), &key).await {
             log!("space/invite-email '{key}' failed: {error}");
             return Err(Failure::new(format!(
                 "couldn't send the invitation: {error}"

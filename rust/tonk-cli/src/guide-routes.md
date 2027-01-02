@@ -1,229 +1,143 @@
-# Routes: pages at paths
+# Routes
 
-A **route** gives a page in a space its own path. It maps a path
-pattern to a **route model**: a concept whose `ui` view is the page.
-Opening `/space/<space>/notes` renders whatever route claims `/notes`.
+A route is a page and the path that opens it. The worker matches the path
+beneath the space root, writes what it found on the tab's site in the
+session, and draws the page for that tab.
 
-Without a route of your own, the standard library already answers
-three shapes (see `tonk help views`): `/<model>` for a directory,
-`/<entity>@<model>` for one entity, and `/<entity>@<model>!<facet>`.
-Write a route when a page deserves a plain path, or when the page is
-more than one model's view.
+## A notes index
 
-## A notes index and a note page
-
-This defines a `note`, a page at `/notes` listing every note, and a
-page at `/notes/<note>` showing one:
-
-```yaml tonk=eval
-concept!: &note
-  description: A short note
-  with:
-    title:
-      description: The note's title
-      the: xyz.example.note/title
-      as: text
-    body:
-      description: The note's text
-      the: xyz.example.note/body
-      as: text
-
-view!:
-  this: note
-  show:
-    ui: |
-      <article><h1>{title}</h1><p>{body}</p></article>
-    link: |
-      <p><a href="/notes/{this}">{title}</a></p>
-
-# The page at /notes. Its fields are read off the tab's site entity.
-concept!: &notes/index-page
-  this: id:notes/index-page
-  description: The notes index page
-  with:
-    repo:
-      description: The space repository, picked off the site entity
-      the: xyz.tonk.site/repo
-      as: text
-    branch:
-      description: The space branch, picked off the site entity
-      the: xyz.tonk.site/branch
-      as: text
-
-view!:
-  this: notes/index-page
-  show:
-    ui: |
-      <h1>Notes</h1>
-      <tonk-display with="{branch}@{repo}" model=note view=link></tonk-display>
-
-route!:
-  this: id:route/notes
-  path: "/notes"
-  concept: notes/index-page
-
-# The page at /notes/<note>. `{*entity}` captures the note's URI.
-concept!: &notes/note-page
-  this: id:notes/note-page
-  description: One note on its own page
-  with:
-    entity:
-      description: The note from the path, picked off the site entity
-      the: xyz.tonk.site/entity
-      as: entity
-    repo:
-      description: The space repository, picked off the site entity
-      the: xyz.tonk.site/repo
-      as: text
-    branch:
-      description: The space branch, picked off the site entity
-      the: xyz.tonk.site/branch
-      as: text
-
-view!:
-  this: notes/note-page
-  show:
-    ui: |
-      <p><a href="/notes">All notes</a></p>
-      <tonk-display with="{branch}@{repo}" entity={entity} model=note></tonk-display>
-
-route!:
-  this: id:route/note
-  path: "/notes/{*entity}"
-  concept: notes/note-page
-
-# A note to list.
-note!:
-  title: "First"
-  body: "Routes are data too."
+```clj
+(concept :page/path :the router.dialog/path :as any)
+(concept :route/path :the router.dialog/route :as any)
+(concept :note/title :the demo.note/title :as text)
+(assert (note:first :note/title "First note"))
+(assert (:notes/index :page/path* '[:notes]))
+(view/html (?tab :notes/index ?view)
+  (?tab :route/path [:notes])
+  (?note :note/title ?title)
+  (?view = [:main
+             [:h1 "Notes"]
+             [:ul ... (distinct [:li [:a {:href ["/notes/" ?note]} ?title]])]]))
 ```
 
-Read the routes back:
+A page is a view of the tab and a path that leads to it. The path is a list of
+what stands between the slashes. `:page/path*` says it of the page's name, and
+that is what the worker looks an address up in. `:route/path` says it of the
+tab that is open there, a condition of the view like the others. Write the
+same list in both. `?tab` is a variable, so its name is yours. The view reads
+titles from memory and puts the note's identity in the link.
 
-```yaml tonk=parse
-route:
-  this: ?route
-  path: ?path
-  concept: ?concept
+## A note page
+
+```clj
+(concept :page/path :the router.dialog/path :as any)
+(concept :route/path :the router.dialog/route :as any)
+(concept :note/title :the demo.note/title :as text)
+(assert (:notes/page :page/path* '[:notes (entity ?note)]))
+(view/html (?tab :notes/page ?view)
+  (?tab :route/path [:notes (entity ?note)])
+  (?note :note/title ?title)
+  (?view = [:article
+             [:h1 ?title]
+             [:a {:href "/notes"} "All notes"]]))
 ```
 
-Open `/space/<space>/notes`, then follow a link. The index lists every
-note through its `link` facet, whose link is an absolute path
-(`/notes/{this}`). The page resolves it inside the space, so
-`/notes/did:key:…` lands on `/space/<space>/notes/did:key:…` and the
-note page renders.
+Open `/space/<space>/notes/note:first` to test the host. `(entity ?note)`
+takes an entity, slashes included, since its name may hold them. If the page is empty, check
+the path, then the title on that exact note.
 
-## How a path becomes a page
+## The space and branch of a page
 
-1. The tab's path below `/space/<space>` is matched against the
-   space's `route` rows. The match picks a route and captures its
-   params.
-2. The worker stamps the tab's **site entity** (`tonk:site`, one per
-   tab, kept in the session overlay and never synced) with the matched
-   route model as its `concept`, and each captured param as an
-   `xyz.tonk.site/<name>` fact. It also stamps `xyz.tonk.site/repo`
-   and `xyz.tonk.site/branch`.
-3. The page renders `<tonk-display entity={site} model={concept}>`:
-   the route model resolves on the site entity and its `ui` facet
-   renders.
+```clj
+(concept :page/path :the router.dialog/path :as any)
+(concept :route/path :the router.dialog/route :as any)
+(concept :route/context :the xyz.tonk.page/context :as {:repository text :branch text})
+(assert (:notes/board :page/path* '[:board]))
+(view/html (?tab :notes/board ?view)
+  (?tab :route/path [:board])
+  (?tab :route/context {:repository ?repository :branch ?branch})
+  (?view = [:tonk-display {:with [?branch "@" ?repository] :model :demo.notes/board}]))
+```
 
-So a route model is an ordinary concept whose fields name site
-attributes. It may only **require** attributes the site carries for
-that route; a required field the site lacks fails to resolve and the
-page shows a concept mismatch. Put an optional one under `maybe:`.
+Give both to a nested display when its children need the branch.
 
-Pin every route model with `this:`, as above. A concept's identity
-comes from its fields alone, not its description, and most route
-models declare the same few site fields: two unpinned ones with the
-same fields are one concept, sharing one `ui` view, so one page would
-replace the other.
+## One page at several paths
 
-A navigation re-stamps the same site in place: the captured params of
-the old route are dropped, the new route's view renders, and the page
-does not reload.
+A page can have several paths. Where they show different things, write a page
+for each, all naming the same element.
 
-## Reference
+```clj
+(concept :page/path :the router.dialog/path :as any)
+(concept :route/path :the router.dialog/route :as any)
+(assert (:hub/account :page/path* '[:account]))
+(view/html (?tab :hub/account ?view)
+  (?tab :route/path [:account])
+  (?view = [:my-hub {:section "account"}]))
+(assert (:hub/settings :page/path* '[:settings]))
+(view/html (?tab :hub/settings ?view)
+  (?tab :route/path [:settings])
+  (?view = [:my-hub {:section "settings"}]))
+```
 
-### The `route` concept
+Where the markup is large, write it once as a view of the tab, and have each
+page read it:
 
-| Field | Attribute | Meaning |
-|-------|-----------|---------|
-| `path` | `xyz.tonk.route/path` | The path pattern, relative to the space |
-| `concept` | `xyz.tonk.route/concept` | The route model to render when it matches |
+```clj
+(concept :page/path :the router.dialog/path :as any)
+(concept :route/path :the router.dialog/route :as any)
+(view/html (?tab :hub/view ?view)
+  (?tab :route/path [?section])
+  (?view = [:section [:h1 ?section] [:p "All that is here."]]))
+(assert (:hub/account :page/path* '[:account]))
+(view/html (?tab :hub/account ?view)
+  (?tab :route/path [:account])
+  (?tab :hub/view {:html ?hub})
+  (?view = [:main ?hub]))
+(assert (:hub/settings :page/path* '[:settings]))
+(view/html (?tab :hub/settings ?view)
+  (?tab :route/path [:settings])
+  (?tab :hub/view {:html ?hub})
+  (?view = [:main ?hub]))
+```
 
-Give a route an explicit `this:` (`id:route/notes` above). Asserting
-again with the same `this:` replaces its `path` or `concept` in place;
-without it, an edited route is a second row on the same path, and the
-two tie.
+The page places what it reads in an element of its own.
 
-### Patterns
+## What is stored
 
-- Literal text matches itself: `/notes`.
-- `{name}` captures one path segment: it stops at `/`.
-- `{*name}` captures a span that may contain `/`, up to the next
-  literal or the end. Use it for entity URIs (`id:notes/first`) and
-  namespaced models (`tonk/person`).
-- Several params may share one segment, separated by literals:
-  `/{*entity}@{*model}!{*view}` is how the library's routes read
-  `alice@person!label`.
+```clj
+(concept :page/path :the router.dialog/path :as any)
+(concept :site/concept :the xyz.tonk.site/concept :as entity)
+(concept :route/at :the router.dialog/at :as any)
+(select (?page :page/path* ?path))
+(select (?site :site/concept ?page :in :session))
+(select (?site :route/at ?path :in :session))
+```
 
-A captured value is percent-decoded before it is stamped.
+A path is a fact of its page's name. The star adds one beside those the page
+has, and `retract` takes one back. The site has the page a tab opened and its path, with each variable's value in its place.
 
-### Params on the site
+## Path and navigation reference
 
-Each captured param lands on the site entity as
-`xyz.tonk.site/<name>`. A param named `entity` is stamped as an entity,
-so the route model declares it `as: entity`; every other param is
-stamped as text, so the model declares it `as: text`. Name the param
-that carries an entity URI `entity`.
-
-Besides params, a route model can pick these site fields:
-
-| Field | Attribute | Type |
-|-------|-----------|------|
-| path | `xyz.tonk.site/path` | text: the path below the space |
-| repo | `xyz.tonk.site/repo` | text: the space, for `with="{branch}@{repo}"` |
-| branch | `xyz.tonk.site/branch` | text: the branch name |
-| replica | `xyz.tonk.site/replica` | entity: this device's replica |
-| route | `xyz.tonk.site/route` | entity: the matched route row |
-
-### Precedence
-
-The most specific pattern wins, whatever order the routes were written
-in:
-
-1. A pattern without params beats one with `{name}`, which beats one
-   with `{*name}`.
-2. Among those, more literal text wins: `/notes/{*entity}` beats the
-   library's `/{*model}` for `/notes/id:a`.
-3. Then fewer params.
-
-So `/notes` claims that path from the library's `/{*model}` directory
-route, and `/<model>` keeps working for every other model.
-
-Two routes with the same pattern tie, and the router settles the tie
-by entity URI, not by intent. The library ships its routes
-(`/`, the directory, artifact and ad-hoc patterns) only for paths no
-route claims yet. A route the space writes for one of those paths
-stands beside the library's until the next library upgrade, which keeps
-the space's. Prefer a new path to taking over a library one; for the
-space's home page at `/`, use the home recipe in `tonk help views`.
-
-### Rendering and links
-
-- The route model's `ui` facet is the page. Pass
-  `with="{branch}@{repo}"` on the `<tonk-display>` elements it nests,
-  as above: elements that build worker URLs (uploads, media) need that
-  pair on their ancestors.
-- Write in-space links as absolute paths (`href="/notes/{this}"`). A
-  relative link resolves against the space's root rather than the
-  current page. `/join`, `/account` and `/inspector` are profile
-  pages: a link to them from a space page leaves the space, so
-  do not use them as space paths.
-- `tonk render` takes the `entity@model!facet` shorthand, not paths,
-  and does not consult routes. Check a route by opening its path.
-
----
-
-For the templates a route renders, see `tonk help views`. For the
-commands its pages dispatch, see `tonk help events`.
+- A keyword is itself. `?day` takes one part, never a slash:
+  `[:day ?day]` opens for `/day/1` and not for `/day/1/2`.
+- A bare variable is one part, and a variable with a type takes a whole value
+  of that type, slashes included for an entity or a text: `(entity ?note)`,
+  `(text ?name)`. So `(text ?day)` opens for `/1/2` where `?day` does not.
+- `... ?rest` takes the parts that are left as a list, none among them, as
+  in any list: `[:files ... ?rest]` opens for `/files` and `/files/a/b`.
+- `(option ?day)` at the end may be left out.
+- A text stands beside its neighbours as it is written, with no slash:
+  `[(entity ?item) "@" (text ?model)]` opens for
+  `/note:first@app/note`. Each variable takes up to the first occurrence of
+  the text after it, and the last one the rest: `/a:b@c@d` gives `a:b` and
+  `c@d`.
+- What a variable took is percent-decoded text, or an entity where it is
+  written `(entity ?note)`.
+- Fixed parts take precedence over `?day`, and that over what goes past
+  slashes. More fixed text makes `[:notes (entity ?note)]` more specific
+  than `[(text ?model)]`. Where two paths are the same, one the space wrote wins
+  over the library's, and then the one stored later.
+- The site is per tab. Navigation replaces the previous path.
+- Keep in-space links rooted at the space. The host reserves `/join`,
+  `/account` and `/inspector` for profile pages. Test navigation in the
+  browser. Rendering a model by name does not test route selection.

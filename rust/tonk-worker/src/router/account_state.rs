@@ -11,6 +11,8 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 
 use dialog_query::{Output as _, Query, Term};
+use dialog_reactor::Libraries as _;
+use dialog_reactor::trial::Asked;
 use dialog_remote_ucan::UcanAddress;
 use dialog_repository::{ConnectedReplica, Repository, SiteAddress, Upstream};
 use dialog_ucan_core::DelegationChain;
@@ -611,6 +613,30 @@ fn readable_account_head(
     })
 }
 
+/// Refuse an account an earlier release wrote, before anything here is changed
+/// for it, unless its person asked for its move ([`asks_for_account`]), which a
+/// trial has nobody do. Its head taken in, profile main would be of that
+/// release too, and the person could neither go on nor sign out.
+fn may_take_account(
+    tonk: &TonkState,
+    branch: &dialog_repository::Branch,
+    head: &dialog_repository::Revision,
+) -> Result<(), TonkWorkerError> {
+    let asked = Asked::of(branch);
+    dialog_reactor::trial::takes(&super::library::Shipped, &asked, head).map_err(|error| {
+        tonk.sync_queue.hold_earlier_account();
+        super::transact::reactor_to_error(error)
+    })
+}
+
+/// The error of a first contact that got no head from the account. Dialog
+/// refuses the head of a newer version of tonk where it's fetched, so that is
+/// where the account is held too.
+fn unreached_account(tonk: &TonkState, error: &tonk_account::RemoteError) -> TonkWorkerError {
+    tonk.sync_queue.hold_account_on(error);
+    TonkWorkerError::Internal(error.to_string())
+}
+
 /// Withdraw this device's own library installation ahead of a first
 /// contact with an account that has content, so the merge carries the
 /// device's own facts and not a second copy of the library. Best-effort:
@@ -639,16 +665,40 @@ async fn retract_library_before_first_contact(tonk: &TonkState) {
 /// release does not match and shows its model missing. Nothing to move is
 /// one root read; a failure is logged by the gate and the sweep goes on.
 async fn migrate_adopted_profile_head(tonk: &TonkState) {
-    let _ = super::query::migrate_while_opening(
-        tonk,
-        tonk.reactor
-            .profile_repository()
-            .branch(&tonk.active_branch),
-    )
-    .await;
+    // Logged where it fails, and tried again by the next sweep.
+    let _ = move_account(tonk).await;
+}
+
+/// Move the profile's branch where an earlier release left it, pulled first.
+/// A page that asks for the same is waited for.
+async fn move_account(tonk: &TonkState) -> Result<(), dialog_reactor::ReactorError> {
+    let profile = tonk.reactor.profile_repository();
+    let branch = profile.branch(&tonk.active_branch);
+    // The pull went by the handle, so the reactor doesn't know that the
+    // server answers again: a move that waited for it is due now.
+    if let Ok(session) = branch.acquire(&tonk.operator).await {
+        session.state.retry_migration();
+    }
+    super::query::migrate_while_opening(tonk, branch).await
+}
+
+/// Whether the account has to be moved, and its server asked first.
+pub(crate) async fn account_waits(tonk: &TonkState) -> bool {
+    let profile = tonk.reactor.profile_repository();
+    let branch = profile.branch(&tonk.active_branch);
+    matches!(branch.moves_with_server(&tonk.operator).await, Ok(true))
+}
+
+/// Move the account where that waits for its server, and nothing otherwise. A
+/// failure is logged by the gate, and what was asked for goes on without it.
+pub(crate) async fn move_waiting_account(tonk: &TonkState) {
+    if account_waits(tonk).await {
+        let _ = move_account(tonk).await;
+    }
 }
 
 async fn hydrate_untrusted(tonk: &TonkState) -> Result<(), TonkWorkerError> {
+    account_may_sync(tonk).await?;
     // Held from before the library is withdrawn until the pulled head
     // has been moved to this release's layout: every state between is
     // one no page should draw.
@@ -676,7 +726,42 @@ async fn hydrate_untrusted(tonk: &TonkState) -> Result<(), TonkWorkerError> {
         .schedule_poll(std::sync::Arc::clone(&session.state));
     session.state.settle(&tonk.operator).await;
     drop(held);
+    if asks_for_account(tonk, session.handle()) {
+        // The pages open on this device's own profile end, and each that
+        // opens again is told that the account has to be moved.
+        session.state.ask_person();
+        session.state.clear_subscribers();
+    }
     hydrated
+}
+
+/// Whether the account signed in to here waits for its person to have it
+/// moved: an earlier release wrote it, and nothing of it is here yet. `branch`
+/// is the one that follows it.
+pub(crate) fn asks_for_account(tonk: &TonkState, branch: &dialog_repository::Branch) -> bool {
+    dialog_reactor::trial::build() == dialog_reactor::trial::Build::Release
+        && tonk.sync_queue.is_account_earlier()
+        && !super::library::Shipped.converts(&Asked::of(branch))
+}
+
+/// Take in the account that [`asks_for_account`], and move it: its person
+/// asked for that.
+///
+/// # Errors
+///
+/// Where it was not taken in. The next sweep tries again.
+pub(crate) async fn take_asked_account(
+    tonk: &TonkState,
+    branch: &dialog_repository::Branch,
+) -> Result<(), TonkWorkerError> {
+    super::library::convert(branch);
+    tonk.sync_queue.admit_earlier_account();
+    match ensure_account_state(tonk).await {
+        AccountStateStatus::Ready => Ok(()),
+        _ => Err(TonkWorkerError::Internal(
+            "the account could not be fetched".to_owned(),
+        )),
+    }
 }
 
 /// The body of [`hydrate_untrusted`], run while it holds the profile
@@ -686,8 +771,8 @@ async fn take_over_account(
     session: &dialog_reactor::BranchSession,
 ) -> Result<(), TonkWorkerError> {
     // The branch follows the account's replica at the peer serving it.
-    let remote = match tonk_account::peer::upstream(session.handle()) {
-        Some(Upstream::Remote { remote, .. }) => remote,
+    let (remote, met) = match tonk_account::peer::upstream(session.handle()) {
+        Some(Upstream::Remote { remote, tree, .. }) => (remote, tree.is_some()),
         _ => {
             return Err(TonkWorkerError::Internal(
                 "the profile branch follows no account remote".to_string(),
@@ -704,10 +789,20 @@ async fn take_over_account(
     match probe_remote_main(&remote, &tonk.operator).await {
         Ok(RemotePresence::Present(head)) => {
             readable_account_head(tonk, &head)?;
+            may_take_account(tonk, session.handle(), &head)?;
+            let moves = head.format.await_migration();
+            if moves {
+                session.state.come_to(dialog_reactor::Step::Fetching);
+            }
             // The account has content, so it has a library: this
             // device's own installation must not ride the merge (see
             // `retract_local_profile_library`).
-            retract_library_before_first_contact(tonk).await;
+            // One that has synced with the account holds what both agreed on,
+            // as after the move of what an earlier release wrote. The pull
+            // brings nothing of that back.
+            if !met {
+                retract_library_before_first_contact(tonk).await;
+            }
             // Adopt the head and materialize the OPERATIONAL regions:
             // the entity/attribute/value indexes and the blob index.
             // That is every fact the branch holds — every delegation
@@ -722,6 +817,9 @@ async fn take_over_account(
                 .perform(&tonk.operator)
                 .await
                 .map_err(|error| {
+                    if moves {
+                        session.state.end_move();
+                    }
                     tonk.sync_queue.hold_account_on(&error);
                     TonkWorkerError::Internal(format!(
                         "failed to hydrate the account into profile main: {error}"
@@ -753,9 +851,12 @@ async fn take_over_account(
                 // in tonk-access-service's `account_remote` tests.
                 Ok(CreateGenesis::Loser(head)) => {
                     readable_account_head(tonk, &head)?;
+                    may_take_account(tonk, session.handle(), &head)?;
                     // Another device won the genesis race, and its
                     // content carries its library.
-                    retract_library_before_first_contact(tonk).await;
+                    if !met {
+                        retract_library_before_first_contact(tonk).await;
+                    }
                     session
                         .handle()
                         .pull(dialog_repository::Download::Everything)
@@ -770,10 +871,10 @@ async fn take_over_account(
                         })?;
                     migrate_adopted_profile_head(tonk).await;
                 }
-                Err(error) => return Err(TonkWorkerError::Internal(error.to_string())),
+                Err(error) => return Err(unreached_account(tonk, &error)),
             }
         }
-        Err(error) => return Err(TonkWorkerError::Internal(error.to_string())),
+        Err(error) => return Err(unreached_account(tonk, &error)),
     }
     // First contact can adopt the remote tree, including an obsolete grant
     // for this device that persist_root already removed locally. Restore the
@@ -818,6 +919,9 @@ async fn try_push_account_main(tonk: &TonkState) -> Result<(), PushRefused> {
         .acquire(&tonk.operator)
         .await
         .map_err(|error| PushRefused::Other(format!("account branch unavailable: {error}")))?;
+    if let Err(error) = account_may_sync(tonk).await {
+        return Err(PushRefused::Other(error.to_string()));
+    }
     let pushed = session.handle().push().perform(&tonk.operator).await;
     // Whether this push was served is the registration state, said by
     // the only party that knows. Nothing polls for it: an unactivated
@@ -917,6 +1021,15 @@ pub(crate) async fn pull_and_push_account_main(tonk: &TonkState) -> Result<Publi
         }
         Err(PushRefused::Other(error)) => return Err(format!("account push failed: {error}")),
     }
+    // The account may never have been looked at since this worker started.
+    if !super::library::Shipped.converts(&Asked::of(session.handle())) {
+        timing.next("look");
+        let heads = session.handle().fetch().perform(&tonk.operator).await;
+        let heads = heads.map_err(|error| format!("account fetch failed: {error}"))?;
+        for head in heads.iter().filter_map(|fetched| fetched.revision.as_ref()) {
+            may_take_account(tonk, session.handle(), head).map_err(|error| error.to_string())?;
+        }
+    }
     timing.next("pull");
     session
         .handle()
@@ -1013,7 +1126,7 @@ async fn observe_registration(
     // the whole fact; it is not being changed here. No recorded address
     // means no enrollment on this device, and nothing to complete — an
     // account still on its onboarding standin has no registration to
-    // observe, and `tonk:account/onboarding` is what represents it.
+    // observe, and `:account/onboarding` is what represents it.
     //
     // `account_registration` now reports a blank address as `None`, so
     // this guard sees the state it was always written for: it used to
@@ -1080,6 +1193,24 @@ pub(crate) async fn push_after_answer(app: crate::router::AppState) {
     }
 }
 
+/// Refuse to sync the account's branch by its handle where the reactor would
+/// ([`dialog_reactor::BranchReference::may_sync`]), and where the account is
+/// one this trial does not take in ([`may_take_account`]).
+async fn account_may_sync(tonk: &TonkState) -> Result<(), TonkWorkerError> {
+    let profile = tonk.reactor.profile_repository();
+    let account = profile.branch(&tonk.active_branch);
+    if tonk.sync_queue.is_account_earlier() {
+        let session = account.acquire(&tonk.operator).await;
+        let session = session.map_err(super::transact::reactor_to_error)?;
+        if !super::library::Shipped.converts(&Asked::of(session.handle())) {
+            let refusal = dialog_reactor::trial::refusal(dialog_reactor::trial::ASKING);
+            return Err(TonkWorkerError::Forbidden(refusal));
+        }
+    }
+    let may = account.may_sync(&tonk.operator).await;
+    may.map_err(super::transact::reactor_to_error)
+}
+
 async fn sync_ready(tonk: &TonkState, _key: &str, publish: Publish) -> Result<(), String> {
     let session = tonk
         .reactor
@@ -1088,6 +1219,15 @@ async fn sync_ready(tonk: &TonkState, _key: &str, publish: Publish) -> Result<()
         .acquire(&tonk.operator)
         .await
         .map_err(|error| format!("account branch unavailable: {error}"))?;
+    account_may_sync(tonk)
+        .await
+        .map_err(|error| error.to_string())?;
+    // What an earlier release left is moved before this pull, not beside it:
+    // a page that opens asks for the move too, and a pull that brings the
+    // earlier head to a branch just moved has all of it moved again.
+    if let Err(error @ dialog_reactor::ReactorError::Waits { .. }) = move_account(tonk).await {
+        return Err(format!("account pull failed: {error}"));
+    }
     // Adopt the upstream head and materialize the OPERATIONAL regions.
     //
     // `Download::Everything` walked every block the revision references,
@@ -1244,6 +1384,12 @@ async fn sweep_account_state(
             _ => AccountStateStatus::Unhydrated,
         };
         return (status, Ok(()));
+    }
+
+    // Said again to a page opened since. Nothing of the account is here.
+    if tonk.sync_queue.is_account_earlier() {
+        super::navigate::notify_earlier_account();
+        return (AccountStateStatus::Unhydrated, Ok(()));
     }
 
     match trusted_marker(tonk).await {
@@ -1511,6 +1657,10 @@ pub(crate) async fn passkey_facts(tonk: &TonkState) -> Option<tonk_worker_api::P
 /// cannot reach the account keeps whatever authority it already holds.
 /// Returns whether it adopted, and logs every reason it did not.
 pub(crate) async fn adopt_account_access(tonk: &TonkState) -> bool {
+    if let Err(error) = account_may_sync(tonk).await {
+        log!("the account is not adopted: {error}");
+        return false;
+    }
     let Ok(root) = super::identity::local_root(tonk).await else {
         return false;
     };
@@ -2573,6 +2723,24 @@ pub(crate) mod tests {
         linked_account_state(passkey, true).await
     }
 
+    /// A branch that has synced with its account keeps the library both hold
+    /// when the account is taken over again, as the first sweep does after
+    /// the move of what an earlier release wrote. Withdrawn, it would be gone
+    /// until the sweep installs it anew: the pull brings nothing back.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[dialog_common::test]
+    async fn it_keeps_the_library_of_an_account_it_has_synced_with() {
+        let (tonk, service, _root, _remote) = ready_account_state(None).await;
+        let (_, swept) = ensure_account_state_swept(&tonk).await;
+        swept.expect("the account has the library");
+
+        let taken = hydrate_untrusted(&tonk).await;
+        taken.expect("the account is taken over again");
+        let held = super::super::repository::retract_local_profile_library(&tonk).await;
+        assert_ne!(held.expect("it reads").installations, 0);
+        service.stop().await.unwrap();
+    }
+
     /// [`ready_account_state`] against an access service started with
     /// `settings`.
     #[cfg(not(target_arch = "wasm32"))]
@@ -2701,7 +2869,7 @@ pub(crate) mod tests {
             .await
             .unwrap();
         let session = crate::session::open(&profile).await.unwrap();
-        let reactor = crate::Reactor::new(profile.credential().clone());
+        let reactor = crate::reactor_for(profile.credential().clone());
         let state = TonkState::from_parts(
             session.operator,
             session.expires_at,
@@ -3247,9 +3415,8 @@ pub(crate) mod tests {
                                 .parse()
                                 .expect("a valid entity"),
                             is: Value::UnsignedInt(round),
-                            cause: None,
                         },
-                        dialog_corpus::Pick::All,
+                        dialog_corpus::Cardinality::Many,
                     ))
                     .collect(),
                 )
@@ -3330,9 +3497,8 @@ pub(crate) mod tests {
                         the: "test/fact".parse().expect("a valid attribute"),
                         of: format!("test:{n}").parse().expect("a valid entity"),
                         is: Value::UnsignedInt(n),
-                        cause: None,
                     },
-                    dialog_corpus::Pick::All,
+                    dialog_corpus::Cardinality::Many,
                 )
             })
             .collect();
@@ -4483,6 +4649,224 @@ pub(crate) mod tests {
         );
     }
 
+    /// A trial leaves an account of an earlier release.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[dialog_common::test]
+    async fn a_trial_leaves_an_account_of_an_earlier_release() {
+        leaves_an_earlier_account(dialog_reactor::trial::Build::Trial).await;
+    }
+
+    /// A release leaves it until its person asks, and takes it in then.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[dialog_common::test]
+    async fn a_release_asks_before_it_takes_an_account_of_an_earlier_release() {
+        leaves_an_earlier_account(dialog_reactor::trial::Build::Release).await;
+    }
+
+    /// Nothing is taken in of an account an earlier release wrote: this
+    /// device's own profile stands, so its worker starts again, and nothing is
+    /// pushed there, neither by a sweep nor on the way out.
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn leaves_an_earlier_account(build: dialog_reactor::trial::Build) {
+        use dialog_query::{Output as _, Query, Term};
+        use dialog_reactor::trial::{Build, helpers::as_of};
+        use tonk_schema::{ProfileName, prelude::DidExt as _};
+
+        let _build = as_of(build);
+        let (first, service, root, remote) = ready_account_state(None).await;
+        let profile = first.reactor.profile_repository();
+        let branch = profile.branch(&first.active_branch);
+        let account = branch.acquire(&first.operator).await.unwrap();
+        let name = ProfileName::new(first.profile.did().this(), "there".to_string());
+        let named = profile.branch(&first.active_branch).transaction();
+        let named = named.assert(name).commit().perform(&first.operator).await;
+        named.expect("the first device writes to the account");
+        let (_, swept) = ensure_account_state_swept(&first).await;
+        swept.expect("the first device publishes the account");
+        let upstream = open_upstream(&first, account.handle()).await;
+        let head = upstream.fetch().perform(&first.operator).await.unwrap();
+        let mut head = head.expect("the account has a head");
+        head.format = dialog_capability::identity::Fields::at_level(0);
+        head.signature = dialog_effects::authority::Attest::new(head.payload())
+            .perform(&first.operator)
+            .await
+            .unwrap();
+        // Dialog publishes no such head itself.
+        let connection = upstream.repository().connection(&first.operator);
+        let publish = upstream.upstream().publish(head);
+        publish.perform(&connection).await.unwrap();
+        let stored = service.address.stored().await.unwrap();
+
+        // Signing out before anything has looked at the account: this device
+        // doesn't follow it yet.
+        let left = device_on(&root, &remote, None).await;
+        let refused = pull_and_push_account_main(&left).await.unwrap_err();
+        assert!(refused.contains("has no upstream"), "{refused}");
+        assert_eq!(service.address.stored().await.unwrap(), stored);
+
+        let second = device_on(&root, &remote, None).await;
+        let main = second
+            .reactor
+            .profile_repository()
+            .branch(&second.active_branch)
+            .acquire(&second.operator)
+            .await
+            .unwrap();
+        let installed = async || {
+            let installed = dialog_reactor::installs::installed(main.handle(), &second.operator);
+            let installed = installed.await.expect("its installs");
+            let seeds = installed.iter().map(|one| one.seed.to_string());
+            seeds.collect::<Vec<_>>()
+        };
+        let library = installed().await;
+        assert!(!library.is_empty(), "this device has its own library");
+        // The first look links the account here, and the next changes nothing.
+        let mut linked = None;
+        for _ in 0..2 {
+            assert_eq!(
+                ensure_account_state(&second).await,
+                AccountStateStatus::Unhydrated
+            );
+            assert!(second.sync_queue.is_account_earlier());
+            assert!(!second.sync_queue.is_account_held(), "no update helps");
+            let now = main.handle().revision();
+            assert_eq!(linked.get_or_insert_with(|| now.clone()), &now);
+            let every = Query::<ProfileName> {
+                this: Term::var("this"),
+                name: Term::var("name"),
+            };
+            let query = main.handle().query();
+            let names = query.select(every).perform(&second.operator);
+            let names = names.try_vec().await.unwrap();
+            assert!(names.iter().all(|name| name.name.0 != "there"), "{names:?}");
+            assert_eq!(installed().await, library, "nothing was withdrawn");
+            assert!(!adopt_account_access(&second).await);
+            for refused in [
+                push_account_main(&second).await.unwrap_err(),
+                pull_and_push_account_main(&second).await.unwrap_err(),
+            ] {
+                assert!(refused.contains("an earlier tonk wrote this"), "{refused}");
+            }
+        }
+        let pending = main.handle().needs_migration(&second.operator).await;
+        assert!(!pending.unwrap(), "the worker starts on it again");
+        assert_eq!(service.address.stored().await.unwrap(), stored);
+
+        let asks = super::asks_for_account(&second, main.handle());
+        assert_eq!(asks, build == Build::Release);
+        if !asks {
+            return;
+        }
+        let taken = super::take_asked_account(&second, main.handle()).await;
+        taken.expect("its person asked for it");
+        assert!(!super::asks_for_account(&second, main.handle()));
+        let every = Query::<ProfileName> {
+            this: Term::var("this"),
+            name: Term::var("name"),
+        };
+        let query = main.handle().query();
+        let names = query.select(every).perform(&second.operator);
+        let names = names.try_vec().await.unwrap();
+        assert!(names.iter().any(|name| name.name.0 == "there"), "{names:?}");
+    }
+
+    /// Two devices of an account that an earlier release left move it once: the
+    /// one that comes second takes what the first sent. So what a person takes
+    /// back on the first after that is gone on both (dialog-db#2657).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[dialog_common::test]
+    async fn it_moves_an_account_once_for_two_devices() {
+        use dialog_query::{Output as _, Query, Term};
+        use tonk_schema::{ProfileName, prelude::DidExt as _};
+
+        let (first, service, root, remote) = ready_account_state(None).await;
+        let name = ProfileName::new(first.profile.did().this(), "there".to_string());
+        let account = |tonk: &TonkState| {
+            let tonk = tonk.clone();
+            async move {
+                let profile = tonk.reactor.profile_repository();
+                let branch = profile.branch(&tonk.active_branch);
+                branch.acquire(&tonk.operator).await.expect("it opens")
+            }
+        };
+        ensure_account_state_swept(&first).await.1.expect("sent");
+        let second = device_on(&root, &remote, None).await;
+        ensure_account_state_swept(&second).await.1.expect("joined");
+        ensure_account_state_swept(&first).await.1.expect("level");
+        // The first writes last: it signs the head again below.
+        let profile = first.reactor.profile_repository();
+        let write = profile.branch(&first.active_branch).transaction();
+        let write = write.assert(name.clone()).commit().perform(&first.operator);
+        write.await.expect("the first device writes to the account");
+        // Without what says that it is of this release: with that it would be
+        // laid out anew alone, and nothing sent.
+        let (here, there) = (account(&first).await, account(&second).await);
+        let disowned = tonk_migration::helpers::disown(here.handle(), &first.operator);
+        disowned.await.expect("nothing says which release wrote it");
+        push_account_main(&first).await.expect("sent");
+        let pull = there.handle().pull(dialog_repository::Download::Everything);
+        pull.perform(&second.operator).await.expect("pulled");
+        let disowned = tonk_migration::helpers::disown(there.handle(), &second.operator);
+        disowned.await.expect("nor on the second");
+        let head = here.handle().revision().expect("a head");
+        assert_eq!(there.handle().revision().as_ref(), Some(&head));
+
+        // As an earlier release left it, on the server and on both.
+        let upstream = open_upstream(&first, here.handle()).await;
+        let mut head = upstream
+            .fetch()
+            .perform(&first.operator)
+            .await
+            .unwrap()
+            .expect("the account has a head");
+        head.format = dialog_capability::identity::Fields::at_level(0);
+        head.signature = dialog_effects::authority::Attest::new(head.payload())
+            .perform(&first.operator)
+            .await
+            .unwrap();
+        let connection = upstream.repository().connection(&first.operator);
+        let publish = upstream.upstream().publish(head.clone());
+        publish.perform(&connection).await.unwrap();
+        for (tonk, session) in [(&first, &here), (&second, &there)] {
+            let reset = session.handle().reset(head.clone());
+            reset.perform(&tonk.operator).await.unwrap();
+            let earlier = session.handle().needs_migration(&tonk.operator).await;
+            assert!(earlier.unwrap(), "an earlier release wrote it");
+        }
+
+        let opens = async |tonk: &TonkState| {
+            let branch = tonk.reactor.profile_repository();
+            let branch = branch.branch(&tonk.active_branch);
+            crate::router::query::migrate_while_opening(tonk, branch).await
+        };
+        for session in [&here, &there] {
+            crate::router::library::convert(session.handle());
+        }
+        opens(&first).await.expect("the first moves it");
+        let moved = here.handle().revision();
+        assert_ne!(moved.as_ref(), Some(&head));
+        let sent = upstream.fetch().perform(&first.operator).await.unwrap();
+        assert_eq!(sent, moved, "the server has the move as the device has it");
+        let write = profile.branch(&first.active_branch).transaction();
+        let write = write.retract(name).commit().perform(&first.operator);
+        write.await.expect("the first device takes it back");
+        push_account_main(&first).await.expect("sent");
+
+        opens(&second).await.expect("the second takes it");
+        assert_eq!(there.handle().revision(), here.handle().revision());
+        for (tonk, session) in [(&first, &here), (&second, &there)] {
+            let every = Query::<ProfileName> {
+                this: Term::var("this"),
+                name: Term::var("name"),
+            };
+            let query = session.handle().query();
+            let names = query.select(every).perform(&tonk.operator);
+            let names = names.try_vec().await.unwrap();
+            assert!(names.iter().all(|name| name.name.0 != "there"), "{names:?}");
+        }
+        service.stop().await.unwrap();
+    }
+
     /// A push does not replace a head this version cannot read.
     #[cfg(not(target_arch = "wasm32"))]
     #[dialog_common::test]
@@ -4519,32 +4903,38 @@ pub(crate) mod tests {
         // The sweep leaves a held account alone, so it has nothing to retry.
         let _ = ensure_account_state_swept(&home).await;
 
-        let upstream = open_upstream(&home, account.handle())
-            .await
-            .fetch()
-            .perform(&home.operator)
-            .await
-            .unwrap();
-        assert_eq!(upstream, Some(moved), "the newer head stands");
+        let upstream = open_upstream(&home, account.handle()).await;
+        let stands = upstream.fetch().perform(&home.operator).await;
+        let level = moved.format.level().unwrap();
+        assert!(
+            matches!(
+                stands,
+                Err(dialog_repository::FetchRemoteBranchError::Fact(
+                    dialog_corpus::DialogCorpusError::NewerFormat { level: found, .. }
+                )) if found == level
+            ),
+            "the newer head stands: {stands:?}"
+        );
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn stale_profile_library() -> String {
-        const CURRENT: &str = include_str!("../../../tonk-core/assets/library/profile.yaml");
-        let marker = "<hub-collection class=\"hub-rows\" with=\"main@profile:tonk\"\n          data-spaces-view aria-label=\"spaces\">";
-        let stale = format!("{marker}\n          <div class=\"sempty\">no spaces yet</div>");
-        let historical = CURRENT.replacen(marker, &stale, 1);
-        assert_ne!(historical, CURRENT, "the historical fixture must differ");
-        historical
+    /// The profile's library as an earlier release had it: with more in it.
+    async fn stale_profile_library() -> String {
+        let current = crate::router::library::document(crate::router::library::PROFILE);
+        let more = "(concept :demo/stale :the xyz.test/stale :as text)";
+        format!("{}\n{more}\n", current.await.unwrap())
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[dialog_common::test]
     async fn profile_library_reconciles_during_initial_account_hydration() {
         let (state, service, _root, _remote) = linked_account_state(None, false).await;
-        crate::router::repository::reconcile_profile_library_from(&state, stale_profile_library())
-            .await
-            .expect("the historical profile installs");
+        crate::router::repository::reconcile_profile_library_from(
+            &state,
+            stale_profile_library().await,
+        )
+        .await
+        .expect("the historical profile installs");
 
         service
             .address
@@ -4583,7 +4973,7 @@ pub(crate) mod tests {
         };
 
         let (state, service, _root, _remote) = linked_account_state(None, false).await;
-        reconcile_profile_library_from(&state, stale_profile_library())
+        reconcile_profile_library_from(&state, stale_profile_library().await)
             .await
             .expect("the historical profile installs");
 
@@ -4629,8 +5019,6 @@ pub(crate) mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[dialog_common::test]
     async fn a_first_contact_never_sends_profile_main_without_its_library() {
-        use dialog_query::ConceptQuery;
-
         // The first device publishes the account, its library included.
         let (first, service, root, remote) = ready_account_state(None).await;
         let (status, swept) = ensure_account_state_swept(&first).await;
@@ -4639,14 +5027,24 @@ pub(crate) mod tests {
 
         // The second has its own library and has never seen the account.
         let second = device_on(&root, &remote, None).await;
+        let paths = serde_json::json!({
+            "predicate": { "with": {
+                "path": { "the": "router.dialog/path", "cardinality": "many" }
+            } },
+            "terms": {
+                "this": { "?": { "name": "this" } },
+                "path": { "?": { "name": "path" } }
+            }
+        });
+        let paths: tonk_schema::query::Query = serde_json::from_value(paths).unwrap();
         let mut routes = second
             .reactor
             .profile_repository()
             .branch(&second.active_branch)
-            .subscribe(ConceptQuery::from(Query::<tonk_schema::Route>::default()))
+            .subscribe(paths.into_concept_query().unwrap())
             .perform(&second.operator)
             .await
-            .expect("a page reads the route table");
+            .expect("a page reads the paths");
         second.reactor.run_scheduled_polls(&second.operator).await;
 
         let mut held: Vec<serde_json::Value> = Vec::new();
@@ -4667,11 +5065,11 @@ pub(crate) mod tests {
                 other => panic!("an unexpected frame {other:?}: {frame}"),
             }
             frames += 1;
-            let home = held.iter().any(|row| row["fields"]["path"] == "/");
+            let home = held.iter().any(|row| row["this"] == "tonk/hub:");
             assert!(
                 home,
-                "frame {frames} left profile main without its home route \
-                 ({} routes): {frame}",
+                "frame {frames} left profile main without its home page \
+                 ({} paths): {frame}",
                 held.len()
             );
         };
@@ -4733,9 +5131,12 @@ pub(crate) mod tests {
         );
         let ready = require_ready_account_state(&state).await.unwrap();
 
-        crate::router::repository::reconcile_profile_library_from(&state, stale_profile_library())
-            .await
-            .expect("the historical profile installs");
+        crate::router::repository::reconcile_profile_library_from(
+            &state,
+            stale_profile_library().await,
+        )
+        .await
+        .expect("the historical profile installs");
         push_account_main(&state)
             .await
             .expect("the stale account head publishes");

@@ -180,10 +180,9 @@ async fn it_dispatches_an_inlined_rename_claim_and_reverts_the_chip_immediately(
         .borrow()
         .clone()
         .expect("window.tonk.transact must be called on commit");
-    // The descriptor rides WITH the claim — nothing seeded is consulted.
     assert!(
-        json.contains("xyz.tonk.rename-repository/space"),
-        "claim must inline the rename-repository descriptor: {json}"
+        json.contains(":tonk/rename-repository"),
+        "the bar sends the rename command: {json}"
     );
     assert!(
         json.contains(SPACE),

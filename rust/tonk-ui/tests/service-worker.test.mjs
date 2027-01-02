@@ -106,7 +106,8 @@ async function loadServiceWorker({ fetchImpl, registration } = {}) {
 }
 
 /** Install globals the SW module reads at evaluation time. */
-function withGlobals({ fetchImpl, registration, BroadcastChannelImpl } = {}) {
+/// `httpCache`, by path, is what the page's own requests left in the browser.
+function withGlobals({ fetchImpl, registration, BroadcastChannelImpl, httpCache = {} } = {}) {
   const caches = new FakeCacheStorage();
   const listeners = new Map();
   const self = {
@@ -119,7 +120,14 @@ function withGlobals({ fetchImpl, registration, BroadcastChannelImpl } = {}) {
   };
   globalThis.self = self;
   globalThis.caches = caches;
-  globalThis.fetch = fetchImpl ?? (async () => new Response("", { status: 404 }));
+  const network = fetchImpl ?? (async () => new Response("", { status: 404 }));
+  globalThis.fetch = async (input, init) => {
+    if (init?.cache !== "only-if-cached") return network(input, init);
+    assert.equal(init.mode, "same-origin", "a browser refuses any other mode");
+    const kept = httpCache[new URL(input).pathname];
+    if (kept === undefined) throw new TypeError("Failed to fetch");
+    return new Response(kept);
+  };
   globalThis.BroadcastChannel = BroadcastChannelImpl ?? class {
     postMessage() {}
     close() {}
@@ -148,6 +156,7 @@ async function loadWith({
   assetManifestHash = "dev",
   assetPaths = ["/", "/ui-abc.js"],
   activateSource = "async () => ({})",
+  initSource = "async () => {}",
   navigationNetworkMs = null,
   exports = [],
 }) {
@@ -171,7 +180,7 @@ async function loadWith({
     )
     .replace(
       /^import init, \{ activate \} from "\.\/worker\.js";$/m,
-      `const init = async () => {}; const activate = ${activateSource};`,
+      `const init = ${initSource}; const activate = ${activateSource};`,
     );
   const withExports =
     body +
@@ -179,6 +188,25 @@ async function loadWith({
   return import(
     "data:text/javascript;base64," + Buffer.from(withExports).toString("base64")
   );
+}
+
+/**
+ * An `init` for `loadWith` that stands in for the wasm glue: it starts from
+ * `sound` and nothing else, as compiling does, and records what it was given.
+ */
+function wasmGlue(sound) {
+  const given = [];
+  globalThis.__initWasm = async ({ module_or_path }) => {
+    const response = module_or_path instanceof Response;
+    const bytes = new Uint8Array(
+      response ? await module_or_path.arrayBuffer() : module_or_path,
+    );
+    given.push({ response, bytes });
+    if (Buffer.compare(bytes, sound) !== 0) {
+      throw new WebAssembly.CompileError("unexpected end of the wasm");
+    }
+  };
+  return { given, initSource: "(options) => globalThis.__initWasm(options)" };
 }
 
 async function sha256Hex(bytes) {
@@ -299,8 +327,8 @@ describe("shell cache eligibility", () => {
     const { module } = await loadServiceWorker();
     assert.equal(
       module.isShellCacheable(
-        req("https://tonk.test/library/core.yaml", { cache: "no-store" }),
-        "/library/core.yaml",
+        req("https://tonk.test/library/core.clj", { cache: "no-store" }),
+        "/library/core.clj",
       ),
       false,
     );
@@ -460,6 +488,53 @@ describe("exact fetch routing", () => {
     const api = fetchEvent(new Request("https://tonk.test/api/profile"));
     self.onfetch(api.event);
     assert.equal((await api.response()).status, 503);
+  });
+
+  test("a trial that found an earlier Tonk's profile says so, and not that it failed", async () => {
+    const { self } = withGlobals();
+    const mod = await loadWith({
+      buildId: "published-build",
+      wasmHash: "dev",
+      assetPaths: ["/"],
+      exports: ["workerHealth", "TRIAL_REFUSAL"],
+    });
+    const rust = readFileSync(join(HERE, "..", "..", "dialog-reactor", "src", "trial.rs"), "utf8");
+    assert.ok(rust.includes(mod.TRIAL_REFUSAL), "the worker's refusal is told by its words");
+    const shown = async (error) => {
+      mod.workerHealth.state = "failed";
+      mod.workerHealth.error = error;
+      const visit = fetchEvent({ method: "GET", mode: "navigate", url: "https://tonk.test/" }, "top-level");
+      self.onfetch(visit.event);
+      return (await visit.response()).text();
+    };
+    const trial = await shown(`Failed to initialize the worker: an earlier tonk wrote this, and ${mod.TRIAL_REFUSAL}`);
+    assert.match(trial, /This is a trial version of Tonk/);
+    assert.match(trial, /Nothing was changed/);
+    assert.doesNotMatch(trial, /failed to start/);
+    assert.match(await shown("broken wasm"), /Tonk failed to start/);
+  });
+
+  test("a trial says what it found at each load, also when the network is away", async () => {
+    const { self } = withGlobals({
+      fetchImpl: async () => new Response(new Uint8Array([0])),
+    });
+    const mod = await loadWith({
+      buildId: "published-build",
+      wasmHash: "dev",
+      assetPaths: ["/"],
+      activateSource:
+        'async () => { throw new Error("an earlier tonk wrote this, and this build is a trial"); }',
+      exports: ["workerHealth", "activateWorker"],
+    });
+    await assert.rejects(() => mod.activateWorker(), /this build is a trial/);
+    globalThis.fetch = async () => { throw new TypeError("the network is away"); };
+    for (let load = 0; load < 3; load += 1) {
+      mod.workerHealth.lastAttemptAt = 0; // past the holdoff
+      const visit = fetchEvent({ method: "GET", mode: "navigate", url: "https://tonk.test/" }, "top-level");
+      self.onfetch(visit.event);
+      assert.match(await (await visit.response()).text(), /This is a trial version of Tonk/);
+    }
+    assert.equal(mod.workerHealth.attempts, 1);
   });
 
   test("delegates live edge routes instead of turning them into retained-cache 503s", async () => {
@@ -829,6 +904,127 @@ describe("immutable generation install", () => {
     );
   });
 
+  test("a successor replacing an unadopted first-install incumbent pins only its worker runtime", async () => {
+    const buildId = "2222222222222222";
+    const priorBuild = "1111111111111111";
+    const wasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 9, 8, 7]);
+    const wasmHash = (await sha256Hex(wasm)).slice(0, 16);
+    const fetches = [];
+    const { self, caches } = withGlobals({
+      registration: { active: {}, waiting: null, installing: {}, addEventListener() {} },
+      fetchImpl: async (input) => {
+        const path = new URL(typeof input === "string" ? input : input.url).pathname;
+        fetches.push(path);
+        throw new Error(`unexpected network fetch during bootstrap replacement: ${path}`);
+      },
+    });
+    const priorRuntime = await caches.open(`TONK_RUNTIME_${priorBuild}`);
+    await priorRuntime.put("https://tonk.test/worker_bg.wasm", new Response(wasm, { status: 200 }));
+    // Downloads that do not include the page cannot open it offline.
+    await caches.open(`TONK_DOWNLOAD_${priorBuild}_${"a".repeat(64)}`);
+    let activationRequests = 0;
+    self.skipWaiting = async () => { activationRequests += 1; };
+    const mod = await loadWith({
+      buildId,
+      wasmHash,
+      exports: ["RUNTIME_CACHE", "SHELL_CACHE", "WORKER_WASM_URL"],
+    });
+
+    let install;
+    self.oninstall({ waitUntil: (promise) => { install = promise; } });
+    await install;
+
+    assert.equal(activationRequests, 1);
+    assert.deepEqual(fetches, []);
+    const runtime = await caches.open(mod.RUNTIME_CACHE);
+    assert.deepEqual(
+      new Uint8Array(await (await runtime.match(mod.WORKER_WASM_URL)).arrayBuffer()),
+      wasm,
+    );
+    assert.equal((await caches.keys()).includes(mod.SHELL_CACHE), false);
+  });
+
+  test("a successor replacing an incumbent with a shell cache still installs the full offline graph", async () => {
+    const buildId = "2222222222222222";
+    const priorBuild = "1111111111111111";
+    const wasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 4, 5, 6]);
+    const wasmHash = (await sha256Hex(wasm)).slice(0, 16);
+    const shellBody = "successor shell";
+    const manifestText = JSON.stringify({
+      version: 1,
+      build: buildId,
+      assets: { "/": await sha256Hex(utf8(shellBody)) },
+    });
+    const manifestHash = await sha256Hex(utf8(manifestText));
+    const { self, caches } = withGlobals({
+      registration: { active: {}, waiting: null, installing: {}, addEventListener() {} },
+      fetchImpl: async (input) => {
+        const path = new URL(typeof input === "string" ? input : input.url).pathname;
+        if (path === "/worker_bg.wasm") return new Response(wasm, { status: 200 });
+        if (path === "/asset-manifest.json") return new Response(manifestText, { status: 200 });
+        if (path === "/") return new Response(shellBody, { status: 200 });
+        return new Response("", { status: 404 });
+      },
+    });
+    await caches.open(`TONK_RUNTIME_${priorBuild}`);
+    await caches.open(`TONK_SHELL_${priorBuild}`);
+    const mod = await loadWith({
+      buildId,
+      wasmHash,
+      assetManifestHash: manifestHash,
+      assetPaths: ["/"],
+      exports: ["SHELL_CACHE", "GENERATION_CACHE"],
+    });
+
+    let install;
+    self.oninstall({ waitUntil: (promise) => { install = promise; } });
+    await install;
+
+    assert.equal(await (await caches.match("/", { cacheName: mod.SHELL_CACHE })).text(), shellBody);
+    assert.ok((await caches.keys()).includes(mod.GENERATION_CACHE));
+  });
+
+  test("a successor replacing an unadopted incumbent that holds its page installs the full offline graph", async () => {
+    const buildId = "2222222222222222";
+    const priorBuild = "1111111111111111";
+    const wasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 4, 5, 6]);
+    const wasmHash = (await sha256Hex(wasm)).slice(0, 16);
+    const shellBody = "successor shell";
+    const manifestText = JSON.stringify({
+      version: 1,
+      build: buildId,
+      assets: { "/": await sha256Hex(utf8(shellBody)) },
+    });
+    const manifestHash = await sha256Hex(utf8(manifestText));
+    const { self, caches } = withGlobals({
+      registration: { active: {}, waiting: null, installing: {}, addEventListener() {} },
+      fetchImpl: async (input) => {
+        const path = new URL(typeof input === "string" ? input : input.url).pathname;
+        if (path === "/worker_bg.wasm") return new Response(wasm, { status: 200 });
+        if (path === "/asset-manifest.json") return new Response(manifestText, { status: 200 });
+        if (path === "/") return new Response(shellBody, { status: 200 });
+        return new Response("", { status: 404 });
+      },
+    });
+    await caches.open(`TONK_RUNTIME_${priorBuild}`);
+    const priorDownloads = await caches.open(`TONK_DOWNLOAD_${priorBuild}_${"a".repeat(64)}`);
+    await priorDownloads.put("/", new Response("incumbent shell", { status: 200 }));
+    const mod = await loadWith({
+      buildId,
+      wasmHash,
+      assetManifestHash: manifestHash,
+      assetPaths: ["/"],
+      exports: ["SHELL_CACHE", "GENERATION_CACHE"],
+    });
+
+    let install;
+    self.oninstall({ waitUntil: (promise) => { install = promise; } });
+    await install;
+
+    assert.equal(await (await caches.match("/", { cacheName: mod.SHELL_CACHE })).text(), shellBody);
+    assert.ok((await caches.keys()).includes(mod.GENERATION_CACHE));
+  });
+
   test("a first install refuses an incompatible worker runtime", async () => {
     const { self, caches } = withGlobals({
       registration: { active: null, waiting: null, installing: {}, addEventListener() {} },
@@ -1084,6 +1280,7 @@ describe("immutable generation install", () => {
           : new Response(body, { status: 200 });
       },
     });
+    const glue = wasmGlue(wasm);
     let activationRequests = 0;
     self.skipWaiting = async () => {
       activationRequests += 1;
@@ -1102,8 +1299,9 @@ describe("immutable generation install", () => {
         "WORKER_CACHE",
         "WORKER_WASM_URL",
         "serveAsset",
-        "workerWasmModule",
+        "activateWorker",
       ],
+      initSource: glue.initSource,
     });
 
     let install;
@@ -1139,11 +1337,12 @@ describe("immutable generation install", () => {
     assert.ok(fetches.length >= resources.size + 2);
     assert.ok(
       fetches.every(({ cache }) => cache === "no-store"),
-      "installation must not accept bytes from the incidental HTTP cache",
+      "installation must ask the network past every HTTP cache",
     );
 
     globalThis.fetch = async () => { throw new TypeError("offline"); };
-    assert.deepEqual(new Uint8Array(await mod.workerWasmModule()), wasm);
+    await mod.activateWorker();
+    assert.deepEqual(glue.given, [{ response: true, bytes: wasm }]);
     const guest = await mod.serveAsset({
       request: { url: "https://tonk.test/guest/guest-a1b2c3.js" },
     });
@@ -1156,7 +1355,7 @@ describe("immutable generation install", () => {
     const stable = new Map([
       ["/", "stable shell"],
       ["/font.woff2", "stable font"],
-      ["/library/core.yaml", "stable library"],
+      ["/library/core.clj", "stable library"],
     ]);
     const changedPath = "/ui-new.js";
     const changedBody = "new ui";
@@ -1816,55 +2015,142 @@ describe("worker wasm verification", () => {
 });
 
 describe("booting from the precached wasm", () => {
-  test("boots from the verified first-install runtime without another fetch", async () => {
-    const bytes = new Uint8Array([6, 5, 4]);
-    let fetches = 0;
-    const { caches } = withGlobals({
-      fetchImpl: async () => {
-        fetches += 1;
-        return new Response("unexpected", { status: 500 });
+  const sound = new Uint8Array([6, 5, 4, 3]);
+  const short = sound.slice(0, 2);
+
+  /** A worker whose glue starts from `sound` alone, and what its storage holds. */
+  async function worker({ stored = {}, download = sound, glue = wasmGlue(sound) } = {}) {
+    const fetches = [];
+    const { caches, logs } = withGlobals({
+      fetchImpl: async (input, init) => {
+        fetches.push({ url: String(input), cache: init?.cache });
+        return download instanceof Uint8Array
+          ? new Response(download, { status: 200 })
+          : new Response("", { status: 503 });
       },
     });
     const mod = await loadWith({
-      exports: ["workerWasmModule", "RUNTIME_CACHE", "WORKER_WASM_URL"],
+      wasmHash: (await sha256Hex(sound)).slice(0, 16),
+      initSource: glue.initSource,
+      exports: [
+        "activateWorker",
+        "workerHealth",
+        "WORKER_CACHE",
+        "RUNTIME_CACHE",
+        "WORKER_WASM_URL",
+        "WORKER_WASM_HASH",
+      ],
     });
-    await (await caches.open(mod.RUNTIME_CACHE)).put(
-      mod.WORKER_WASM_URL,
-      new Response(bytes),
-    );
+    for (const [name, bytes] of Object.entries(stored)) {
+      const cache = await caches.open(mod[name]);
+      await cache.put(mod.WORKER_WASM_URL, new Response(bytes, {
+        headers: { "content-type": "application/wasm" },
+      }));
+      cache.resetMutations();
+    }
+    const held = async (name) => {
+      const response = await caches.match(mod.WORKER_WASM_URL, { cacheName: mod[name] });
+      return response ? new Uint8Array(await response.arrayBuffer()) : null;
+    };
+    return { mod, caches, logs, fetches, glue, held };
+  }
 
-    assert.deepEqual(new Uint8Array(await mod.workerWasmModule()), bytes);
-    assert.equal(fetches, 0);
+  test("starts from either stored copy as it is, without a fetch or a hash", async () => {
+    for (const name of ["RUNTIME_CACHE", "WORKER_CACHE"]) {
+      const { mod, fetches, glue } = await worker({ stored: { [name]: sound } });
+      const digest = mock.method(crypto.subtle, "digest");
+      try {
+        await mod.activateWorker();
+        assert.equal(digest.mock.callCount(), 0, name);
+      } finally {
+        digest.mock.restore();
+      }
+      assert.deepEqual(glue.given, [{ response: true, bytes: sound }], name);
+      assert.deepEqual(fetches, [], name);
+      assert.equal(mod.workerHealth.state, "ok");
+      assert.equal(mod.workerHealth.workerWasm, mod.WORKER_WASM_HASH);
+    }
+  });
+
+  test("throws a damaged copy away, downloads it once more and starts", async () => {
+    const wrong = new Uint8Array([1, 1, 1, 1]);
+    for (const name of ["WORKER_CACHE", "RUNTIME_CACHE"]) {
+      for (const bytes of [short, wrong, new Uint8Array()]) {
+        const { mod, caches, fetches, glue, held } = await worker({ stored: { [name]: bytes } });
+        await mod.activateWorker();
+        assert.equal(mod.workerHealth.state, "ok");
+        assert.equal(mod.workerHealth.attempts, 1, "within the same start");
+        assert.deepEqual(fetches, [{ url: mod.WORKER_WASM_URL, cache: "no-store" }]);
+        assert.deepEqual(glue.given.at(-1).bytes, sound);
+
+        assert.deepEqual(await held("RUNTIME_CACHE"), sound, "the next start has a copy");
+        if (name === "WORKER_CACHE") {
+          assert.equal(await held(name), null);
+          assert.deepEqual(
+            (await caches.open(mod.WORKER_CACHE)).mutations.map(({ type }) => type),
+            ["delete"],
+            "a retained generation is never written to",
+          );
+        }
+      }
+    }
+  });
+
+  test("starts from the other copy where one is damaged, without a fetch", async () => {
+    const { mod, fetches, glue } = await worker({
+      stored: { WORKER_CACHE: short, RUNTIME_CACHE: sound },
+    });
+    await mod.activateWorker();
+    assert.deepEqual(fetches, []);
+    assert.deepEqual(glue.given.map(({ bytes }) => bytes), [short, sound]);
+    assert.equal(mod.workerHealth.state, "ok");
+  });
+
+  test("keeps a sound copy that failed to start for another reason", async () => {
+    const glue = wasmGlue(sound);
+    globalThis.__initWasm = async () => { throw new RangeError("out of memory"); };
+    const { mod, caches, fetches, held } = await worker({ stored: { WORKER_CACHE: sound }, glue });
+    await assert.rejects(() => mod.activateWorker(), /out of memory/);
+    assert.equal(mod.workerHealth.state, "failed");
+    assert.equal(mod.workerHealth.workerWasm, null);
+    assert.deepEqual(fetches, []);
+    assert.deepEqual(await held("WORKER_CACHE"), sound);
+    assert.deepEqual((await caches.open(mod.WORKER_CACHE)).mutations, []);
+  });
+
+  test("changes nothing where a damaged copy cannot be downloaded again", async () => {
+    for (const download of [null, new Uint8Array([9, 9])]) {
+      const { mod, caches, held } = await worker({ stored: { WORKER_CACHE: short }, download });
+      await assert.rejects(() => mod.activateWorker(), /fetch failed|hash mismatch/);
+      assert.equal(mod.workerHealth.state, "failed");
+      assert.deepEqual(await held("WORKER_CACHE"), short);
+      assert.equal(caches.caches.has(mod.RUNTIME_CACHE), false);
+    }
+  });
+
+  test("starts from the download where storage refuses to keep it", async () => {
+    const { mod, caches, logs } = await worker({ stored: { WORKER_CACHE: short } });
+    const open = caches.open.bind(caches);
+    caches.open = async (name) => {
+      if (name === mod.RUNTIME_CACHE) throw new Error("quota exceeded");
+      return open(name);
+    };
+    await mod.activateWorker();
+    assert.equal(mod.workerHealth.state, "ok");
+    assert.ok(logs.some((line) => line.includes("quota exceeded")));
   });
 
   test("verifies an eviction recovery fetch without backfilling the retained cache", async () => {
     // Storage pressure can evict the entry. The old worker may use live bytes
     // only after proving they still match its stamped glue; it must not mutate
     // a retained generation while doing so.
-    const bytes = new Uint8Array([7, 7]);
-    const digest = await crypto.subtle.digest("SHA-256", bytes);
-    const hex = Array.from(new Uint8Array(digest))
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("")
-      .slice(0, 16);
-    let fetches = 0;
-    const { caches } = withGlobals({
-      fetchImpl: async () => {
-        fetches += 1;
-        return new Response(bytes, { status: 200 });
-      },
-    });
-    const mod = await loadWith({
-      wasmHash: hex,
-      exports: ["workerWasmModule", "WORKER_CACHE"],
-    });
-    assert.equal(caches.caches.has(mod.WORKER_CACHE), false);
-    const buf = await mod.workerWasmModule();
-    assert.equal(buf.byteLength, 2);
-    assert.equal(fetches, 1, "an evicted entry is refetched exactly once");
+    const { mod, caches, fetches, glue } = await worker();
+    await mod.activateWorker();
+    assert.deepEqual(glue.given, [{ response: false, bytes: sound }]);
+    assert.equal(fetches.length, 1, "an evicted entry is refetched exactly once");
     assert.equal(
-      caches.caches.has(mod.WORKER_CACHE),
-      false,
+      caches.caches.size,
+      0,
       "runtime recovery must not recreate or backfill a retained TONK_WORKER cache",
     );
   });
@@ -1872,9 +2158,8 @@ describe("booting from the precached wasm", () => {
   test("fails loudly when the wasm cannot be recovered", async () => {
     // Better a visible failure with non-destructive retry/update guidance
     // than a worker that half-boots.
-    withGlobals({ fetchImpl: async () => new Response("", { status: 500 }) });
-    const mod = await loadWith({ exports: ["workerWasmModule"] });
-    await assert.rejects(() => mod.workerWasmModule());
+    const { mod } = await worker({ download: null });
+    await assert.rejects(() => mod.activateWorker(), /fetch failed/);
   });
 });
 
@@ -2015,12 +2300,12 @@ describe("immutable generation caches", () => {
     }});
     const mod = await loadWith({ exports: ["SHELL_CACHE"] });
     const cache = await caches.open(mod.SHELL_CACHE);
-    for (const path of ["/library/core.yaml", "/library/welcome-image.webp"]) {
+    for (const path of ["/library/core.clj", "/library/welcome-image.webp"]) {
       await cache.put("https://tonk.test" + path, new Response("retained bytes"));
       assert.equal(await (await self.tonkBundledAsset(path)).text(), "retained bytes");
     }
     assert.equal(fetches, 0);
-    const absent = await self.tonkBundledAsset("/library/missing.yaml");
+    const absent = await self.tonkBundledAsset("/library/missing.clj");
     assert.equal(absent.status, 503);
     for (const path of ["/api/profile", "/library/../api/profile", "//evil.test/file", "/library/seed?other"]) {
       await assert.rejects(self.tonkBundledAsset(path), /invalid bundled library path/);
@@ -2571,6 +2856,29 @@ test("foreground guests and offline fill share downloads and resume verified par
   assert.equal(await (await mod.fetchVerifiedRetainedAsset("/guest.wasm")).text(), bodies["/guest.wasm"]);
   assert.equal(counts.get("/guest.wasm"), 2);
  });
+
+test("the install takes what the page just loaded, and only the file its hash names", async () => {
+  const buildId = "page-copies";
+  const bodies = { "/": "root", "/look.css": "new look", "/font.woff2": "font", "/late.js": "late" };
+  const assets = Object.fromEntries(await Promise.all(Object.entries(bodies).map(async ([p, b]) => [p, await sha256Hex(utf8(b))])));
+  const manifestText = JSON.stringify({ version: 1, build: buildId, assets });
+  const asked = [];
+  withGlobals({
+    httpCache: { "/font.woff2": "font", "/look.css": "the look of another build", "/asset-manifest.json": "old" },
+    fetchImpl: async (input, init) => {
+      const path = new URL(input).pathname;
+      asked.push([path, init?.cache]);
+      return new Response(path === "/asset-manifest.json" ? manifestText : bodies[path]);
+    },
+  });
+  const mod = await loadWith({ buildId, assetManifestHash: await sha256Hex(utf8(manifestText)), exports: ["fetchVerifiedAssets", "fetchVerifiedAssetManifest"] });
+  const installed = await mod.fetchVerifiedAssets(await mod.fetchVerifiedAssetManifest());
+  const texts = await Promise.all(installed.map(async ({ path, response }) => [path, await response.text()]));
+  assert.deepEqual(Object.fromEntries(texts), bodies);
+  assert.deepEqual(asked.sort(), [
+    ["/", "no-store"], ["/asset-manifest.json", "no-store"], ["/late.js", "no-store"], ["/look.css", "no-store"],
+  ]);
+});
 
 test("failed manifest verification is shared and retryable", async () => {
   const buildId = "manifest-retry";

@@ -1,0 +1,48 @@
+name: Nightlies
+
+# What a push to `main` publishes to people.
+#
+# PUBLISH is for tonk.foundation, the dev command line and the desktop nightly,
+# which people choose. 0.6 is tried there first, by itself: tonk.foundation has
+# accounts and storage of its own.
+#
+# PEER is for the dev agent peer. The agent plugin installs that one unless told
+# otherwise, for people on tonk.network too. A build of 0.6 converts a space for
+# everyone it is shared with, and theirs still run 0.5, so it waits. Set it to
+# true once tonk.network has 0.6. Until then the plugin can't open what was
+# migrated on tonk.foundation.
+#
+# Tags and the previews of pull requests don't ask.
+on:
+  workflow_call:
+    outputs:
+      publish:
+        value: ${{ jobs.ask.outputs.publish }}
+      peer:
+        value: ${{ jobs.ask.outputs.peer }}
+
+env:
+  PUBLISH: 'true'
+  PEER: 'false'
+
+permissions: {}
+
+jobs:
+  ask:
+    name: What main publishes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      publish: ${{ steps.say.outputs.publish }}
+      peer: ${{ steps.say.outputs.peer }}
+    steps:
+      - id: say
+        run: |
+          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
+          echo "peer=$PEER" >> "$GITHUB_OUTPUT"
+          if [ "$PUBLISH" != true ]; then
+            echo '::notice::main publishes no site, command line or desktop app: see .github/workflows/nightlies.yml'
+          fi
+          if [ "$PEER" != true ]; then
+            echo '::notice::main publishes no agent peer: see .github/workflows/nightlies.yml'
+          fi

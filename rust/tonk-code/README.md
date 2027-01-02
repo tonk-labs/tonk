@@ -31,7 +31,7 @@ the result alongside the source change.
 ## Element API
 
 ```html
-<tonk-code mode="yaml" placeholder="Type a query…"></tonk-code>
+<tonk-code mode="dialog" placeholder="Type a query…"></tonk-code>
 ```
 
 Attributes:

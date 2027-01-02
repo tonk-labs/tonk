@@ -373,7 +373,7 @@ impl dialog_capability::Provider<tonk_schema::command::SwitchProfile>
     for crate::router::CommandEnv
 {
     async fn execute(&self, command: tonk_schema::command::SwitchProfile) -> Outcome {
-        let handle = command.handle.0;
+        let handle = command.handle;
         if handle.is_empty() {
             log!("SwitchProfile: empty handle, skipping");
             return Err(Failure::new("No account was named to switch to."));
@@ -478,6 +478,22 @@ pub(crate) async fn sign_out(
     };
     let _transition = transition.lock().await;
 
+    let signed_out = swap_to_signed_out(state, source, &mut timing).await;
+    if signed_out.is_err() {
+        // No page is reloaded then, so the one that is open is told which
+        // account is left, if any.
+        let tonk = state.read().await.clone();
+        super::account::publish_link(&tonk).await;
+    }
+    signed_out
+}
+
+/// Disconnect the account and swap in the state of a signed-out workspace.
+async fn swap_to_signed_out(
+    state: &AppState,
+    source: Option<&super::ClientId>,
+    timing: &mut super::link_timing::LinkTiming,
+) -> Result<tonk_worker_api::AccountStatus, TonkWorkerError> {
     timing.next("state-lock");
     let (status, storage, name, profile, registry, profile_library) = {
         let tonk = state.read().await.clone();
@@ -777,7 +793,7 @@ mod tests {
             &env,
             tonk_schema::command::AddProfile {
                 this: "cmd:add-one".parse().expect("entity"),
-                time: tonk_schema::domain::command::current::add_profile::Time(1.0),
+                time: 1.0,
             },
         )
         .await;
@@ -815,7 +831,7 @@ mod tests {
             &env,
             tonk_schema::command::SignOut {
                 this: "cmd:sign-out".parse().expect("entity"),
-                time: tonk_schema::domain::command::current::sign_out::Time(1.0),
+                time: 1.0,
             },
         )
         .await;
@@ -852,7 +868,7 @@ mod tests {
             &env,
             tonk_schema::command::SignOut {
                 this: "cmd:sign-out".parse().expect("entity"),
-                time: tonk_schema::domain::command::current::sign_out::Time(1.0),
+                time: 1.0,
             },
         )
         .await;
@@ -925,7 +941,8 @@ mod tests {
             .await
             .expect("profile branch opens");
         let rows: Vec<ProfileRow> = session
-            .handle()
+            .state
+            .stack()
             .query()
             .select(Query::<ProfileRow> {
                 this: Term::var("this"),
@@ -980,7 +997,8 @@ mod tests {
             .await
             .expect("profile branch opens");
         let rows: Vec<ProfileRow> = session
-            .handle()
+            .state
+            .stack()
             .query()
             .select(Query::<ProfileRow> {
                 this: Term::var("this"),
@@ -1019,7 +1037,8 @@ mod tests {
                 .await
                 .expect("profile branch opens");
             let rows: Vec<ProfileRow> = session
-                .handle()
+                .state
+                .stack()
                 .query()
                 .select(Query::<ProfileRow> {
                     this: Term::var("this"),
@@ -1269,6 +1288,76 @@ mod tests {
         );
     }
 
+    /// The branch of a deleted account isn't listed or landed on again, and
+    /// its name isn't taken again: not after the profile is read anew, not
+    /// when the accounts after it sign out, and not where one of those is
+    /// deleted too.
+    #[dialog_common::test]
+    async fn it_does_not_list_a_deleted_profile_again() {
+        use crate::router::account_deletion::leave_deleted;
+
+        async fn listed(state: &AppState) -> Vec<String> {
+            // Reading the profile records `main` anew.
+            let _ = crate::router::profile::get_profile(State(state.clone()))
+                .await
+                .unwrap();
+            let Json(response) = list(State(state.clone())).await.unwrap();
+            response
+                .profiles
+                .into_iter()
+                .map(|profile| profile.profile_name)
+                .collect()
+        }
+
+        let state = Arc::new(crate::StateLock::new(test_state().await));
+        let first = active(&state).await;
+        assert_eq!(first, crate::router::repository::PROFILE_BRANCH);
+
+        leave_deleted(&state, None, 0).await.unwrap();
+        let second = active(&state).await;
+        assert_ne!(second, first);
+        assert_eq!(listed(&state).await, [second.clone()]);
+
+        // The next account signs up, and out.
+        follow(&state, &fresh_root().await).await;
+        sign_out(&state, None).await.unwrap();
+        let third = active(&state).await;
+        assert!(![&first, &second].contains(&&third), "landed on {third}");
+        assert_eq!(listed(&state).await, [second.clone(), third.clone()]);
+
+        // One more signs up there and is deleted.
+        follow(&state, &fresh_root().await).await;
+        leave_deleted(&state, None, 0).await.unwrap();
+        let fourth = active(&state).await;
+        assert!(
+            ![&first, &second, &third].contains(&&fourth),
+            "landed on {fourth}"
+        );
+        assert_eq!(listed(&state).await, [second, fourth]);
+    }
+
+    /// Where spaces were joined through the deleted account, its branch
+    /// stays listed, so that they can still be reached.
+    #[dialog_common::test]
+    async fn it_keeps_a_deleted_profile_that_holds_joined_spaces() {
+        let state = Arc::new(crate::StateLock::new(test_state().await));
+        let first = active(&state).await;
+        follow(&state, &own_root(&state).await).await;
+
+        crate::router::account_deletion::leave_deleted(&state, None, 1)
+            .await
+            .unwrap();
+
+        assert_ne!(active(&state).await, first);
+        let Json(response) = list(State(state.clone())).await.unwrap();
+        assert!(
+            response
+                .profiles
+                .iter()
+                .any(|profile| profile.profile_name == first)
+        );
+    }
+
     #[dialog_common::test]
     async fn it_keeps_a_rootless_local_workspace_for_its_first_account() {
         let state = Arc::new(crate::StateLock::new(test_state_without_root().await));
@@ -1479,8 +1568,6 @@ mod outcome_tests {
     use crate::router::command::tests::native::test_state;
     use crate::router::{CommandEnv, CommandOrigin};
 
-    use tonk_schema::domain::command::current::switch_profile::{Handle, Time};
-
     /// Run `SwitchProfile` naming `handle` against `state`.
     async fn switch(
         state: &crate::router::AppState,
@@ -1489,8 +1576,8 @@ mod outcome_tests {
         let env = CommandEnv::new(state.clone(), CommandOrigin::default());
         let command = tonk_schema::command::SwitchProfile {
             this: "command:switch-profile-test".parse().unwrap(),
-            time: Time(1.0),
-            handle: Handle(handle.to_owned()),
+            time: 1.0,
+            handle: handle.to_owned(),
         };
         dialog_capability::Provider::<tonk_schema::command::SwitchProfile>::execute(&env, command)
             .await

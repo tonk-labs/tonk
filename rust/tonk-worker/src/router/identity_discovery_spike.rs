@@ -405,18 +405,13 @@ async fn email_command(
 ) -> Value {
     let request_id = format!("request:email-test-{}", rand::random::<u64>());
     let branch = state.read().await.active_branch.clone();
-    let domain = format!("xyz.tonk.{action}-email-invitation");
-    let field = |name: &str, kind: &str| json!({"the":format!("{domain}/{name}"),"as":kind,"cardinality":"one"});
-    let mut fields = json!({"id":field("id","Text"),"account":field("account","Entity")});
-    let mut parameters = json!({"this":request_id,"id":id,"account":account});
+    let mut record = json!({"id":id,"account":account});
     if let Some(space) = space {
-        fields["email"] = field("email", "Text");
-        fields["space"] = field("space", "Entity");
-        parameters["email"] = json!("carol@example.com");
-        parameters["space"] = json!(space);
+        record["email"] = json!("carol@example.com");
+        record["space"] = json!(space);
     }
     let (status, _) = request(app,"POST",&format!("/api/repository/profile:tonk/branch/{branch}/transact"),
-        json!({"claims":[{"op":"assert","application":{"predicate":{"kind":"transient","concept":{"with":fields}},"parameters":parameters}}]})).await;
+        json!({"invoke":{"command":format!(":tonk/{action}-email-invitation"),"record":record,"this":request_id}})).await;
     assert!(status.is_success(), "command transaction: {status}");
     for _ in 0..900 {
         let (status, rows) = request(app,"POST",&format!("/api/repository/profile:tonk/branch/{branch}/query"), json!({

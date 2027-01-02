@@ -1,117 +1,31 @@
 # Reference
 
-A quick lookup for the notation. For the full reference, run `tonk guide`.
+Run `tonk help notation` for a worked tour. Use `tonk show` to compare names and types with the space you have open.
 
-## Heads
+| What you want | Form |
+| --- | --- |
+| Give a relation a short name and a type | `concept` with `:the` and `:as` |
+| Write or remove a fact | `assert` or `retract` |
+| Find facts | `select` with a pattern and any further conditions |
+| Require two values to agree | Repeat a variable |
+| Keep an answer with a missing value | `option` |
+| Exclude an answer when a condition holds | `unless` |
+| Keep or read several values | Append `*` to the relation |
+| Derive an answer | `rule` with `deduce` |
+| Make markup | `view/html` |
+| Invoke a command | Append `!` to the command name |
 
-A head ending in `!` writes; without `!` it queries.
+## Read the counter without installing a definition
 
-| Head            | Effect                                          |
-|-----------------|-------------------------------------------------|
-| `concept!:`     | Define a concept (a named set of relations).    |
-| `command!:`     | Define a command (a transient, event-fed concept). |
-| `rule!:`        | Define a rule (a deduction).                     |
-| `view!:`        | Define a model's views: `this:` is the model, `show:` its templates keyed by facet (`ui`, `directory`, `label`, …). |
-| `<concept>!:`   | Assert an instance of a concept.                |
-| `<concept>:`    | Query instances of a concept.                   |
-
-## Body keys
-
-| Key     | Meaning                                                          |
-|---------|-----------------------------------------------------------------|
-| `this:` | The entity to operate on: omitted (derived from content), `?v` (variable), bare name, or `did:key:…`. |
-| `with:` | In `concept!`/`command!`, the field-name to attribute map.       |
-| `when:` | In `rule!`, the list of premises that must hold.                |
-| `..: _` | Retract every attribute the concept selects that is not named. Assertions only, and `this:` must select an existing entity. |
-
-## Field values
-
-| Value             | Meaning                                       |
-|-------------------|-----------------------------------------------|
-| `"Alice"`         | String literal.                               |
-| `28`, `1.5`       | Number literal.                               |
-| `?name`           | Variable (binds, and joins across premises).  |
-| `_`               | Blank: query matches any; assertion retracts. |
-| `person` (bare)   | Symbol, resolved through the name table.       |
-| `id:foo`, `did:key:…` | URI, used directly.                       |
-| `blob:<hash>`     | Content-addressed reference to bytes stored with `tonk blob add`. |
-
-## Attribute fields
-
-| Field         | Values                                         |
-|---------------|------------------------------------------------|
-| `the`         | `domain/name` URI, the attribute's identity.   |
-| `as`          | `text`, `entity`, `natural`, `integer`, `float`, `boolean`. |
-| `pick`        | `last` (default), `all`, `top`, `max` or `min`. |
-| `description` | Required.                                      |
-
-## `<tonk-display>`
-
-| Attribute | Meaning                                                       |
-|-----------|--------------------------------------------------------------|
-| `model`   | The concept to render. Required.                             |
-| `entity`  | The single entity to render. Absent renders every instance.  |
-| `view`    | The `show` facet to render (`label`, `title`, …). Omitted uses `ui` (entity set) or `directory`. |
-
-## Template placeholders
-
-| Form        | Meaning                                          |
-|-------------|--------------------------------------------------|
-| `{field}`   | A field of the rendered entity.                  |
-| `{this}`    | The entity's own id.                             |
-
-## Event bindings
-
-`on:<name>=<command>` on an element binds the `event!:` declaration
-`on/<name>` to a command. Built in: `on:click`, `on:click-once`,
-`on:submit`, `on:change`, `on:toggle`. A declaration's `where:` maps each
-command field to a source:
-
-| Source                            | Reads                              |
-|-----------------------------------|------------------------------------|
-| `"{this}"`                        | the rendered entity's id           |
-| `".currentTarget.value"`          | the bound element's `value`        |
-| `".currentTarget.dataset.foo"`    | the bound element's `data-foo`     |
-| `".detail.foo"`                   | a custom event's `detail.foo`      |
-
-## Blobs
-
-Binary data (images, files, anything that isn't a fact) lives outside
-the associative memory, referenced from it by a content-addressed
-`blob:<hash>` URI.
-
-| Command                 | Does                                                    |
-|--------------------------|---------------------------------------------------------|
-| `tonk blob add <file>`   | Ingest a file, print its `blob:<hash>` reference.        |
-| `tonk blob cat <blob:hash>` | Write a blob's bytes to stdout.                       |
-| `tonk blob ls`           | List the branch's blobs from their metadata facts: reference, content type, name. |
-
-The reference is just another URI value, so assert it onto any
-concept like `id:` or `did:key:…`:
-
-```yaml
-photo!:
-  this: id:vacation
-  image: blob:5Pj4ZaADcKEv2D7udVLP44edvv2ZbTkEpqZdMdBRZkmt
+```clj
+(select (:memory claim-one {:the :demo.counter/count :of counter:desk :is ?count}))
 ```
 
-Blobs sync with the rest of the branch: `tonk push`/`tonk pull` carry
-both the facts and the bytes they reference.
+The claim uses the full attribute. For the equivalent question using the short name, include its definition in the document.
 
-In the web frontend, an image blob renders inline: embed
-
-```
-<tonk-display with="{branch}@{repo}" entity=blob:<hash> model="tonk:blob" />
+```clj
+(concept :counter/count :the demo.counter/count :as integer)
+(select (counter:desk :counter/count ?count))
 ```
 
-in a view and the display mounts an `<img>` served from
-`/api/repository/{repo}/branch/{branch}/blob/{entity}` with the blob's
-recorded content type.
-
-## CLI
-
-| Command        | Does                                            |
-|----------------|-------------------------------------------------|
-| `tonk guide`  | Print the full notation reference.              |
-| `tonk schema` | List the concepts on the current branch.        |
-| `tonk join …` | Join a space from an invite link.               |
+See `tonk help views` for rendering, `tonk help events` for interaction and `tonk help routes` for page selection.

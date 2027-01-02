@@ -1,6 +1,6 @@
 #![warn(missing_docs)]
 //! Tonk — a local-only CLI for reading and writing tonk facts
-//! via the asserted-notation DSL.
+//! via the notation DSL.
 //!
 //! The crate's public surface is small on purpose: it exists so
 //! integration tests (which exercise commands without spawning
@@ -14,21 +14,20 @@
 //!   disk, so deleting it can say what it costs.
 //! - [`identity`] — local profile management.
 //! - [`agents`] — claim-backed space context and `AGENTS.md` projection data.
-//! - [`authoring`] — pure notation builders (concept, view, and the
-//!   space-home recipe) consumed by the noun-first authoring verbs.
-//! - [`data`] — pure notation builders (value rendering + doc
-//!   assembly) consumed by the argument-based data verbs.
+//! - [`authoring`] — what the noun-first authoring verbs check before they
+//!   write, and the space home.
+//! - [`shape`] — the notation the argument-based verbs write and ask.
 //! - [`data_ops`] — the testable handlers behind the argument-based
 //!   data verbs (`tonk assert`, `tonk query`, …); `bin/tonk.rs` is a thin
 //!   parser→call shim over these.
-//! - [`eval`] — read source, drive [`tonk_evaluator::evaluate`],
+//! - [`eval`] — read source, run it as one [`tonk_document::Document`],
 //!   render output.
-//! - [`output`] — render an [`tonk_evaluator::evaluate::EvaluateResponse`]
-//!   as YAML notation or JSON.
+//! - [`output`] — render a [`tonk_worker_api::EvaluateResponse`] as notation
+//!   or JSON.
 //! - [`schema`] — branch introspection: dump every named
 //!   attribute and concept as a re-submittable notation document.
 //! - [`migrate`] — copy a `.carry/` directory to `.tonk/`.
-//! - [`guide`] — the asserted-notation reference, baked in.
+//! - [`guide`] — the notation reference, baked in.
 //! - [`telemetry`] — anonymous usage telemetry (PostHog), opt-out.
 //! - [`update`] — self-update: `tonk update` plus the release check.
 
@@ -55,7 +54,6 @@ pub mod context;
 pub mod custody;
 pub mod customer;
 pub mod daemon;
-pub mod data;
 pub mod data_ops;
 pub mod deployment;
 pub mod elements;
@@ -78,7 +76,9 @@ pub mod remote_deadline;
 pub mod render;
 pub mod restore;
 pub mod revisions;
+pub mod rows;
 pub mod schema;
+pub mod shape;
 pub mod site;
 pub mod space;
 pub mod space_link;
@@ -86,6 +86,7 @@ pub(crate) mod staged_directory;
 pub mod sync;
 pub mod telemetry;
 pub mod transfer;
+pub mod trial;
 pub mod update;
 pub mod views;
 

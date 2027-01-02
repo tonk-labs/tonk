@@ -19,15 +19,19 @@ use ::axum::{
     response::{IntoResponse, Response},
 };
 use dialog_csv::{CsvExporter, CsvImporter};
+use dialog_reactor::admits_export;
+use futures_util::StreamExt as _;
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 use tokio::sync::oneshot;
 use tonk_common::log;
 use tonk_handler_macros::wasm_compat;
+use tonk_schema::upgrade::EarlierExport;
 
 use super::AppState;
 use super::evaluate::EvaluatePath;
+use super::library::Shipped;
 use crate::TonkWorkerError;
 use crate::broadcast::{Notification, broadcast};
 
@@ -60,7 +64,7 @@ fn strip_governance_rows(csv: &str) -> String {
 /// `GET /api/repository/{repo}/branch/{branch}/export`
 ///
 /// Streams every artifact on the branch as a CSV document
-/// (`the,of,as,is,cause` columns). Read-only.
+/// (`the,of,as,is` columns). Read-only.
 #[wasm_compat]
 pub async fn export(
     State(state): State<AppState>,
@@ -196,7 +200,10 @@ async fn export_branch_snapshot(
     //
     // With no remote configured there is nothing to reach for; sparse is
     // then the honest answer.
-    let export = repository.snapshot(revision).export();
+    let export = repository
+        .snapshot(revision)
+        .map_err(|e| TonkWorkerError::Internal(e.to_string()))?
+        .export();
     let upstream = match (
         super::identity::local_root(tonk_state).await,
         super::account_state::account_remote(tonk_state).await,
@@ -242,18 +249,23 @@ pub struct ProfileExportPath {
     pub branch: String,
 }
 
-/// Wire-shape returned by `/import` — the post-commit revision.
+/// What `/import` answers.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ImportResponse {
-    /// Revision of the branch after the import committed.
-    pub revision: dialog_repository::Revision,
+    /// The revision the import committed; none where nothing went in.
+    pub revision: Option<dialog_repository::Revision>,
+    /// Each row, fact or definition that stayed out, with why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<String>,
 }
 
 /// `POST /api/repository/{repo}/branch/{branch}/import`
 ///
-/// Reads a `text/csv` body (`the,of,as,is,cause` columns) and
-/// commits each row as an assertion in one transaction. Returns the
-/// post-commit revision and broadcasts it so subscribers refresh.
+/// Reads a `text/csv` body (`the,of,as,is` columns; any other is ignored) and
+/// commits what a branch takes of it in one transaction. Returns the
+/// revision, broadcast so subscribers refresh, and what stayed out. A file that
+/// an earlier release exported goes into a space nobody wrote to, where its
+/// person asked for the conversion, and is converted there.
 #[wasm_compat]
 pub async fn import(
     State(state): State<AppState>,
@@ -266,6 +278,13 @@ pub async fn import(
         path.branch,
         body.len()
     );
+    let mut earlier = EarlierExport::default();
+    let mut rows = CsvImporter::from(Cursor::new(body.to_vec()));
+    while let Some(row) = rows.next().await {
+        if let Ok(fact) = row {
+            earlier.see(fact.the.as_str());
+        }
+    }
     // The import commits under the branch's write lock, so a read guard is
     // enough.
     let tonk_state = state.read().await;
@@ -273,13 +292,28 @@ pub async fn import(
         .reactor
         .repository(&path.repo)
         .branch(&path.branch);
+    tonk_branch
+        .may_write()
+        .map_err(super::transact::reactor_to_error)?;
+
+    let session = tonk_branch
+        .acquire(&tonk_state.operator)
+        .await
+        .map_err(|e| TonkWorkerError::Router(e.to_string()))?;
+    let admits = async || match earlier.is_unconverted() {
+        true => admits_export(session.handle(), &Shipped, &tonk_state.operator)
+            .await
+            .map_err(|refused| TonkWorkerError::Router(refused.to_string())),
+        false => Ok(()),
+    };
+    admits().await?;
 
     // The import publishes against the head it read, and nothing holds
     // other writers of the branch off meanwhile, so one that loses the
     // head's race reads the head again and imports onto it.
     const IMPORT_ATTEMPTS: usize = 4;
     let mut attempt = 0;
-    let revision = loop {
+    let imported = loop {
         attempt += 1;
         let importer = CsvImporter::from(Cursor::new(body.to_vec()));
         match tonk_branch
@@ -287,36 +321,258 @@ pub async fn import(
             .perform(&tonk_state.operator)
             .await
         {
-            Ok(revision) => break revision,
+            Ok(imported) => break imported,
             Err(dialog_reactor::ImportError::Commit(dialog_repository::CommitError::Publish(
                 dialog_repository::PublishError::VersionMismatch { .. },
             ))) if attempt < IMPORT_ATTEMPTS => {
-                let session = tonk_branch
-                    .acquire(&tonk_state.operator)
-                    .await
-                    .map_err(|e| TonkWorkerError::Router(e.to_string()))?;
                 session
                     .handle()
                     .refresh(&tonk_state.operator)
                     .await
                     .map_err(|e| TonkWorkerError::Router(e.to_string()))?;
+                // Whoever won it wrote here.
+                admits().await?;
             }
             Err(e) => return Err(TonkWorkerError::Router(e.to_string())),
         }
     };
 
+    if let (None, Some(first)) = (&imported.revision, imported.left_out.first()) {
+        let count = imported.left_out.len();
+        return Err(TonkWorkerError::Router(format!(
+            "nothing in the file could be imported; {count} left out, the first: {first}"
+        )));
+    }
+
+    // What an earlier release wrote among it is converted here, before a sync
+    // sends it: a device that got it as it was would convert it as well, and
+    // bring back what a person takes away here meanwhile.
+    // On a copy, not a guard: the definitions can come over the network.
+    let tonk = tonk_state.clone();
+    drop(tonk_state);
+    let branch = tonk.reactor.repository(&path.repo).branch(&path.branch);
+    let mut left_out: Vec<String> = imported.left_out.iter().map(ToString::to_string).collect();
+    let mut revision = imported.revision;
+    if earlier.is_unconverted() {
+        match branch.convert(&tonk.operator).await {
+            Ok(converted) => {
+                let entries = converted.into_iter().flat_map(|report| report.entries);
+                left_out.extend(entries.filter_map(|entry| {
+                    let kept = entry.became.err()?;
+                    Some(format!("not converted: {}: {kept}", entry.of))
+                }));
+                super::query::send_and_show(&tonk, branch).await;
+            }
+            Err(error) => left_out.push(format!(
+                "what the file defines is not converted yet, which is tried again when the space \
+                 is opened next: {error}"
+            )),
+        }
+        let session = branch
+            .acquire(&tonk.operator)
+            .await
+            .map_err(|e| TonkWorkerError::Router(e.to_string()))?;
+        revision = session.handle().revision();
+    } else {
+        super::query::convert_imported(&tonk, branch).await;
+    }
+
     // Announce the moved head on the branch channel so subscribed
     // UIs refresh their revision/sync badges, the same as
     // `evaluate`. The reactor already re-polled SSE subscriptions.
-    broadcast(
-        &format!("/api/repository/{}/branch/{}", path.repo, path.branch),
-        &Notification {
-            branch: path.branch.clone(),
-            revision: revision.clone(),
-        },
-    );
+    if let Some(revision) = &revision {
+        broadcast(
+            &format!("/api/repository/{}/branch/{}", path.repo, path.branch),
+            &Notification {
+                branch: path.branch.clone(),
+                revision: revision.clone(),
+            },
+        );
+    }
 
-    Ok(axum::Json(ImportResponse { revision }))
+    Ok(axum::Json(ImportResponse { revision, left_out }))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod earlier_export_tests {
+    use super::*;
+    use dialog_credentials::Ed25519Signer;
+    use dialog_query::{ConceptQuery, Query};
+    use dialog_reactor::trial::{Build, helpers::as_of};
+    use dialog_varsig::Principal as _;
+    use tonk_schema::meta::Name;
+    use tonk_schema::prelude::DidExt as _;
+    use tonk_schema::upgrade::{EARLIER_EXPORT_HELD, EARLIER_EXPORT_OCCUPIED};
+
+    use crate::router::command::tests::native::test_state;
+    use crate::router::repository::put_repository;
+
+    async fn rows(state: &AppState, path: &EvaluatePath) -> usize {
+        let state = state.read().await;
+        let branch = state.reactor.repository(&path.repo).branch(&path.branch);
+        let csv = export_branch_csv(&state, branch).await;
+        csv.expect("the branch exports").lines().count()
+    }
+
+    /// What `tonk export` of 0.9.5 writes of a space of a person's own.
+    const GARDEN: &[u8] = include_bytes!("../../../tonk-migration/tests/stores/garden.csv.zst");
+
+    fn garden() -> Vec<u8> {
+        let mut csv = Vec::new();
+        let mut packed = ruzstd::decoding::StreamingDecoder::new(GARDEN).unwrap();
+        std::io::copy(&mut packed, &mut csv).unwrap();
+        csv
+    }
+
+    /// An export of 0.5 is held while nobody asked for its conversion. A new
+    /// space takes and converts it once its person did, and then takes no
+    /// second one. A refusal writes nothing. Native, as the state is; the
+    /// browser runs the same handler.
+    #[dialog_common::test]
+    async fn it_converts_an_export_of_0_5_into_a_new_space_once_asked() {
+        let _trial = as_of(Build::Trial);
+        let state = test_state().await;
+        let made = put_repository(
+            State(state.clone()),
+            Path("moved".to_owned()),
+            HeaderMap::new(),
+            Bytes::from(r#"{"branch":{"main":{}}}"#),
+        );
+        let (_, made) = made.await.expect("a space");
+        let path = || EvaluatePath {
+            repo: made.0.name.clone(),
+            branch: "main".to_owned(),
+        };
+        let csv = garden();
+        let refuses = async |why: &str| {
+            let before = rows(&state, &path()).await;
+            let refused = import(State(state.clone()), Path(path()), csv.clone().into()).await;
+            assert!(
+                matches!(&refused, Err(TonkWorkerError::Router(said)) if said == why),
+                "{:?}",
+                refused.err()
+            );
+            assert_eq!(rows(&state, &path()).await, before);
+        };
+
+        refuses(EARLIER_EXPORT_HELD).await;
+        let main = {
+            let tonk = state.read().await;
+            let at = path();
+            let space = tonk.reactor.repository(&at.repo).branch("main");
+            space.acquire(&tonk.operator).await.unwrap()
+        };
+        crate::router::library::convert(main.handle());
+        // A page that is open shows what was converted, with nothing asked.
+        let names = ConceptQuery::from(Query::<Name>::default());
+        let mut page = main.subscribe(names, None, 0);
+        while page.try_recv().is_ok() {}
+        let taken = import(State(state.clone()), Path(path()), csv.clone().into()).await;
+        let taken = taken.expect("it is taken").0;
+        let mut shown = Vec::new();
+        while let Ok(frame) = page.try_recv() {
+            shown.push(format!("{frame:?}"));
+        }
+        let last = shown.last().expect("the page is told");
+        // The page the space opens on has another name in 0.6.
+        assert!(last.contains("xyz.tonk/blank:"), "{shown:?}");
+        // The fixture has one view and one cell that 0.6 cannot carry.
+        let kept = taken.left_out.iter();
+        let kept = kept.filter(|out| out.starts_with("not converted: "));
+        assert_eq!(kept.count(), 2, "{:?}", taken.left_out);
+        assert_eq!(taken.revision, main.handle().revision());
+        let tonk = state.read().await.clone();
+        assert!(!main.handle().needs_migration(&tonk.operator).await.unwrap());
+        let of = ["pet/name:", "p:1"];
+        let defined = dialog_reactor::installs::standing(main.handle(), &of, &tonk.operator);
+        let defined = defined.await.unwrap();
+        for the in ["dialog.concept/value", "xyz.pets.pet/name"] {
+            let mut facts = defined.iter();
+            assert!(facts.any(|fact| fact.the.as_str() == the), "{the}");
+        }
+        drop(tonk);
+        refuses(EARLIER_EXPORT_OCCUPIED).await;
+    }
+
+    /// Another person's space that is mounted and still to be fetched takes
+    /// none: the next push would put it among what they have.
+    #[dialog_common::test]
+    async fn it_takes_no_export_of_0_5_into_a_space_still_to_be_fetched() {
+        let state = test_state().await;
+        let theirs = Ed25519Signer::generate().await.unwrap().did();
+        {
+            let tonk = state.read().await.clone();
+            let remote = Some("https://example.invalid/ucan/");
+            let mounted = crate::router::join::mount_replica(&tonk, &theirs, remote, None);
+            mounted.await.expect("it is mounted");
+        }
+        let main = {
+            let tonk = state.read().await;
+            let space = tonk.reactor.repository(theirs.repo_key()).branch("main");
+            space.acquire(&tonk.operator).await.unwrap()
+        };
+        crate::router::library::convert(main.handle());
+        let path = EvaluatePath {
+            repo: theirs.repo_key().to_owned(),
+            branch: "main".to_owned(),
+        };
+        let taken = import(State(state.clone()), Path(path), garden().into()).await;
+        assert!(
+            matches!(&taken, Err(TonkWorkerError::Router(said)) if said == EARLIER_EXPORT_OCCUPIED),
+            "{:?}",
+            taken.err()
+        );
+        assert!(main.handle().revision().is_none());
+    }
+
+    /// One of a space that was converted has rows of 0.5 too, and is taken.
+    #[dialog_common::test]
+    async fn it_imports_an_export_of_a_converted_space() {
+        let _trial = as_of(Build::Trial);
+        let state = test_state().await;
+        let made = put_repository(
+            State(state.clone()),
+            Path("moved".to_owned()),
+            HeaderMap::new(),
+            Bytes::from("{}"),
+        );
+        let (_, made) = made.await.expect("a space");
+        let path = || EvaluatePath {
+            repo: made.0.name.clone(),
+            branch: "main".to_owned(),
+        };
+        let field = "the:1ZfMCHYrHP1bYBS5y5VFdekM9hxhH4ZzXiGJ4cKxgXB";
+        let csv = format!(
+            "the,of,as,is,cause\n\
+             db.attribute/id,{field},text,xyz.tonk.agent-connection/status,\n\
+             db.attribute/pick,{field},entity,last:,\n\
+             xyz.tonk.migration/ran,tonk:migration,text,0.6,\n"
+        );
+        let before = rows(&state, &path()).await;
+        let taken = import(State(state.clone()), Path(path()), csv.into()).await;
+        assert!(taken.expect("it is taken").0.revision.is_some());
+        assert!(rows(&state, &path()).await > before);
+
+        // What a person's own definition of 0.5 became is recorded by the time
+        // the import answers, before a sync can send the rows as they came.
+        let own = "the:7cVfgArCheMR6Cs4t6vz5rfnqd56vZq4ndaBrY5xkxXy";
+        let csv = format!(
+            "the,of,as,is,cause\n\
+             db.attribute/id,{own},text,xyz.late.plant/name,\n\
+             db.attribute/as,{own},entity,text:,\n\
+             db.attribute/pick,{own},entity,last:,\n\
+             xyz.tonk.migration/ran,tonk:migration,text,0.6,\n"
+        );
+        let taken = import(State(state.clone()), Path(path()), csv.into()).await;
+        assert!(taken.expect("it is taken").0.revision.is_some());
+        let state = state.read().await;
+        let at = path();
+        let branch = state.reactor.repository(&at.repo).branch(&at.branch);
+        let csv = export_branch_csv(&state, branch).await;
+        let csv = csv.expect("the branch exports");
+        let kept = |line: &&str| line.starts_with("xyz.tonk.migration/kept") && line.contains(own);
+        assert_eq!(csv.lines().filter(kept).count(), 1, "{csv}");
+    }
 }
 
 #[cfg(all(test, target_arch = "wasm32", target_os = "unknown"))]
@@ -356,18 +612,17 @@ mod tests {
         (state, info.name)
     }
 
-    /// Seed two `attribute!:` facts on `main` so the branch has
+    /// Declare a concept on `main` so the branch has
     /// artifacts to export. Uses the evaluate route so the path is
     /// the real one a client takes.
     async fn seed(state: &AppState, repo: &str) {
         let (app, _lsp) = api_router_from_state(state.clone());
-        let doc = "attribute!: &probe-name\n  description: A name\n  the: xyz.tonk.probe/name\n  as: text\n  cardinality: :one\n";
+        let doc = "(concept :probe/name :the xyz.tonk.probe/name :as text)";
         let response = app
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/repository/{repo}/branch/main/evaluate"))
                     .method("POST")
-                    .header("content-type", "application/yaml")
                     .body(Body::from(doc))
                     .unwrap(),
             )
@@ -439,7 +694,7 @@ mod tests {
             "content-type was {content_type:?}",
         );
         assert!(
-            csv.starts_with("the,of,as,is,cause"),
+            csv.starts_with("the,of,as,is\n"),
             "export missing CSV header: {csv}",
         );
         assert!(
@@ -461,8 +716,7 @@ mod tests {
         let (status, body) = post_import(&state, &dest, &source_csv).await;
         assert_eq!(status, StatusCode::OK, "import failed: {body:?}");
         let resp: ImportResponse = serde_json::from_slice(&body).unwrap();
-        // The import committed a real revision (non-default head).
-        let _ = resp.revision;
+        assert!(resp.revision.is_some());
 
         // The destination now exports the same artifact rows the
         // source did (header + data, set-equal). Two families are
@@ -511,7 +765,9 @@ mod tests {
     #[dialog_common::test]
     async fn it_imports_an_empty_csv() {
         let (state, repo) = fresh_repo("empty-import").await;
-        let (status, _) = post_import(&state, &repo, "the,of,as,is,cause\n").await;
+        let (status, body) = post_import(&state, &repo, "the,of,as,is,cause\n").await;
         assert_eq!(status, StatusCode::OK);
+        let answer: ImportResponse = serde_json::from_slice(&body).unwrap();
+        assert!(answer.revision.is_none() && answer.left_out.is_empty());
     }
 }

@@ -21,45 +21,35 @@ B="$ROOT/bench/bin/browser.sh"
 TONK="$ROOT/target/release/tonk"
 mkdir -p "$RUN_DIR/shots"
 
-# Print the concept name a view's `model` field points at, or nothing
-# when it cannot be resolved. Never fails — the caller decides what to
-# do with an empty answer.
+# Print the model of the view a checkpoint names, or nothing when there
+# is none. Never fails: the caller decides what to do with an empty
+# answer.
 #
-# `tonk query view <view-name>` resolves the name through the branch's
-# name table, so it lands on the row whichever way the view was
-# authored: `tonk view add --name <view-name>` writes an explicit
-# `this: id:<view-name>`, while the bare anchor form (`view!:
-# &<view-name>` with no `this:`, what every scenario here uses) derives
-# a `did:key:` entity from the row's content and publishes the name as
-# a separate referent fact. Matching a hardcoded `id:<view-name>` would
-# see only the first shape.
+# `tonk view --json` lists each view with its name, `note-view/directory`,
+# the concept it shows, `note`, and the relation it is stored under,
+# `bench.note.title.view/directory`. The last says the model as a URL
+# writes it: `bench.note/title`. A checkpoint may name the view, its
+# concept, or the plural of either.
 view_model() {
   local view_name="$1"
   command -v jq >/dev/null 2>&1 || return 0
-
-  local view_json
-  view_json="$("$TONK" query view "$view_name" --json 2>/dev/null)" || return 0
-
-  local model_uri
-  model_uri="$(printf '%s' "$view_json" \
-    | jq -r '.matches_before[0].results[0].fields.model // empty' 2>/dev/null)" || return 0
-  [ -n "$model_uri" ] || return 0
-
-  # The model field holds a concept URI; the concept's own row carries
-  # the name the display route wants.
-  "$TONK" eval --no-sync --format json -c 'concept:' 2>/dev/null \
-    | jq -r --arg u "$model_uri" \
-        '.matches_before[0].results[] | select(.this == $u) | .fields.name // empty' \
-      2>/dev/null || return 0
+  "$TONK" view --json 2>/dev/null \
+    | jq -r --arg name "$view_name" '
+        ($name | rtrimstr("s")) as $one
+        | [.rows[]
+           | (.name | split("/")[0] | rtrimstr("-view")) as $view
+           | select([$view, .model] | any(. == $name or . == $one))]
+        | (map(select(.facet == "directory")) + .)[0].relation // empty
+        | sub("\\.view/[^/]*$"; "")
+        | sub("\\.(?<last>[^.]*)$"; "/\(.last)")' 2>/dev/null || return 0
 }
 
 # Resolve a display:<view-name> checkpoint to a navigable URL.
 #
 # Strategy:
 # 1. Push the repo so the browser side sees the current branch.
-# 2. Resolve the view name to the concept name of its model
-#    (`view_model` above).
-# 3. Build the URL as that model's directory route:
+# 2. Resolve the view name to its model (`view_model` above).
+# 3. Build the URL as that model's directory:
 #      /space/<SPACE_NAME>/<model>
 #
 # Falls back to the view name as the model name when the lookup fails,
@@ -85,26 +75,18 @@ resolve_display() {
   }
   rm -f "$push_stderr"
 
-  # Step 2: resolve the model concept name from the view's name.
+  # Step 2: resolve the model from the view's name.
   local model_name
   model_name="$(view_model "$view_name")"
   if [ -n "$model_name" ]; then
-    echo "shots: display:$view_name → model concept '$model_name'" >&2
+    echo "shots: display:$view_name → model '$model_name'" >&2
   else
     model_name="$view_name"
     echo "shots: display:$view_name → no model resolved, using '$model_name'" >&2
   fi
 
-  # Step 3: build the display URL as the model's directory route:
-  #   /space/<SPACE_NAME>/<model>
-  # This matches the `/{*model}` route (core.yaml), which mounts
-  # <tonk-display model=<model>> with no entity — directory mode, which
-  # resolves the model's view and renders its instances. The older
-  # `<model>!tonk:view` bang form no longer routes: `!` only has meaning
-  # in the `{entity}@{model}!{view}` route, which requires an `@entity`
-  # segment, so a bare `<model>!tonk:view` fell through to the directory
-  # route with the whole literal string as the model name and matched no
-  # concept.
+  # Step 3: the model's directory, /space/<SPACE_NAME>/<model>, which
+  # draws every record of it.
   printf '%s/space/%s/%s' "$BENCH_URL" "$SPACE_NAME" "$model_name"
 }
 

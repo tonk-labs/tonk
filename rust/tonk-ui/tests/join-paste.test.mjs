@@ -2,16 +2,10 @@
 // starts with focus in its field, except on touch, and a field error goes
 // as soon as the field is right.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { methodSource as sourceOf } from './library.mjs';
 
-const library = readFileSync(new URL('../../tonk-core/assets/library/profile.yaml', import.meta.url), 'utf8');
-const methodSource = (method) => {
-  const section = library.split('element!: &join-paste\n')[1].split(/\n(?=[a-z][a-z/-]*!:)/)[0];
-  const match = section.match(new RegExp(`\\n    ${method}: \\|\\n((?:      .*\\n|[ \\t]*\\n)+)`));
-  assert.ok(match, `join-paste has a ${method} method`);
-  return match[1];
-};
+const methodSource = (name) => sourceOf('join-paste', name);
 
 function page({ path = '/join', coarse = false } = {}) {
   const listeners = {};

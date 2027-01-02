@@ -1,6 +1,6 @@
 // The concepts the page reads, as `query` takes them: field name to
 // attribute, type and, for state kept in the session, its layer. They are
-// tree-inspector.yaml's, field for field.
+// tree-inspector.clj's, field for field.
 (self) => {
   const session = { in: 'session:' };
   const at = 'xyz.tonk.tree-inspector';

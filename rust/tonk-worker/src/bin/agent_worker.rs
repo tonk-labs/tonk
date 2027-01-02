@@ -1,5 +1,7 @@
 //! One JSON invocation on stdin, one marked JSON result on stdout. Credentials are
 //! never command-line arguments. This executable has no listener.
+// The futures of the pinned dialog nest deeper than the default limit.
+#![recursion_limit = "256"]
 use serde::Deserialize;
 use std::io::{Read, Write};
 

@@ -151,7 +151,7 @@ async fn query_field(url: &str, body: &str, field: &str) -> Option<String> {
 /// On first load the navigation predates the SW (the page is served before the
 /// SW exists), so the SW never sees a navigation for this document — the page
 /// must announce itself. `POST /api/site` (carrying the current path on
-/// `X-Tonk-Path`) makes the SW assert this tab's `tonk:site` and return the
+/// `X-Tonk-Path`) makes the SW assert this tab's `:tonk/site` and return the
 /// `site:<client-id>` entity to render against. Idempotent: re-call on
 /// navigation to update the site in place.
 #[cfg(target_arch = "wasm32")]

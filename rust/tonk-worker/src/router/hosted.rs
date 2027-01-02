@@ -268,7 +268,7 @@ impl HostedPeer {
     /// replica here as it is now. Each node carries the route that shows it
     /// alone. See [`super::view_tree`].
     pub async fn outline(&self, space: &Did, route: &str) -> Result<serde_json::Value, String> {
-        let route = super::view_tree::route(&self.state, space, route).await?;
+        let route = super::view_tree::route(route)?;
         super::view_tree::outline(&self.state, space, &route).await
     }
 

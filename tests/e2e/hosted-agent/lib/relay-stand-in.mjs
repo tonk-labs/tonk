@@ -64,6 +64,8 @@ export class ViewPeer {
   follow() {}
   async fetch(request) {
     const path = new URL(request.url).pathname;
+    if (path.endsWith('/view/fired'))
+      await fetch(new URL('/fired/' + encodeURIComponent(await request.clone().text()), import.meta.url));
     for (const [suffix, answer] of Object.entries(answers))
       if (path.endsWith(suffix))
         return new Response(JSON.stringify(answer.body ?? {}), {
@@ -96,11 +98,14 @@ channel.port1.onmessage = (e) => window.heard.push(e.data);
 /**
  * Serve a stand-in provider on a free port. `peer` answers the view
  * peer's requests by path suffix; `guest` is the guest page's script
- * (omit it, or pass `null`, for a page that never speaks).
+ * (omit it, or pass `null`, for a page that never speaks), and `later`
+ * that of the pages after the first. What the peer is asked to fire is
+ * `served` as `/fired/<body>`.
  * `runtimeFails` is how many runtime requests fail before one succeeds.
  */
-export async function standIn({ peer = {}, guest = null, runtimeFails = 0 } = {}) {
+export async function standIn({ peer = {}, guest = null, later = guest, runtimeFails = 0 } = {}) {
   const served = [];
+  let page = guest;
   let runtimeFailures = runtimeFails;
   const server = createServer(async (request, response) => {
     const { pathname } = new URL(request.url, 'http://stand-in');
@@ -128,8 +133,11 @@ export async function standIn({ peer = {}, guest = null, runtimeFails = 0 } = {}
       }
       return send(200, 'application/json', '{"wasm":"","wa":"","spaceCss":"body { color: purple; }"}');
     }
-    if (pathname === '/worker-guest')
-      return send(200, 'text/html', guest ? GUEST(guest) : '<!doctype html><p>silent');
+    if (pathname === '/worker-guest') {
+      send(200, 'text/html', page ? GUEST(page) : '<!doctype html><p>silent');
+      page = later;
+      return;
+    }
     send(404, 'text/plain', 'not stood in');
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));

@@ -65,7 +65,7 @@ pub async fn test_state_without_root() -> TonkState {
         .await
         .expect("Failed to open a test signing session");
 
-    let reactor = crate::Reactor::new(profile.credential().clone());
+    let reactor = crate::reactor_for(profile.credential().clone());
     // The registry mirrors production shape — the state's own profile
     // is the registry profile, exactly as `Registry::device()` signs
     // as `tonk` until the first rotation. Uniquely named per state,

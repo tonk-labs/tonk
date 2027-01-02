@@ -72,11 +72,26 @@ The host must honor the supplied abort signal; cancelling a dispatched write
 does not prove rollback. Remote account mutation and UI confirmation are outside
 this core's authority.
 
-Query `concept:` to discover schemas and `tonk/repository:` for space metadata.
-Use the spaces guide's command recipe for rename and the ordinary evaluator for
-library installation. `tonk_guide` and `tonk://guide/<topic>` serve the same manuals.
+Read the agent guide for schema discovery and the spaces guide for rename
+authority. To inspect stored definitions with `tonk_query` send this document.
+
+```clj
+(select (:memory claim-many {:the :dialog.concept/value :of ?claim :is ?definition}))
+```
+
+Use the ordinary evaluator for authorized library installation. `tonk_guide` and `tonk://guide/<topic>` serve the same manuals.
 Account discovery is optional; account-level creation remains a separate host
 capability. There is no arbitrary account/profile evaluator.
+
+## Checking the manuals
+
+From the Tonk root, run `node mcp/scripts/build-authoring-guides.mjs` after
+editing a CLI guide. With Dialog's `feat/notation-integration` checked out
+beside Tonk, run `python3 scripts/check-notation.py ../dialog-db`. It needs
+Python 3, Cargo and Node. It checks the documents without opening a space,
+then compares the bundled manuals with their sources. Each example stands
+alone. Use a `clj` fence and add `error="expected diagnostic text"` after
+the language for a deliberate refusal.
 
 ## Development
 

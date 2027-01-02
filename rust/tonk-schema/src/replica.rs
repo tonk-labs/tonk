@@ -484,6 +484,29 @@ impl BranchUpstream {
     }
 }
 
+/// A local branch that isn't listed or returned to any more, since the
+/// account it held was deleted.
+///
+/// Lives on `meta`, and stays there after the branch's own record is
+/// retracted.
+#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RetiredBranch {
+    /// The local branch.
+    pub this: Entity,
+    /// Always `true`.
+    pub retired: crate::domain::tonk_branch::Retired,
+}
+
+impl RetiredBranch {
+    /// Record that `branch` isn't used any more.
+    pub fn new(branch: &Branch) -> Self {
+        Self {
+            this: branch.this.clone(),
+            retired: crate::domain::tonk_branch::Retired(true),
+        }
+    }
+}
+
 /// Which branch a replica is currently on.
 ///
 /// The one piece of branch bookkeeping dialog does not model: it says
@@ -691,6 +714,11 @@ impl Replica {
     /// `paused` (the durable bool lives on the replica, off the chip's branch).
     pub const PAUSED: &'static str = "sync:paused";
 
+    /// `tonk/sync` `status` URI: the user paused auto-sync, and the space
+    /// holds what tonk 0.5 wrote and something brought late. It is converted
+    /// only with a push, so it waits until sync is on again.
+    pub const PAUSED_LATE: &'static str = "sync:paused-late";
+
     /// The fixed entity the live sync `status` overlay is keyed on —
     /// `state:here`, a well-known singleton (like `tonk:join/status`) so the
     /// chip can subscribe without resolving this device's replica entity.
@@ -745,6 +773,12 @@ impl Replica {
     /// unambiguously on each.
     pub fn paused_status() -> SyncStatusAttr {
         SyncStatusAttr(Self::PAUSED.parse().expect("sync:paused parses"))
+    }
+
+    /// The `status` value for a paused replica that holds
+    /// [late data](Self::PAUSED_LATE).
+    pub fn paused_late_status() -> SyncStatusAttr {
+        SyncStatusAttr(Self::PAUSED_LATE.parse().expect("sync:paused-late parses"))
     }
 
     /// The `status` value for an in-flight / due sync.

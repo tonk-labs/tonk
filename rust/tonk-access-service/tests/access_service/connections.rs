@@ -172,14 +172,13 @@ async fn grant(
 async fn request(
     chain: &DelegationChain,
     holder: &Ed25519Signer,
-    service: &str,
     subject: &Did,
     cmd: Vec<String>,
     args: BTreeMap<String, Promised>,
 ) -> Vec<u8> {
     let invocation = InvocationBuilder::new()
         .issuer(Signer::from(holder.clone()))
-        .audience(&service.parse::<Did>().unwrap())
+        .audience(subject)
         .subject(subject)
         .command(cmd)
         .arguments(args)
@@ -207,7 +206,6 @@ async fn connection_six_leaf_grants_transfer_storage_and_reject_escalation() -> 
             let bytes = request(
                 &chain,
                 &holder,
-                &fixture.env.service_did,
                 &owner.did(),
                 command(operation, resource),
                 arguments(resource),
@@ -231,7 +229,6 @@ async fn connection_six_leaf_grants_transfer_storage_and_reject_escalation() -> 
                     request(
                         &chain,
                         &holder,
-                        &fixture.env.service_did,
                         &owner.did(),
                         command(operation, resource),
                         invalid,
@@ -257,7 +254,6 @@ async fn connection_six_leaf_grants_transfer_storage_and_reject_escalation() -> 
                     request(
                         &chain,
                         &holder,
-                        &fixture.env.service_did,
                         &owner.did(),
                         cmd,
                         arguments("archive/block")
@@ -311,19 +307,10 @@ async fn connection_standard_revocation_denies_bearer_copies_and_rotated_descend
     let derived1 = operator_chain(&read, &first, &op1).await;
     let derived2 = operator_chain(&read, &second, &op2).await;
     let make = |chain: DelegationChain, holder: Ed25519Signer| {
-        let service = fixture.env.service_did.clone();
         let subject = owner.did();
         async move {
             let cmd = chain.proofs().last().unwrap().command().0.clone();
-            request(
-                &chain,
-                &holder,
-                &service,
-                &subject,
-                cmd,
-                arguments("archive/block"),
-            )
-            .await
+            request(&chain, &holder, &subject, cmd, arguments("archive/block")).await
         }
     };
     fixture
@@ -430,7 +417,6 @@ async fn connection_rejects_wrong_subject_key_tampered_proof_and_expired_ancesto
                     request(
                         &read,
                         key,
-                        &fixture.env.service_did,
                         &subject,
                         command("get", "archive/block"),
                         arguments("archive/block")
@@ -445,7 +431,6 @@ async fn connection_rejects_wrong_subject_key_tampered_proof_and_expired_ancesto
     let mut tampered = request(
         &read,
         &holder,
-        &fixture.env.service_did,
         &owner.did(),
         command("get", "archive/block"),
         arguments("archive/block"),
@@ -469,7 +454,6 @@ async fn connection_rejects_wrong_subject_key_tampered_proof_and_expired_ancesto
             request(
                 &derived,
                 &operator,
-                &fixture.env.service_did,
                 &owner.did(),
                 command("get", "archive/block"),
                 arguments("archive/block"),
@@ -497,7 +481,6 @@ async fn connection_worker_standard_revocation_survives_persisted_kv_restart() -
         let second = Ed25519Signer::import(&[74; 32]).await?;
         let operator = Ed25519Signer::generate().await?;
         let sibling_key = Ed25519Signer::generate().await?;
-        let service = Ed25519Signer::import(&[93; 32]).await?;
         let mut read = grant(&space, &holder, "get", "archive/block", expiry()).await;
         let account = Ed25519Signer::generate().await?;
         let other_browser = Ed25519Signer::generate().await?;
@@ -535,7 +518,6 @@ async fn connection_worker_standard_revocation_survives_persisted_kv_restart() -
                 request(
                     chain,
                     key,
-                    service.did().as_str(),
                     &space.did(),
                     command("get", "archive/block"),
                     arguments("archive/block"),
@@ -578,7 +560,7 @@ async fn connection_worker_standard_revocation_survives_persisted_kv_restart() -
             &fixture,
             serde_json::to_vec(&serde_json::json!({
                 "subject": space.did().to_string(), "revoker": verified.subject.to_string(), "target": target.to_string(), "targetBytes": target.to_bytes(), "invocations": invocations,
-                "revocation": revocation, "sibling": request(&sibling, &sibling_key, service.did().as_str(), &space.did(), command("get", "archive/block"), arguments("archive/block")).await,
+                "revocation": revocation, "sibling": request(&sibling, &sibling_key, &space.did(), command("get", "archive/block"), arguments("archive/block")).await,
             }))?,
         )?;
         let result = std::process::Command::new("node")
@@ -656,17 +638,7 @@ async fn connection_member_issuer_and_same_account_device_revoke_six_leaves() ->
             let cmd = chain.proofs().last().unwrap().command().0.clone();
             let resource = format!("{}/{}", cmd[2], cmd[3]);
             fixture
-                .permit(
-                    request(
-                        chain,
-                        holder,
-                        &fixture.env.service_did,
-                        &owner.did(),
-                        cmd,
-                        arguments(&resource),
-                    )
-                    .await,
-                )
+                .permit(request(chain, holder, &owner.did(), cmd, arguments(&resource)).await)
                 .await?;
         }
     }
@@ -725,17 +697,7 @@ async fn connection_member_issuer_and_same_account_device_revoke_six_leaves() ->
             let cmd = chain.proofs().last().unwrap().command().0.clone();
             let resource = format!("{}/{}", cmd[2], cmd[3]);
             let response = fixture
-                .post(
-                    request(
-                        chain,
-                        holder,
-                        &fixture.env.service_did,
-                        &owner.did(),
-                        cmd,
-                        arguments(&resource),
-                    )
-                    .await,
-                )
+                .post(request(chain, holder, &owner.did(), cmd, arguments(&resource)).await)
                 .await?;
             if index < 2 {
                 assert_eq!(response.status().as_u16(), 403);

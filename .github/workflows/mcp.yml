@@ -38,7 +38,9 @@ jobs:
   core:
     name: MCP contracts and ordinary worker
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Two builds of the worker take 45 minutes alone when nothing of its
+    # dependencies is cached, and only a job that ends saves the cache.
+    timeout-minutes: 80
     env:
       # nothing-but-nix gives reclaimed disk space to /nix, not the checkout.
       # Its background cleanup also removes ~/.cargo during later build steps.

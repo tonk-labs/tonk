@@ -141,8 +141,6 @@ pub struct Device<'a> {
     pub signer: &'a Signer,
     /// Root to device delegation, absent for a root signer.
     pub identity: Option<&'a DelegationChain>,
-    /// Access service DID.
-    pub service: &'a Did,
 }
 
 impl Device<'_> {
@@ -158,7 +156,7 @@ impl Device<'_> {
         let authority = if let Some(path) = path {
             let call = InvocationBuilder::new()
                 .issuer(self.signer.clone())
-                .audience(self.service)
+                .audience(&slot.space)
                 .subject(&slot.space)
                 .command(vec!["use".into(), "personal-invite".into()])
                 .expiration(expiry)
@@ -179,7 +177,7 @@ impl Device<'_> {
         })?;
         let call = InvocationBuilder::new()
             .issuer(self.signer.clone())
-            .audience(self.service)
+            .audience(self.account)
             .subject(self.account)
             .command(vec!["personal-invite".into()])
             .expiration(expiry)

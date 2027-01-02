@@ -7,19 +7,8 @@ const n = Number(process.argv[2] ?? 5);
 const sessions = (process.argv[3] ?? "default").split(",");
 const tokens = (process.argv[4] ?? ".token").split(",").map((f) => JSON.parse(readFileSync(f, "utf8")));
 const { space } = tokens[0];
-const SCHEMA = `attribute!: &spike-note-title
-  description: Title
-  the: spike.note/title
-  as: text
-attribute!: &spike-note-tag
-  description: Tag
-  the: spike.note/tag
-  as: text
-concept!: &spike-note
-  description: A note
-  with:
-    title: spike-note-title
-    tag: spike-note-tag
+const SCHEMA = `(concept :note/title :the spike.note/title :as text @description "Title")
+(concept :note/tag :the spike.note/tag :as text @description "Tag")
 `;
 const post = (path, body, i = 0) =>
   fetch(`${WORKER}/${space}/${path}`, {
@@ -33,7 +22,7 @@ const run = Date.now();
 const started = performance.now();
 const results = await Promise.all(
   Array.from({ length: n }, (_, i) =>
-    post("api/evaluate", `spike-note!:\n  this: urn:spike:concurrent:${run}:${i}\n  title: "concurrent ${i}"\n  tag: "concurrent-${run}"\n`, i).then(async (r) => {
+    post("api/evaluate", `(assert (urn:spike:concurrent:${run}:${i} :note/title "concurrent ${i}" :note/tag "concurrent-${run}"))`, i).then(async (r) => {
       const text = await r.text();
       let revision = null;
       try { revision = JSON.parse(text).revision_after; } catch {}
@@ -46,7 +35,7 @@ for (const r of results) {
   if (r.status !== 200) console.log("  ", r.text);
   else console.log(`   issuer=${r.revision?.issuer} edition=${r.revision?.edition}`);
 }
-const read = await post("api/query", `spike.note:\n  this: ?n\n  tag: "concurrent-${run}"\n`);
+const read = await post("api/query", `(select (?note :note/tag "concurrent-${run}"))`);
 const body = await read.json();
 const found = new Set(JSON.stringify(body.matches_after ?? body).match(/urn:spike:concurrent:\d+:\d+/g) ?? []).size;
 console.log(`read back: ${found} of ${n}`);

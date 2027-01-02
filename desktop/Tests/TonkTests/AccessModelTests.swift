@@ -18,16 +18,13 @@ final class AccessModelTests: XCTestCase {
 
   func testViewsAreTheHomeThenTheSpacesOwnDirectoriesByName() {
     let views = AccessModel.views(
-      home: ["model": "id:card", "name": "card"],
-      directories: [
-        ["model": "concept:Bf4r", "name": "task-list"], ["model": "id:card", "name": "card"],
-        ["model": "concept:Zz", "name": NSNull()],
-      ])
+      home: ["model": "app.board/card"],
+      directories: [["model": "app.board/task-list"], ["model": "app.board/card"], ["model": "app/zz"]])
     XCTAssertEqual(views.map(\.title), ["Card", "Task list", "Zz"])
     XCTAssertEqual(views.map(\.isHome), [true, false, false])
     // A space still on the blank canvas opens its home all the same.
     XCTAssertEqual(
-      AccessModel.views(home: ["model": "tonk:blank"], directories: []).map(\.title), ["Home"])
+      AccessModel.views(home: ["model": "xyz.tonk/blank"], directories: []).map(\.title), ["Home"])
     XCTAssertEqual(AccessModel.views(home: nil, directories: nil).map(\.title), ["Home"])
   }
 

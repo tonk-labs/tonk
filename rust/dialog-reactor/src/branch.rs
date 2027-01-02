@@ -5,6 +5,7 @@ mod reference;
 mod session;
 mod state;
 
-pub use reference::{BranchReference, ProfileUpgrade, Upgraded, migrate};
+pub use reference::{BranchReference, ProfileUpgrade, migrate};
 pub use session::BranchSession;
-pub use state::{BranchState, DeliveryHold};
+pub(crate) use state::is_own;
+pub use state::{BranchState, DeliveryHold, Step, Waiting};

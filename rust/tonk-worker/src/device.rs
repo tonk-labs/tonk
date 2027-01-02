@@ -307,7 +307,7 @@ impl Registry {
             create,
             dialog_repository::ACCESS_BRANCH,
             &self.caches,
-            &dialog_reactor::ProfileUpgrade,
+            &dialog_reactor::ProfileUpgrade(&crate::router::library::Shipped),
         )
         .await?;
         tonk_account::peer::migrate_site_secrets(
@@ -316,7 +316,11 @@ impl Registry {
             &legacy_sites(crate::router::repository::PROFILE_BRANCH),
         )
         .await
-        .map_err(|error| dialog_peer::PeerError::State(error.to_string()))?;
+        .map_err(|error| {
+            dialog_peer::PeerError::State(dialog_repository::ResolveError::Storage(
+                error.to_string(),
+            ))
+        })?;
         Ok(profile)
     }
 
@@ -341,7 +345,7 @@ impl Registry {
             false,
             branch,
             &self.caches,
-            &dialog_reactor::ProfileUpgrade,
+            &dialog_reactor::ProfileUpgrade(&crate::router::library::Shipped),
         )
         .await
         .map_err(|error| {
@@ -544,7 +548,7 @@ impl Registry {
         // The roster is written directly, outside the reactor: a roster an
         // earlier release wrote is moved to this release's format first,
         // since a commit into the earlier layout is refused.
-        dialog_reactor::migrate(&branch, operator)
+        dialog_reactor::migrate(&branch, &crate::router::library::Shipped, operator)
             .await
             .map_err(|error| {
                 TonkWorkerError::Internal(format!("failed to migrate the profile roster: {error}"))

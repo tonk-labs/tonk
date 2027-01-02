@@ -1997,7 +1997,8 @@ mod blob_snapshot {
         (objects, token)
     }
 
-    async fn list(
+    /// Every stored object, as its key and ETag.
+    pub async fn list(
         credential: &S3Credential,
         address: &Address,
     ) -> anyhow::Result<Vec<(String, String)>> {
@@ -2082,6 +2083,23 @@ mod blob_snapshot {
                 false
             });
         }
+    }
+}
+
+impl AccessServiceAddress {
+    /// Everything replicas pushed here, heads and blocks, as each object's
+    /// key and ETag in order. Where two answers are the same, nothing was
+    /// pushed between them.
+    pub async fn stored(&self) -> anyhow::Result<Vec<(String, String)>> {
+        let address = Address::builder(&self.s3_endpoint)
+            .region("us-east-1")
+            .bucket(&self.bucket)
+            .path_style(true)
+            .build()?;
+        let credential = S3Credential::new(&self.access_key_id, &self.secret_access_key);
+        let mut stored = blob_snapshot::list(&credential, &address).await?;
+        stored.sort();
+        Ok(stored)
     }
 }
 

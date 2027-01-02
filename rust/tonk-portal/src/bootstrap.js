@@ -70,6 +70,13 @@
     if(c.hash){ headers.push(["x-tonk-hash",c.hash]); }
     return headers;
   }
+  // A context header the request sets itself is the request's: adding the
+  // context's too would send two, which arrive joined (`a, b`) as one
+  // value nothing can parse.
+  function withContext(headers){
+    var own={}; headers.forEach(function(h){ own[String(h[0]).toLowerCase()]=true; });
+    return contextHeaders().filter(function(h){ return !own[h[0]]; }).concat(headers);
+  }
   function call(type,extra){
     return ready.then(function(){
       return new Promise(function(resolve,reject){
@@ -96,13 +103,37 @@
     inflightQ.set(key,p);
     return p;
   }
+  function uuid(){
+    var b=crypto.getRandomValues(new Uint8Array(16));
+    b[6]=b[6]&15|64; b[8]=b[8]&63|128;
+    var hex=Array.from(b,function(n){return (n+256).toString(16).slice(1);}).join("");
+    return "urn:uuid:"+hex.replace(/^(.{8})(.{4})(.{4})(.{4})/,"$1-$2-$3-$4-");
+  }
   var tonk={
     context:{this:"",model:""},
     ready:ready,
     preview:function(request){return call("preview",{request:request});},
     query:function(body,ctx){return dedupQuery(withRoute({body:body},ctx));},
     transact:function(request,ctx){return call("transact",withRoute({request:request},ctx));},
-    // Evaluate an asserted-notation document against the branch. `detail` carries
+    // Send a command by the name the library declares it under, with its
+    // record's members: `invoke(":space/create", {name, open}, {follow:true})`.
+    // The worker types each member by that declaration and refuses what does
+    // not fit; `undefined` and `null` are left out. `options.with` is the
+    // branch, as for the others. Resolves to the command's entity once it
+    // has landed, without waiting for what answers it.
+    invoke:function(command,record,options){
+      options=options||{};
+      var members={};
+      Object.keys(record||{}).forEach(function(name){
+        if(record[name]!==undefined&&record[name]!==null) members[name]=record[name];
+      });
+      var invocation={command:String(command),record:members,this:options.this||uuid()};
+      if(options.follow) invocation.followed_at=Date.now();
+      return call("transact",withRoute({request:{invoke:invocation}},options)).then(function(){
+        return invocation.this;
+      });
+    },
+    // Evaluate a notation document against the branch. `detail` carries
     // {document, transact}; the parent relays it to the installed host's
     // consumer path, which performs the typed evaluate and returns its parsed result.
     evaluate:function(detail){return call("evaluate",{document:(detail&&detail.document)||"",transact:!(detail&&detail.transact===false)});},
@@ -187,6 +218,15 @@
             method:req.method||"GET",headers:req.headers||[],body:req.body});
         });
       });
+    },
+    // What the host posts for this guest should it go before it does so itself:
+    // `requests`, `{path, headers, body}` each, in place of what `key` left
+    // before. A guest that is closed sends nothing any more.
+    will:function(key,requests){
+      requests=requests.map(function(request){
+        return {path:request.path,headers:withContext(request.headers||[]),body:request.body};
+      });
+      ready.then(function(){port.postMessage({v:1,type:"will",key:key,requests:requests});});
     },
     subscribe:function(body,ctx){
       var id=mint();
@@ -317,6 +357,9 @@
             cancel:function(){ sp.postMessage({type:"cancel"}); sp.close(); }
           });
         }
+        // A response of these may have no body, and one relayed as an empty
+        // stream would throw here and leave the caller waiting.
+        if(env.status===204||env.status===205||env.status===304) body=null;
         var rebuilt=new Response(body,
           {status:env.status,statusText:env.statusText,headers:headers});
         // `url` is a readonly getter the constructor can't populate, so a
@@ -462,14 +505,7 @@
       var text=String(document.getSelection()||"").trim().slice(0,4096);
       if(text===reportedSelection) return;
       reportedSelection=text;
-      tonk.transact({claims:[{op:"assert",application:{
-        predicate:{kind:"transient",concept:{
-          description:"Report what the page in a tab has selected.",
-          with:{
-            site:{the:"xyz.tonk.command.site-select/site",as:"Entity"},
-            text:{the:"xyz.tonk.command.site-select/text",as:"Text"},
-            time:{the:"xyz.tonk.command.site-select/time",as:"Float"}}}},
-        parameters:{site:site,text:text,time:Date.now()}}}]}).catch(function(){});
+      tonk.invoke(":tonk/site-select",{site:site,text:text,time:Date.now()}).catch(function(){});
     },250);
   });
 
@@ -544,11 +580,7 @@
       else if(Array.isArray(hsrc)){ headers=headers.concat(hsrc); }
       else { for(var k in hsrc){ if(Object.prototype.hasOwnProperty.call(hsrc,k)){headers.push([k,hsrc[k]]);} } }
     }
-    // A context header the request sets itself is the request's: adding the
-    // context's too would send two, which arrive joined (`a, b`) as one
-    // value nothing can parse.
-    var own={}; headers.forEach(function(h){ own[String(h[0]).toLowerCase()]=true; });
-    headers=contextHeaders().filter(function(h){ return !own[h[0]]; }).concat(headers);
+    headers=withContext(headers);
     if(init&&"body"in init){ bodyP=Promise.resolve(init.body); }
     else if(reqLike&&!reqLike.bodyUsed&&reqLike.body){ bodyP=reqLike.clone().text(); }
     return bodyP.then(function(body){

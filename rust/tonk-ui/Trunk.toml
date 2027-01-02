@@ -15,7 +15,7 @@ command_arguments = ["scripts/hash-guest.sh"]
 [serve]
 port = 8080
 # Disable trunk's built-in reload-everything client. A change to a
-# served asset (notably `/library/core.yaml`) otherwise reloads the
+# served asset (notably `/library/core.clj`) otherwise reloads the
 # whole page even when no code changed. The dev-only `hot-swap.js`
 # client connects to trunk's change channel instead and re-seeds the
 # standard library in place, reloading only on a genuine wasm change.
@@ -26,7 +26,6 @@ no_autoreload = true
 # triggers a rebuild instead of silently serving a stale binary. Three bundles
 # pull from the workspace:
 #   - tonk-ui wasm (the page) — directly + via the in-SW tonk-worker.
-#   - tonk-worker (the SW) — incl. tonk-router (route matching).
 #   - the sealed-guest wasm (tonk-guest) — display/board/workspace/tree/
 #     inspector/portal register the elements rendered inside the iframe.
 # A crate missing here means its edits never reach the dev server (e.g. a
@@ -53,16 +52,10 @@ watch = [
     "../tonk-identity",
     "../tonk-account",
     "../dialog-reactor",
-    "../tonk-router",
     "../tonk-language-server",
-    "../tonk-analyzer",
-    "../tonk-evaluator",
+    "../tonk-document",
     "../tonk-schema",
-    "../tonk-analyzer",
-    "../tonk-evaluator",
     "../tonk-render",
-    "../tonk-template",
-    "../tonk-notation",
     "../tonk-display",
     "../tonk-host",
     "../tonk-portal",

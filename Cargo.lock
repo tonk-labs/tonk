@@ -145,12 +145,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "arraydeque"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d902e3d592a523def97af8f317b08ce16b7ab854c1985a0c671e6f15cebc236"
-
-[[package]]
 name = "arrayref"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1025,8 +1019,8 @@ dependencies = [
 
 [[package]]
 name = "dialog-capability"
-version = "0.5.1"
-source = "git+https://github.com/dialog-db/dialog-db.git?tag=v0.5.1#fae15ac109ecfec633458c94d41d3e6e34c3c9bc"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
 dependencies = [
  "async-trait",
  "base58",
@@ -1051,8 +1045,8 @@ dependencies = [
 
 [[package]]
 name = "dialog-common"
-version = "0.5.1"
-source = "git+https://github.com/dialog-db/dialog-db.git?tag=v0.5.1#fae15ac109ecfec633458c94d41d3e6e34c3c9bc"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1084,8 +1078,8 @@ dependencies = [
 
 [[package]]
 name = "dialog-corpus"
-version = "0.5.1"
-source = "git+https://github.com/dialog-db/dialog-db.git?tag=v0.5.1#fae15ac109ecfec633458c94d41d3e6e34c3c9bc"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
 dependencies = [
  "arrayref",
  "async-stream",
@@ -1101,6 +1095,8 @@ dependencies = [
  "ed25519-dalek 2.2.0",
  "futures-util",
  "getrandom 0.2.17",
+ "hashbrown 0.16.1",
+ "ipld-core",
  "leb128",
  "memchr",
  "merkle-reference",
@@ -1124,8 +1120,8 @@ dependencies = [
 
 [[package]]
 name = "dialog-credentials"
-version = "0.5.1"
-source = "git+https://github.com/dialog-db/dialog-db.git?tag=v0.5.1#fae15ac109ecfec633458c94d41d3e6e34c3c9bc"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
 dependencies = [
  "aes-gcm",
  "async-trait",
@@ -1150,8 +1146,8 @@ dependencies = [
 
 [[package]]
 name = "dialog-csv"
-version = "0.5.1"
-source = "git+https://github.com/dialog-db/dialog-db.git?tag=v0.5.1#fae15ac109ecfec633458c94d41d3e6e34c3c9bc"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
 dependencies = [
  "async-trait",
  "csv-async",
@@ -1164,8 +1160,8 @@ dependencies = [
 
 [[package]]
 name = "dialog-did-web"
-version = "0.5.1"
-source = "git+https://github.com/dialog-db/dialog-db.git?tag=v0.5.1#fae15ac109ecfec633458c94d41d3e6e34c3c9bc"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
 dependencies = [
  "async-trait",
  "base58",
@@ -1187,8 +1183,8 @@ dependencies = [
 
 [[package]]
 name = "dialog-effects"
-version = "0.5.1"
-source = "git+https://github.com/dialog-db/dialog-db.git?tag=v0.5.1#fae15ac109ecfec633458c94d41d3e6e34c3c9bc"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
 dependencies = [
  "async-trait",
  "base58",
@@ -1201,9 +1197,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "dialog-html"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
+dependencies = [
+ "blake3",
+ "dialog-corpus",
+ "dialog-notation",
+ "js-sys",
+ "serde",
+ "thiserror 2.0.18",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "dialog-identity"
-version = "0.5.1"
-source = "git+https://github.com/dialog-db/dialog-db.git?tag=v0.5.1#fae15ac109ecfec633458c94d41d3e6e34c3c9bc"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
 dependencies = [
  "async-trait",
  "dialog-capability",
@@ -1220,8 +1231,8 @@ dependencies = [
 
 [[package]]
 name = "dialog-macros"
-version = "0.5.1"
-source = "git+https://github.com/dialog-db/dialog-db.git?tag=v0.5.1#fae15ac109ecfec633458c94d41d3e6e34c3c9bc"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
 dependencies = [
  "blake3",
  "convert_case 0.6.0",
@@ -1232,8 +1243,8 @@ dependencies = [
 
 [[package]]
 name = "dialog-network"
-version = "0.5.1"
-source = "git+https://github.com/dialog-db/dialog-db.git?tag=v0.5.1#fae15ac109ecfec633458c94d41d3e6e34c3c9bc"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
 dependencies = [
  "async-trait",
  "dialog-capability",
@@ -1248,17 +1259,40 @@ dependencies = [
 ]
 
 [[package]]
-name = "dialog-number"
-version = "0.5.1"
-source = "git+https://github.com/dialog-db/dialog-db.git?tag=v0.5.1#fae15ac109ecfec633458c94d41d3e6e34c3c9bc"
+name = "dialog-notation"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
 dependencies = [
+ "base58",
+ "dialog-capability",
+ "dialog-common",
+ "dialog-corpus",
+ "dialog-effects",
+ "dialog-query",
+ "dialog-repository",
+ "dialog-search-tree",
+ "futures-util",
+ "merkle-reference",
+ "serde_json",
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "dialog-number"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
+dependencies = [
+ "num-bigint",
+ "num-integer",
+ "serde",
+ "thiserror 2.0.18",
  "zmij",
 ]
 
 [[package]]
 name = "dialog-peer"
-version = "0.5.1"
-source = "git+https://github.com/dialog-db/dialog-db.git?tag=v0.5.1#fae15ac109ecfec633458c94d41d3e6e34c3c9bc"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1299,8 +1333,8 @@ dependencies = [
 
 [[package]]
 name = "dialog-peer-iroh"
-version = "0.5.1"
-source = "git+https://github.com/dialog-db/dialog-db.git?tag=v0.5.1#fae15ac109ecfec633458c94d41d3e6e34c3c9bc"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
 dependencies = [
  "async-trait",
  "base58",
@@ -1323,8 +1357,8 @@ dependencies = [
 
 [[package]]
 name = "dialog-query"
-version = "0.5.1"
-source = "git+https://github.com/dialog-db/dialog-db.git?tag=v0.5.1#fae15ac109ecfec633458c94d41d3e6e34c3c9bc"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -1343,7 +1377,9 @@ dependencies = [
  "futures-util",
  "ipld-core",
  "merkle-reference",
+ "pin-project-lite",
  "serde",
+ "serde_ignored",
  "serde_ipld_dagcbor",
  "serde_json",
  "sieve-cache",
@@ -1368,14 +1404,18 @@ dependencies = [
  "dialog-corpus",
  "dialog-credentials",
  "dialog-effects",
+ "dialog-notation",
  "dialog-peer",
  "dialog-query",
+ "dialog-remote-ucan",
  "dialog-repository",
  "dialog-search-tree",
  "dialog-storage",
+ "dialog-varsig",
  "futures-util",
  "ipld-core",
  "parking_lot",
+ "ruzstd",
  "send_wrapper",
  "serde",
  "serde_json",
@@ -1383,9 +1423,11 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "tonk-account",
- "tonk-evaluator",
+ "tonk-document",
  "tonk-intent",
+ "tonk-library",
  "tonk-lingo",
+ "tonk-migration",
  "tonk-schema",
  "wasm-bindgen-test",
  "web-sys",
@@ -1394,8 +1436,8 @@ dependencies = [
 
 [[package]]
 name = "dialog-remote-fs"
-version = "0.5.1"
-source = "git+https://github.com/dialog-db/dialog-db.git?tag=v0.5.1#fae15ac109ecfec633458c94d41d3e6e34c3c9bc"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
 dependencies = [
  "async-trait",
  "dialog-capability",
@@ -1411,8 +1453,8 @@ dependencies = [
 
 [[package]]
 name = "dialog-remote-s3"
-version = "0.5.1"
-source = "git+https://github.com/dialog-db/dialog-db.git?tag=v0.5.1#fae15ac109ecfec633458c94d41d3e6e34c3c9bc"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1452,8 +1494,8 @@ dependencies = [
 
 [[package]]
 name = "dialog-remote-ucan"
-version = "0.5.1"
-source = "git+https://github.com/dialog-db/dialog-db.git?tag=v0.5.1#fae15ac109ecfec633458c94d41d3e6e34c3c9bc"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1489,8 +1531,8 @@ dependencies = [
 
 [[package]]
 name = "dialog-remote-ucan-s3"
-version = "0.5.1"
-source = "git+https://github.com/dialog-db/dialog-db.git?tag=v0.5.1#fae15ac109ecfec633458c94d41d3e6e34c3c9bc"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1527,8 +1569,8 @@ dependencies = [
 
 [[package]]
 name = "dialog-repository"
-version = "0.5.1"
-source = "git+https://github.com/dialog-db/dialog-db.git?tag=v0.5.1#fae15ac109ecfec633458c94d41d3e6e34c3c9bc"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -1558,6 +1600,7 @@ dependencies = [
  "hashbrown 0.16.1",
  "ipld-core",
  "parking_lot",
+ "pin-project-lite",
  "serde",
  "serde_bytes",
  "serde_ipld_dagcbor",
@@ -1571,9 +1614,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "dialog-router"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
+dependencies = [
+ "dialog-corpus",
+ "dialog-notation",
+ "dialog-repository",
+ "futures-util",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "dialog-search-tree"
-version = "0.5.1"
-source = "git+https://github.com/dialog-db/dialog-db.git?tag=v0.5.1#fae15ac109ecfec633458c94d41d3e6e34c3c9bc"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -1605,8 +1660,8 @@ dependencies = [
 
 [[package]]
 name = "dialog-storage"
-version = "0.5.1"
-source = "git+https://github.com/dialog-db/dialog-db.git?tag=v0.5.1#fae15ac109ecfec633458c94d41d3e6e34c3c9bc"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -1648,8 +1703,8 @@ dependencies = [
 
 [[package]]
 name = "dialog-ucan"
-version = "0.5.1"
-source = "git+https://github.com/dialog-db/dialog-db.git?tag=v0.5.1#fae15ac109ecfec633458c94d41d3e6e34c3c9bc"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
 dependencies = [
  "async-trait",
  "base58",
@@ -1669,8 +1724,8 @@ dependencies = [
 
 [[package]]
 name = "dialog-ucan-core"
-version = "0.5.1"
-source = "git+https://github.com/dialog-db/dialog-db.git?tag=v0.5.1#fae15ac109ecfec633458c94d41d3e6e34c3c9bc"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
 dependencies = [
  "base64",
  "dialog-common",
@@ -1698,8 +1753,8 @@ dependencies = [
 
 [[package]]
 name = "dialog-varsig"
-version = "0.5.1"
-source = "git+https://github.com/dialog-db/dialog-db.git?tag=v0.5.1#fae15ac109ecfec633458c94d41d3e6e34c3c9bc"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
 dependencies = [
  "dialog-common",
  "ed25519-dalek 2.2.0",
@@ -1897,15 +1952,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "encoding_rs"
-version = "0.8.35"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "75030f3c4f45dafd7586dd6780965a8c7e8e285a5ecb86713e63a79c5b2766f3"
-dependencies = [
- "cfg-if",
-]
-
-[[package]]
 name = "equivalent"
 version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2005,21 +2051,15 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
 name = "foldhash"
-version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
-
-[[package]]
-name = "foldhash"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "form_urlencoded"
-version = "1.2.2"
+version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf"
+checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
 ]
@@ -2232,22 +2272,13 @@ dependencies = [
 
 [[package]]
 name = "hashbrown"
-version = "0.15.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
-dependencies = [
- "foldhash 0.1.5",
-]
-
-[[package]]
-name = "hashbrown"
 version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "841d1cc9bed7f9236f321df977030373f4a4163ae1a7dbfe1a51a2c1a51d9100"
 dependencies = [
  "allocator-api2",
  "equivalent",
- "foldhash 0.2.0",
+ "foldhash",
 ]
 
 [[package]]
@@ -2263,15 +2294,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ba4ff7128dee98c7dc9794b6a411377e1404dba1c97deb8d1a55297bd25d8af"
 dependencies = [
  "hashbrown 0.14.5",
-]
-
-[[package]]
-name = "hashlink"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7382cf6263419f2d8df38c55d7da83da5c18aef87fc7a7fc1fb1e344edfe14c1"
-dependencies = [
- "hashbrown 0.15.5",
 ]
 
 [[package]]
@@ -2330,15 +2352,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
 dependencies = [
  "digest 0.11.3",
-]
-
-[[package]]
-name = "html5gum"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b3918b5f36d61861b757261da986b51be562c7a87ac4e531d4158e67e08bff72"
-dependencies = [
- "jetscii",
 ]
 
 [[package]]
@@ -2624,9 +2637,9 @@ checksum = "d98f6fed1fde3f8c21bc40a1abb88dd75e67924f9cffc3ef95607bad8017f8e2"
 
 [[package]]
 name = "iroh-base"
-version = "1.2.0"
+version = "1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ffd1efd1aaecd68d4d1b0727a30c5811f43fb822843e48f65f6e5db3b7256cc9"
+checksum = "0129286688a3e9430d7c57fd7e9804e02132b1cb4df3d28f70c465aaf569b5a6"
 dependencies = [
  "curve25519-dalek 5.0.0",
  "data-encoding",
@@ -2637,6 +2650,7 @@ dependencies = [
  "n0-error",
  "rand 0.10.2",
  "serde",
+ "tracing",
  "url",
  "zeroize",
 ]
@@ -2652,12 +2666,6 @@ name = "itoa"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
-
-[[package]]
-name = "jetscii"
-version = "0.5.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47f142fe24a9c9944451e8349de0a56af5f3e7226dc46f3ed4d4ecc0b85af75e"
 
 [[package]]
 name = "jni"
@@ -2904,8 +2912,8 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "merkle-reference"
-version = "0.5.1"
-source = "git+https://github.com/dialog-db/dialog-db.git?tag=v0.5.1#fae15ac109ecfec633458c94d41d3e6e34c3c9bc"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=b49c6e4eda5947eb10d5fb7987e49cbf91668582#b49c6e4eda5947eb10d5fb7987e49cbf91668582"
 dependencies = [
  "blake3",
 ]
@@ -3322,15 +3330,6 @@ name = "ordered-float"
 version = "2.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68f19d67e5a2795c94e73e0bb1cc1a7edeb2e28efd39e2e1c9b7a40c1108b11c"
-dependencies = [
- "num-traits",
-]
-
-[[package]]
-name = "ordered-float"
-version = "5.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b7d950ca161dc355eaf28f82b11345ed76c6e1f6eb1f4f4479e0323b9e2fbd0e"
 dependencies = [
  "num-traits",
 ]
@@ -3971,7 +3970,7 @@ dependencies = [
  "bitflags 2.13.0",
  "fallible-iterator",
  "fallible-streaming-iterator",
- "hashlink 0.9.1",
+ "hashlink",
  "libsqlite3-sys",
  "smallvec",
 ]
@@ -4087,6 +4086,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "ruzstd"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
+
+[[package]]
 name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4151,29 +4156,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
 dependencies = [
  "winapi-util",
-]
-
-[[package]]
-name = "saphyr"
-version = "0.0.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3767dfe8889ebb55a21409df2b6f36e66abfbe1eb92d64ff76ae799d3f91016"
-dependencies = [
- "arraydeque",
- "encoding_rs",
- "hashlink 0.10.0",
- "ordered-float 5.3.0",
- "saphyr-parser",
-]
-
-[[package]]
-name = "saphyr-parser"
-version = "0.0.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4fb771b59f6b1985d1406325ec28f97cfb14256abcec4fdfb37b36a1766d6af7"
-dependencies = [
- "arraydeque",
- "hashlink 0.10.0",
 ]
 
 [[package]]
@@ -4291,7 +4273,7 @@ version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f3a1a3341211875ef120e117ea7fd5228530ae7e7036a779fdc9117be6b3282c"
 dependencies = [
- "ordered-float 2.10.1",
+ "ordered-float",
  "serde",
 ]
 
@@ -4345,6 +4327,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.9",
+]
+
+[[package]]
+name = "serde_ignored"
+version = "0.1.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "115dffd5f3853e06e746965a20dcbae6ee747ae30b543d91b0e089668bb07798"
+dependencies = [
+ "serde",
+ "serde_core",
 ]
 
 [[package]]
@@ -4416,19 +4408,6 @@ dependencies = [
  "itoa",
  "ryu",
  "serde",
-]
-
-[[package]]
-name = "serde_yaml"
-version = "0.9.34+deprecated"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a8b1a1a2ebf674015cc02edccce75287f1a0130d394307b36743c2f5d504b47"
-dependencies = [
- "indexmap",
- "itoa",
- "ryu",
- "serde",
- "unsafe-libyaml",
 ]
 
 [[package]]
@@ -5058,7 +5037,6 @@ dependencies = [
  "dialog-ucan",
  "dialog-ucan-core",
  "dialog-varsig",
- "hex",
  "ipld-core",
  "reqwest 0.12.28",
  "serde",
@@ -5106,33 +5084,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tonk-analyzer"
-version = "0.6.16-rc.1"
-dependencies = [
- "anyhow",
- "async-trait",
- "dialog-capability",
- "dialog-common",
- "dialog-corpus",
- "dialog-effects",
- "dialog-peer",
- "dialog-query",
- "dialog-repository",
- "lsp-types",
- "parking_lot",
- "serde",
- "serde_json",
- "thiserror 2.0.18",
- "tokio",
- "tonk-core",
- "tonk-library",
- "tonk-notation",
- "tonk-schema",
- "tonk-template",
- "wasm-bindgen-test",
-]
-
-[[package]]
 name = "tonk-cli"
 version = "0.6.16-rc.1"
 dependencies = [
@@ -5151,6 +5102,7 @@ dependencies = [
  "dialog-csv",
  "dialog-did-web",
  "dialog-effects",
+ "dialog-notation",
  "dialog-peer",
  "dialog-query",
  "dialog-reactor",
@@ -5174,11 +5126,11 @@ dependencies = [
  "rand 0.9.5",
  "reqwest 0.12.28",
  "rustix",
+ "ruzstd",
  "semver",
  "serde",
  "serde_ipld_dagcbor",
  "serde_json",
- "serde_yaml",
  "sha2 0.10.9",
  "tar",
  "tempfile",
@@ -5188,14 +5140,13 @@ dependencies = [
  "tonk-access-service",
  "tonk-account",
  "tonk-analytics",
- "tonk-evaluator",
+ "tonk-document",
  "tonk-identity",
  "tonk-invite",
  "tonk-library",
- "tonk-notation",
+ "tonk-migration",
  "tonk-render",
  "tonk-schema",
- "tonk-template",
  "tonk-worker-api",
  "tracing-log",
  "tracing-subscriber",
@@ -5257,20 +5208,20 @@ dependencies = [
  "axum",
  "custom-elements",
  "dialog-common",
- "indexmap",
+ "dialog-corpus",
+ "dialog-html",
+ "dialog-notation",
+ "futures-util",
  "ipld-core",
  "js-sys",
- "lsp-types",
  "serde",
  "serde-wasm-bindgen",
- "serde_ipld_dagjson",
  "serde_json",
  "tokio",
  "tonk-common",
  "tonk-host",
- "tonk-notation",
+ "tonk-library",
  "tonk-schema",
- "tonk-template",
  "tonk-worker",
  "tower",
  "wasm-bindgen",
@@ -5280,39 +5231,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "tonk-document"
+version = "0.6.16-rc.1"
+dependencies = [
+ "base58",
+ "dialog-capability",
+ "dialog-common",
+ "dialog-corpus",
+ "dialog-html",
+ "dialog-notation",
+ "dialog-peer",
+ "dialog-query",
+ "dialog-repository",
+ "dialog-router",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tokio",
+ "tonk-library",
+ "tonk-worker-api",
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "tonk-email"
 version = "0.6.16-rc.1"
 dependencies = [
  "serde",
  "serde_json",
  "worker",
-]
-
-[[package]]
-name = "tonk-evaluator"
-version = "0.6.16-rc.1"
-dependencies = [
- "anyhow",
- "dialog-capability",
- "dialog-common",
- "dialog-corpus",
- "dialog-effects",
- "dialog-peer",
- "dialog-query",
- "dialog-repository",
- "dialog-search-tree",
- "dialog-storage",
- "futures-util",
- "serde",
- "serde_json",
- "thiserror 2.0.18",
- "tokio",
- "tonk-analyzer",
- "tonk-core",
- "tonk-library",
- "tonk-notation",
- "tonk-schema",
- "wasm-bindgen-test",
 ]
 
 [[package]]
@@ -5441,12 +5389,14 @@ dependencies = [
  "custom-elements",
  "dialog-common",
  "dialog-corpus",
+ "dialog-notation",
+ "dialog-query",
  "js-sys",
  "serde",
  "serde_json",
  "tokio",
  "tonk-host",
- "tonk-notation",
+ "tonk-worker-api",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
@@ -5457,12 +5407,9 @@ dependencies = [
 name = "tonk-intent"
 version = "0.6.16-rc.1"
 dependencies = [
- "ipld-core",
  "serde",
  "serde_json",
  "tonk-lingo",
- "tonk-notation",
- "tonk-template",
 ]
 
 [[package]]
@@ -5500,16 +5447,17 @@ dependencies = [
  "async-trait",
  "dialog-capability",
  "dialog-common",
+ "dialog-corpus",
+ "dialog-notation",
  "dialog-peer",
+ "dialog-query",
  "dialog-repository",
+ "futures-util",
  "lsp-types",
  "serde",
  "serde_json",
- "thiserror 2.0.18",
  "tokio",
- "tonk-analyzer",
- "tonk-notation",
- "tonk-schema",
+ "tonk-document",
  "wasm-bindgen-test",
 ]
 
@@ -5517,9 +5465,33 @@ dependencies = [
 name = "tonk-library"
 version = "0.6.16-rc.1"
 dependencies = [
+ "anyhow",
  "dialog-common",
+ "dialog-corpus",
+ "dialog-notation",
  "tokio",
- "tonk-notation",
+ "url",
+ "wasm-bindgen-test",
+ "web-time",
+]
+
+[[package]]
+name = "tonk-library-facts"
+version = "0.6.16-rc.1"
+dependencies = [
+ "blake3",
+ "dialog-common",
+ "dialog-corpus",
+ "dialog-peer",
+ "dialog-query",
+ "dialog-repository",
+ "futures-util",
+ "serde",
+ "serde_bytes",
+ "serde_ipld_dagcbor",
+ "tokio",
+ "tonk-document",
+ "tonk-library",
  "wasm-bindgen-test",
 ]
 
@@ -5532,33 +5504,34 @@ dependencies = [
 ]
 
 [[package]]
-name = "tonk-macros"
+name = "tonk-migration"
 version = "0.6.16-rc.1"
 dependencies = [
- "proc-macro2",
- "quote",
- "serde_ipld_dagjson",
- "syn 2.0.118",
- "tonk-analyzer",
- "tonk-core",
- "tonk-notation",
-]
-
-[[package]]
-name = "tonk-notation"
-version = "0.6.16-rc.1"
-dependencies = [
- "base64",
+ "anyhow",
+ "base58",
+ "dialog-capability",
  "dialog-common",
- "lsp-types",
- "saphyr",
- "saphyr-parser",
+ "dialog-corpus",
+ "dialog-credentials",
+ "dialog-effects",
+ "dialog-html",
+ "dialog-notation",
+ "dialog-peer",
+ "dialog-query",
+ "dialog-repository",
+ "dialog-search-tree",
+ "dialog-storage",
+ "dialog-varsig",
+ "futures-util",
+ "ruzstd",
  "serde",
+ "serde_ipld_dagcbor",
  "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
  "thiserror 2.0.18",
  "tokio",
- "url",
- "wasm-bindgen-test",
+ "tonk-library",
 ]
 
 [[package]]
@@ -5589,6 +5562,7 @@ dependencies = [
  "dialog-credentials",
  "dialog-ucan-core",
  "dialog-varsig",
+ "futures-util",
  "indexmap",
  "ipld-core",
  "js-sys",
@@ -5621,24 +5595,18 @@ version = "0.6.16-rc.1"
 dependencies = [
  "async-trait",
  "dialog-common",
- "dialog-query",
- "html5gum",
- "ipld-core",
+ "dialog-corpus",
+ "dialog-effects",
+ "dialog-html",
+ "dialog-notation",
+ "dialog-peer",
+ "dialog-repository",
  "serde",
- "serde_json",
  "thiserror 2.0.18",
  "tokio",
+ "tonk-document",
+ "tonk-library",
  "tonk-schema",
- "tonk-template",
- "wasm-bindgen-test",
-]
-
-[[package]]
-name = "tonk-router"
-version = "0.6.16-rc.1"
-dependencies = [
- "dialog-common",
- "tokio",
  "wasm-bindgen-test",
 ]
 
@@ -5670,17 +5638,15 @@ dependencies = [
  "serde",
  "serde_ipld_dagcbor",
  "serde_json",
- "serde_yaml",
  "thiserror 2.0.18",
  "tokio",
  "tonk-account",
  "tonk-core",
- "tonk-evaluator",
  "tonk-identity",
  "tonk-invite",
- "tonk-notation",
  "tonk-worker-api",
  "url",
+ "urlencoding",
  "wasm-bindgen-test",
  "zeroize",
 ]
@@ -5695,23 +5661,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tonk-template"
-version = "0.6.16-rc.1"
-dependencies = [
- "dialog-common",
- "indexmap",
- "ipld-core",
- "serde",
- "serde_ipld_dagcbor",
- "serde_ipld_dagjson",
- "serde_json",
- "tokio",
- "tonk-notation",
- "tonk-schema",
- "wasm-bindgen-test",
-]
-
-[[package]]
 name = "tonk-ui"
 version = "0.6.16-rc.1"
 dependencies = [
@@ -5719,6 +5668,7 @@ dependencies = [
  "async-trait",
  "axum",
  "base64",
+ "blake3",
  "bs58",
  "console_error_panic_hook",
  "custom-elements",
@@ -5775,13 +5725,14 @@ dependencies = [
  "blake3",
  "bs58",
  "bytes",
- "console_error_panic_hook",
  "dialog-capability",
  "dialog-common",
  "dialog-corpus",
  "dialog-credentials",
  "dialog-csv",
  "dialog-effects",
+ "dialog-html",
+ "dialog-notation",
  "dialog-peer",
  "dialog-query",
  "dialog-reactor",
@@ -5805,12 +5756,12 @@ dependencies = [
  "parking_lot",
  "rand 0.9.5",
  "reqwest 0.12.28",
+ "ruzstd",
  "send_wrapper",
  "serde",
  "serde-wasm-bindgen",
  "serde_ipld_dagcbor",
  "serde_json",
- "serde_yaml",
  "sha2 0.10.9",
  "thiserror 2.0.18",
  "tokio",
@@ -5818,9 +5769,8 @@ dependencies = [
  "tonk-access-service",
  "tonk-account",
  "tonk-analytics",
- "tonk-analyzer",
  "tonk-common",
- "tonk-evaluator",
+ "tonk-document",
  "tonk-fab",
  "tonk-handler-macros",
  "tonk-identity",
@@ -5828,11 +5778,10 @@ dependencies = [
  "tonk-invite",
  "tonk-language-server",
  "tonk-library",
- "tonk-notation",
+ "tonk-library-facts",
+ "tonk-migration",
  "tonk-render",
- "tonk-router",
  "tonk-schema",
- "tonk-template",
  "tonk-worker-api",
  "tower",
  "tower-service",
@@ -6063,12 +6012,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "unsafe-libyaml"
-version = "0.2.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
-
-[[package]]
 name = "unsigned-varint"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6082,9 +6025,9 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "url"
-version = "2.5.8"
+version = "2.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed"
+checksum = "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
 dependencies = [
  "form_urlencoded",
  "idna",

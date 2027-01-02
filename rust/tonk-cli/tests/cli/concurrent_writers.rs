@@ -82,6 +82,8 @@ impl Space {
         command
             .args(args)
             .env("HOME", self.dir.path())
+            // The stack a command has is its own to say, and not the shell's.
+            .env_remove("RUST_MIN_STACK")
             .env("TONK_SPACES_STATE", &state)
             .env("TONK_TELEMETRY_STATE", &state)
             .env("TONK_UPDATE_STATE", &state)
@@ -119,7 +121,7 @@ impl Space {
 
     fn titles(&self) -> String {
         String::from_utf8(
-            self.ok(&["eval", "-c", "note:\n  this: ?n\n  title: ?title"])
+            self.ok(&["eval", "-c", "(select (?n :note/title ?title))"])
                 .stdout,
         )
         .unwrap()
@@ -188,8 +190,10 @@ fn list(dir: &Path) -> Vec<String> {
     names
 }
 
+/// A note of its own for each title.
 fn note(title: &str) -> String {
-    format!("note!: &n\n  title: \"{title}\"")
+    let own = title.replace(' ', "-");
+    format!("(assert (note:{own} :note/title \"{title}\"))")
 }
 
 #[test]
@@ -258,7 +262,7 @@ fn it_lands_a_long_eval_against_short_ones_through_the_daemon() {
 fn lands_a_long_eval_against_back_to_back_short_ones(space: Space, notes: usize, writers: usize) {
     let space = Arc::new(space);
     let long: String = (0..notes)
-        .map(|i| format!("note!: &b{i}\n  title: \"big {i}\"\n"))
+        .map(|i| format!("(assert (note:b{i} :note/title \"big {i}\"))"))
         .collect();
     let done = Arc::new(AtomicBool::new(false));
     let short: Vec<_> = (0..writers)
@@ -308,9 +312,9 @@ fn it_runs_space_commands_through_the_daemon_by_default() {
     space.ok(&["eval", "-c", &note("inline")]);
     let work = space.dir.path().join("work");
     std::fs::create_dir_all(&work).unwrap();
-    std::fs::write(work.join("doc.yaml"), note("from a file")).unwrap();
+    std::fs::write(work.join("doc.clj"), note("from a file")).unwrap();
     let from_file = space
-        .command(&["eval", "doc.yaml"])
+        .command(&["eval", "doc.clj"])
         .current_dir(&work)
         .output()
         .unwrap();

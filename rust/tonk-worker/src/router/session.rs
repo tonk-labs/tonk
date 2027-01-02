@@ -7,8 +7,8 @@
 //! its current path; the SW reads the requesting **client id**, derives the site
 //! entity (`site:<client-id>`), asserts a [`Site`] `{path, anchor, replica,
 //! route, concept}` on the Level-0-resolved branch's overlay, and returns the
-//! site id. The page renders `<tonk-display entity={site} model=tonk:site>`; the
-//! `tonk:site` view nests into the matched `{concept}` and renders.
+//! site id. The page renders `<tonk-display entity={site} model=xyz.tonk/site>`; the
+//! `:tonk/site` view nests into the matched `{concept}` and renders.
 //!
 //! The same endpoint handles navigation updates: the page re-calls it on each
 //! client-side navigation, and the cardinality-one fields update in place. Read
@@ -63,7 +63,7 @@ pub struct ClientState {
     /// Site entities this client has stamped. Tracked per client (not as
     /// a `site → client` map) because the site URI is not a function of
     /// the client: the `/site` endpoints key it `site:<client-id>`, but
-    /// the page-minted `tonk:load` command keys it `site:<uuid>`.
+    /// the page-minted `:tonk/load` command keys it `site:<uuid>`.
     pub sites: std::collections::HashSet<String>,
     /// Sites this client asked to stamp on a space the device did not hold
     /// yet, replayed by [`stamp_waiting_sites`] once the space opens.
@@ -79,7 +79,7 @@ pub struct ClientState {
 /// A site stamp asked for on a space this device does not hold yet.
 ///
 /// A page opened at a space's address mounts its views before joining it,
-/// so their `tonk:load` finds no branch and no replica to stamp against.
+/// so their `:tonk/load` finds no branch and no replica to stamp against.
 /// Nothing asks again once the join lands, so the claim waits here instead
 /// of being dropped.
 #[derive(Debug, Clone)]
@@ -203,8 +203,8 @@ pub async fn register_site(
 /// the branch's route table, plus an optional anchor (URL hash).
 #[derive(Debug, serde::Deserialize, Default)]
 pub struct SiteRequest {
-    /// The path to record on the site and match against the branch's `route!`
-    /// table. For a per-branch endpoint this is the path the caller wants
+    /// The path to record on the site and match against the branch's page
+    /// paths. For a per-branch endpoint this is the path the caller wants
     /// routed within that branch (the branch is named in the URL, not parsed
     /// from this path).
     #[serde(default)]
@@ -359,7 +359,7 @@ async fn stamp_site(
 /// independent of any document-path parsing. The caller supplies the branch
 /// coordinates (from `resolve_path` for the legacy document path, or from the
 /// request URL for the per-branch `/site` endpoint), the full `path` to record,
-/// and the `rest` to match against that branch's `route!` table.
+/// and the `rest` to match against that branch's page paths.
 ///
 /// Acquires the branch, derives the replica (the branch's origin), matches the
 /// route, and writes `{path, anchor, repo, branch, replica, route, concept}`
@@ -379,7 +379,6 @@ async fn stamp_site_on(
     rest: &str,
     anchor: String,
 ) -> tonk_schema::invocation::Outcome {
-    use tonk_schema::Site;
     use tonk_schema::invocation::{Done, Failure};
 
     let Ok(entity): Result<dialog_corpus::Entity, _> = site.parse() else {
@@ -423,17 +422,44 @@ async fn stamp_site_on(
         return Done::nothing();
     }
 
-    let Some(replica) = origin_entity(tonk, &state).await else {
-        tonk_common::log!(
-            "[stamp] {site} WAITING: no origin_entity (repo={repo} branch={branch_name} rest={rest})"
-        );
-        wait_for_space(tonk, &client, profile, waiting).await;
-        // Deferred, as above: the replay's outcome is not reported here.
-        return Done::nothing();
+    // What an earlier release wrote routes to that release's models, which are
+    // gone once it is moved. The move restamps this site.
+    let moved = match profile {
+        true => super::query::migrate_while_opening(tonk, branch).await,
+        false => {
+            let (repo, branch) = (repo.to_string(), branch_name.to_string());
+            let target = super::query::QueryTarget::Space { repo, branch };
+            super::query::migrate_to_show(tonk, &target).await
+        }
     };
-    let Some(matched) = match_route(tonk, &state, rest).await else {
-        tonk_common::log!("[stamp] {site} SKIPPED: no route match for rest={rest:?}");
-        return Err(Failure::new(format!("No route matches {rest:?}.")));
+    if !profile && (moved.is_err() || state.state.waiting().is_some()) {
+        tonk_common::log!("[stamp] {site} WAITING: {repo} has to be moved first");
+        wait_for_space(tonk, &client, profile, waiting).await;
+        return Done::nothing();
+    }
+
+    let at = TabAt {
+        repo,
+        branch: branch_name,
+        profile,
+        path,
+        rest,
+        anchor,
+    };
+    let facts = match tab_facts(tonk, &state, &entity, at).await {
+        Ok(facts) => facts,
+        Err(Unrouted::NoReplica) => {
+            tonk_common::log!(
+                "[stamp] {site} WAITING: no origin_entity (repo={repo} branch={branch_name} rest={rest})"
+            );
+            wait_for_space(tonk, &client, profile, waiting).await;
+            // Deferred, as above: the replay's outcome is not reported here.
+            return Done::nothing();
+        }
+        Err(Unrouted::NoPage) => {
+            tonk_common::log!("[stamp] {site} SKIPPED: no route match for rest={rest:?}");
+            return Err(Failure::new(format!("No route matches {rest:?}.")));
+        }
     };
 
     // A re-stamp REPLACES this site's overlay facts, not merges into them:
@@ -453,86 +479,7 @@ async fn stamp_site_on(
     // schedules a poll so subscribers are notified — the request dispatcher
     // drains the poll once. Cardinality-one fields supersede in place, so a
     // navigation re-call just updates this site's path/route/concept.
-    //
-    // The fixed `Site` stamp carries path/anchor/space/branch/replica/route/
-    // concept; the route's captured params (`{model}`, `{entity}`, `{view}`, …)
-    // are stamped alongside as `xyz.tonk.site/{name}` facts so each route model
-    // picks the ones it declares — the same per-field pickup `tonk:space/route`
-    // uses for `replica`. Params are variable per route, so they ride raw claims
-    // rather than the fixed `Site` struct.
-    let stamp = Site::new(
-        entity.clone(),
-        path.to_owned(),
-        anchor,
-        repo.to_owned(),
-        branch_name.to_owned(),
-        replica,
-        matched.route,
-        matched.concept,
-        tonk.active_branch.clone(),
-    );
-    let mut overlay = branch.overlay().assert(stamp);
-    for (name, value) in matched.params.iter() {
-        // Decode captured params so both URL spellings of a value stamp the same
-        // fact — a raw `/space/did:key:z…` and its `encodeURIComponent`'d
-        // `/space/did%3Akey%3Az…` are equivalent per URL semantics, but the route
-        // matcher captures the segment verbatim. Without this, an encoded link
-        // stamps a `:`-less string that fails entity-URI validation downstream.
-        let value = percent_decode(value);
-        match site_param_claim(&entity, name, &value) {
-            Some(claim) => overlay = overlay.assert(claim),
-            None => tonk_common::log!("register_site: bad site param attribute for {name}"),
-        }
-    }
-    // Stamp the Level-0-resolved repository + branch on the site too, so a route
-    // view can give its content a `<tonk-repository>`/`<tonk-branch>` context.
-    // Repository-context elements (`<tonk-inspector>`) resolve
-    // repo/branch by walking DOM ancestors, which the sealed guest otherwise
-    // lacks. These are `as: text` site fields, hence string-typed raw claims.
-    //
-    // `repo` is a LOCATION TOKEN, not a bare name: it is what a view
-    // interpolates into `with="{branch}@{repo}"`, and `tonk_host::Location`
-    // reads a bare token as a NAMED repository. The profile lives outside the
-    // named-repo namespace, so stamping its name alone sent every query and
-    // transact a profile-side view built to `/api/repository/<profile>/…` — a
-    // repository that does not exist. Prefixing it here is what lets one view
-    // work in both contexts without knowing which it is in.
-    let repo_token = if profile {
-        format!("{PROFILE_LOCATION_PREFIX}{repo}")
-    } else {
-        repo.to_owned()
-    };
-    for (name, value) in [("repo", repo_token.as_str()), ("branch", branch_name)] {
-        match site_param_claim(&entity, name, value) {
-            Some(claim) => overlay = overlay.assert(claim),
-            None => tonk_common::log!("register_site: bad site {name} attribute"),
-        }
-    }
-    // A profile page at `/space/{segment}/…` shows a space it does not route
-    // into itself: the chrome nests a site for it. Stamp which repository and
-    // branch the segment names, read by the same Level 0 grammar the service
-    // worker routes by, so the chrome never re-parses `{branch}@{label}:{id}`
-    // out of the raw `{id}` capture (which carries all three).
-    if profile && let Some((space_repo, space_branch)) = space_target(&percent_decode(path)) {
-        // A branch the space lacks is reported, not made: the chrome offers
-        // to make it (`space/create-branch`). The state rides the same
-        // replace-on-restamp as the rest of the site, so a restamp after the
-        // branch exists drops it.
-        let missing = branch_missing(tonk, &space_repo, &space_branch).await;
-        let mut fields = vec![
-            ("space-repo", space_repo.as_str()),
-            ("space-branch", space_branch.as_str()),
-        ];
-        if missing {
-            fields.push((SPACE_BRANCH_STATE, MISSING_BRANCH));
-        }
-        for (name, value) in fields {
-            match site_param_claim(&entity, name, value) {
-                Some(claim) => overlay = overlay.assert(claim),
-                None => tonk_common::log!("register_site: bad site {name} attribute"),
-            }
-        }
-    }
+    let overlay = branch.overlay().assert(facts);
     if let Err(e) = overlay.write().perform(&tonk.operator).await {
         tonk_common::log!("register_site: overlay write failed for {path}: {e}");
         Err(Failure::new(format!(
@@ -559,6 +506,190 @@ async fn stamp_site_on(
     }
 }
 
+/// Where a tab is: the branch it shows and the path it has open there.
+struct TabAt<'a> {
+    repo: &'a str,
+    branch: &'a str,
+    /// Whether the branch is the profile's own, which `repo` then names.
+    profile: bool,
+    path: &'a str,
+    /// The part of `path` that is matched against the branch's pages.
+    rest: &'a str,
+    anchor: String,
+}
+
+/// Why there is no page to say a tab has open.
+enum Unrouted {
+    /// The branch names no replica of this device yet.
+    NoReplica,
+    /// No page of the branch is at the path.
+    NoPage,
+}
+
+/// What the session says of the tab `site` that is `at` a page of `state`'s
+/// branch. Nothing is written.
+async fn tab_facts(
+    tonk: &crate::worker::TonkState,
+    state: &dialog_reactor::BranchSession,
+    site: &dialog_corpus::Entity,
+    at: TabAt<'_>,
+) -> Result<dialog_corpus::Changes, Unrouted> {
+    use dialog_corpus::Statement as _;
+
+    let TabAt {
+        repo,
+        branch: branch_name,
+        profile,
+        path,
+        rest,
+        anchor,
+    } = at;
+    let replica = origin_entity(tonk, state).await;
+    let replica = replica.ok_or(Unrouted::NoReplica)?;
+    let matched = match_route(tonk, state, rest).await;
+    let matched = matched.ok_or(Unrouted::NoPage)?;
+
+    // The fixed `Site` stamp carries path/anchor/space/branch/replica/route/
+    // concept; the route's captured params (`{model}`, `{entity}`, `{view}`, …)
+    // are stamped alongside as `xyz.tonk.site/{name}` facts so each route model
+    // picks the ones it declares — the same per-field pickup `:space/route`
+    // uses for `replica`. Params are variable per route, so they ride raw claims
+    // rather than the fixed `Site` struct.
+    let stamp = tonk_schema::Site::new(
+        site.clone(),
+        path.to_owned(),
+        anchor,
+        repo.to_owned(),
+        branch_name.to_owned(),
+        replica,
+        matched.page.name,
+        matched.page.concept,
+        tonk.active_branch.clone(),
+    );
+    // Beside them go the path in parts, which a page's condition reads what
+    // stands in its address from, and the relation its view is held under.
+    let mut facts = dialog_corpus::Changes::new();
+    stamp.assert(&mut facts);
+    let drawn = dialog_corpus::Value::String(matched.drawn);
+    match site_claim(site, "drawn", drawn) {
+        Some(claim) => claim.assert(&mut facts),
+        None => tonk_common::log!("register_site: bad site drawn attribute"),
+    }
+    match tab_claim(site, tonk_document::paths::AT, matched.at) {
+        Some(claim) => claim.assert(&mut facts),
+        None => tonk_common::log!("register_site: bad path attribute"),
+    }
+    // Params come decoded, so both URL spellings of a value stamp the same
+    // fact: `/space/did:key:z…` and its `encodeURIComponent`'d form are
+    // equivalent per URL semantics.
+    for (name, value) in &matched.params {
+        // A link may name a model by a short name.
+        let value = match name.as_str() {
+            "model" => linked_model(tonk, state, value).await,
+            _ => value.clone(),
+        };
+        match site_param_claim(site, name, &value) {
+            Some(claim) => claim.assert(&mut facts),
+            None => tonk_common::log!("register_site: bad site param attribute for {name}"),
+        }
+    }
+    // Stamp the Level-0-resolved repository + branch on the site too, so a route
+    // view can give its content a `<tonk-repository>`/`<tonk-branch>` context.
+    // Repository-context elements (`<tonk-inspector>`) resolve
+    // repo/branch by walking DOM ancestors, which the sealed guest otherwise
+    // lacks. These are `as: text` site fields, hence string-typed raw claims.
+    //
+    // `repo` is a LOCATION TOKEN, not a bare name: it is what a view
+    // interpolates into `with="{branch}@{repo}"`, and `tonk_host::Location`
+    // reads a bare token as a NAMED repository. The profile lives outside the
+    // named-repo namespace, so stamping its name alone sent every query and
+    // transact a profile-side view built to `/api/repository/<profile>/…` — a
+    // repository that does not exist. Prefixing it here is what lets one view
+    // work in both contexts without knowing which it is in.
+    let repo_token = if profile {
+        format!("{PROFILE_LOCATION_PREFIX}{repo}")
+    } else {
+        repo.to_owned()
+    };
+    for (name, value) in [("repo", repo_token.as_str()), ("branch", branch_name)] {
+        match site_param_claim(site, name, value) {
+            Some(claim) => claim.assert(&mut facts),
+            None => tonk_common::log!("register_site: bad site {name} attribute"),
+        }
+    }
+    // A profile page at `/space/{segment}/…` shows a space it does not route
+    // into itself: the chrome nests a site for it. Stamp which repository and
+    // branch the segment names, read by the same Level 0 grammar the service
+    // worker routes by, so the chrome never re-parses `{branch}@{label}:{id}`
+    // out of the raw `{id}` capture (which carries all three).
+    if profile && let Some((space_repo, space_branch)) = space_target(path) {
+        // A branch the space lacks is reported, not made: the chrome offers
+        // to make it (`space/create-branch`). The state rides the same
+        // replace-on-restamp as the rest of the site, so a restamp after the
+        // branch exists drops it.
+        let missing = branch_missing(tonk, &space_repo, &space_branch).await;
+        let mut fields = vec![
+            ("space-repo", space_repo.as_str()),
+            ("space-branch", space_branch.as_str()),
+        ];
+        if missing {
+            fields.push((SPACE_BRANCH_STATE, MISSING_BRANCH));
+        }
+        for (name, value) in fields {
+            match site_param_claim(site, name, value) {
+                Some(claim) => claim.assert(&mut facts),
+                None => tonk_common::log!("register_site: bad site {name} attribute"),
+            }
+        }
+    }
+    Ok(facts)
+}
+
+/// What the session says of the tab `site` while it has `path` open on the
+/// branch of `state`, for one who asks how things were there. `None` where
+/// no page is at it. The session itself is not told.
+pub(super) async fn tab_at(
+    tonk: &crate::worker::TonkState,
+    state: &dialog_reactor::BranchSession,
+    site: &dialog_corpus::Entity,
+    target: &super::query::QueryTarget,
+    path: &str,
+) -> Option<dialog_corpus::Changes> {
+    use super::query::QueryTarget;
+    let (repo, branch, profile) = match target {
+        QueryTarget::Space { repo, branch } => (repo, branch, false),
+        QueryTarget::Profile { branch } => (&tonk.profile_name, branch, true),
+    };
+    let at = TabAt {
+        repo,
+        branch,
+        profile,
+        path,
+        rest: path,
+        anchor: String::new(),
+    };
+    tab_facts(tonk, state, site, at).await.ok()
+}
+
+/// The relation of the model a path names on `state`'s branch. The one place a
+/// short name is looked up: links people kept say `table`, or a name of their
+/// own from before relations.
+async fn linked_model(
+    tonk: &crate::worker::TonkState,
+    state: &dialog_reactor::BranchSession,
+    name: &str,
+) -> String {
+    let stack = state.state.stack();
+    let library = tonk_library::declares;
+    match tonk_document::names::linked(stack, library, name, &tonk.operator).await {
+        Ok(relation) => relation,
+        Err(error) => {
+            tonk_common::log!("the model {name} is not looked up: {error}");
+            name.to_owned()
+        }
+    }
+}
+
 /// Keep a stamp that found no space to land on, so the join that brings the
 /// space replays it. A later claim for the same site replaces it. The
 /// profile is always present, and a stamp without a client has no one to
@@ -578,61 +709,8 @@ async fn wait_for_space(
     state.waiting.push(waiting);
 }
 
-/// Build a raw claim stamping a captured route param as a `xyz.tonk.site/{name}`
-/// fact on the site entity, in the value type the route model's field expects so
-/// the field's typed query resolves it. Returns `None` only if the attribute name
-/// is malformed.
-///
-/// The value type is keyed by param name to match the route models in the
-/// standard library: `entity` is an `as: entity` field (stored [`Value::Entity`]);
-/// `model` and `view` are `as: text` fields (stored [`Value::String`]). This is
-/// the interim before descriptor-driven typing — once `match_route` resolves each
-/// route model's field descriptors (and threads the `as:` types through
-/// `tonk_router::Route::with_types`), the value type comes from the field itself
-/// and this name table goes away. An unknown param name defaults to string.
-/// Percent-decode a captured route param using the browser's own
-/// `decodeURIComponent`, so URL-encoded links round-trip to the same value the
-/// raw form would (`did%3Akey%3Az…` → `did:key:z…`). On a malformed escape the
-/// raw value is returned unchanged.
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-fn percent_decode(value: &str) -> String {
-    js_sys::decode_uri_component(value)
-        .ok()
-        .and_then(|decoded| decoded.as_string())
-        .unwrap_or_else(|| value.to_owned())
-}
-
-/// Percent-decode a captured route param — the native sibling of the
-/// `decodeURIComponent` arm above, with the same contract: any malformed
-/// escape (truncated, non-hex, or invalid UTF-8 once decoded) returns the
-/// raw value unchanged, exactly as the browser arm does when
-/// `decodeURIComponent` throws.
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-fn percent_decode(value: &str) -> String {
-    let bytes = value.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let decoded = bytes
-                .get(i + 1..i + 3)
-                .and_then(|hex| std::str::from_utf8(hex).ok())
-                .and_then(|hex| u8::from_str_radix(hex, 16).ok());
-            let Some(byte) = decoded else {
-                return value.to_owned();
-            };
-            out.push(byte);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).unwrap_or_else(|_| value.to_owned())
-}
-
 /// The site field saying why the branch a tab's space segment names cannot be
-/// shown (`tonk:space/missing-branch` in `profile.yaml`).
+/// shown (`:space/missing-branch` in `profile.clj`).
 pub(super) const SPACE_BRANCH_STATE: &str = "space-branch-state";
 
 /// [`SPACE_BRANCH_STATE`] for a branch the space does not have.
@@ -706,6 +784,9 @@ pub(super) fn space_target(path: &str) -> Option<(String, String)> {
     }
 }
 
+/// The fact that the path of `site` holds `value` as its variable `name`, for
+/// a page that reads it by that name. `entity` is one, and the rest are
+/// texts. `None` if the name makes no attribute, or the value is no entity.
 fn site_param_claim(
     site: &dialog_corpus::Entity,
     name: &str,
@@ -713,33 +794,50 @@ fn site_param_claim(
 ) -> Option<crate::router::claim::RawClaim> {
     use dialog_corpus::{Entity, Value};
 
-    let attribute = format!("xyz.tonk.site/{name}").parse().ok()?;
     let is = match name {
         // Entity-typed route-model fields.
         "entity" => Value::Entity(value.parse::<Entity>().ok()?),
         // Text-typed route-model fields (model name, view name) and anything else.
         _ => Value::String(value.to_owned()),
     };
+    site_claim(site, name, is)
+}
+
+/// The fact that the field `name` of `site` is `is`.
+fn site_claim(
+    site: &dialog_corpus::Entity,
+    name: &str,
+    is: dialog_corpus::Value,
+) -> Option<crate::router::claim::RawClaim> {
+    tab_claim(site, &format!("xyz.tonk.site/{name}"), is)
+}
+
+/// The fact that `relation` of the tab `site` is `is`.
+fn tab_claim(
+    site: &dialog_corpus::Entity,
+    relation: &str,
+    is: dialog_corpus::Value,
+) -> Option<crate::router::claim::RawClaim> {
     // Cardinality-one: a navigation must SUPERSEDE the prior value, not pile up
     // a new fact per visited route (else a stale `model`/`entity`/`view` lingers).
     Some(crate::router::claim::RawClaim {
-        the: attribute,
+        the: relation.parse().ok()?,
         of: site.clone(),
         is,
-        policy: dialog_corpus::Pick::Last,
+        policy: dialog_corpus::Cardinality::One,
     })
 }
 
 /// Run the [`Load`](tonk_schema::command::Load) command — the
 /// transact-driven replacement for the `POST /api/.../site` endpoint.
 ///
-/// A `<tonk-site>` asserts a transient `tonk:load { this: site:<uuid>, path }`
+/// A `<tonk-site>` asserts a transient `:tonk/load { this: site:<uuid>, path }`
 /// through the regular transact API; its ancestor `<tonk-repository>` /
 /// `<tonk-branch>` annotate the origin repo/branch, so the commit lands on the
 /// branch the tab routes against. This provider reads `this`/`path` from the
 /// command and `repo`/`branch` from [`CommandEnv::origin`](crate::router::CommandEnv::origin),
-/// then runs [`stamp_site_on`] — matching `path` against that branch's `route!`
-/// table and stamping the `tonk:site` (+ captured params) onto `this` in the
+/// then runs [`stamp_site_on`] — matching `path` against that branch's page
+/// paths and stamping the `:tonk/site` (+ captured params) onto `this` in the
 /// branch overlay. A profile-branch commit carries an empty `origin.repo` (see
 /// `transact_profile`), which is exactly the `profile` flag `stamp_site_on` wants.
 #[dialog_capability::provider]
@@ -751,12 +849,14 @@ impl dialog_capability::Provider<tonk_schema::command::Load> for crate::router::
         // `this` is the site entity to stamp, `path` the route-relative
         // path to match + record.
         let site = command.this.to_string();
-        let path = command.path.0;
+        let path = command.path;
         // An empty `origin.repo` means the commit landed on the profile
-        // branch (the profile is outside the named-repo namespace).
+        // branch (the profile is outside the named-repo namespace). A load
+        // that was relayed names the branch it was sent for, the profile's
+        // by its key.
         let repo = self.origin().repo.clone();
         let branch = self.origin().branch.clone();
-        let profile = repo.is_empty();
+        let profile = repo.is_empty() || super::names_profile(self.state(), &repo).await;
         // The site entity here is page-minted (`site:<uuid>`), so the
         // commit's origin is what names the client the stamp serves.
         // An absent client leaves the site unregistered — its facts then
@@ -795,7 +895,7 @@ impl dialog_capability::Provider<tonk_schema::command::Load> for crate::router::
                     // later is where the person meant to go.
                     if hydration.defer_load(&site).await {
                         let tonk = state.read().await;
-                        // Nothing follows a `tonk:load` (it is untracked),
+                        // Nothing follows a `:tonk/load` (it is untracked),
                         // so a stamp that fails after the wait is logged.
                         if let Err(failure) =
                             stamp_load(&tonk, &site, client, repo, &branch, profile, &path).await
@@ -881,111 +981,24 @@ pub(super) async fn origin_entity(
     replicas.into_iter().next().map(|replica| replica.this)
 }
 
-/// A matched route: the route-table entry, the model the shell mounts, and the
-/// params captured from the path (`{model}`, `{entity}`, `{view}`, …).
-struct MatchedRoute {
-    /// The route-table entry's entity.
-    route: dialog_corpus::Entity,
-    /// The route model to mount.
-    concept: dialog_corpus::Entity,
-    /// The captured path params, by name.
-    params: tonk_router::Params,
-}
-
-/// Order routes for insertion into the router: the space's own routes first,
-/// then the ones a library pinned, each group by entity URI.
-///
-/// The router preserves insertion order among routes of equal specificity, so
-/// this ordering is what settles those ties. Libraries pinned their routes to
-/// fixed entities before they shipped them as commands, and a space keeps
-/// them until its upgrade withdraws them; a route the space wrote for the
-/// same path wins meanwhile. A library's commands write routes only where no
-/// route claims the path, so the routes they write tie with nothing until
-/// the space writes its own, and then only until the next upgrade. The URI
-/// tiebreak keeps the result deterministic within a group.
-///
-/// Split out of [`match_route`] so it is testable off-target — `match_route`
-/// itself needs a branch session and so is wasm-only.
-fn route_order(routes: &mut [tonk_schema::Route], pinned: &std::collections::HashSet<String>) {
-    let library = |route: &tonk_schema::Route| pinned.contains(&route.this.to_string());
-    routes.sort_by(|a, b| {
-        library(a)
-            .cmp(&library(b))
-            .then_with(|| a.this.to_string().cmp(&b.this.to_string()))
-    });
-}
-
-/// Match `rest` (the Level 1 remaining path) against the branch's durable
-/// `tonk:route` table.
-///
-/// Builds a fresh [`tonk_router::Router`] per call from the queried routes:
-/// each route's `path` pattern compiles via [`Route::parse_pattern`], paired with
-/// its `(route entity, model)`. [`recognize`](tonk_router::Router::recognize)
-/// matches most-specific-first (static > param > catch-all) and returns the
-/// captured params. Routes are inserted in [`route_order`] so equal-specificity
-/// ties resolve deterministically. Returns `None` when nothing matches or a
-/// pattern fails to compile.
-///
-/// [`recognize`]: tonk_router::Router::recognize
+/// Match `rest` (the Level 1 remaining path) against the paths the branch
+/// holds ([`Paths`](tonk_document::paths::Paths)). `None` when no page is there
+/// or the branch cannot be read.
 async fn match_route(
     tonk: &crate::worker::TonkState,
     state: &dialog_reactor::BranchSession,
     rest: &str,
-) -> Option<MatchedRoute> {
-    use dialog_query::{Output as _, Query, Term};
-    use tonk_router::Route as RoutePattern;
-    use tonk_schema::Route;
-
-    let mut routes: Vec<Route> = state
-        .handle()
-        .query()
-        .select(Query::<Route> {
-            this: Term::var("this"),
-            path: Term::var("path"),
-            concept: Term::var("concept"),
-        })
-        .perform(&tonk.operator)
-        .try_vec()
-        .await
-        .unwrap_or_default();
-
-    // The routes libraries pinned before they shipped them as commands, which
-    // a space keeps until the upgrade that withdraws them.
-    let pinned = super::repository::LEGACY_ROUTES
-        .iter()
-        .map(|route| (*route).to_owned())
-        .collect();
-    route_order(&mut routes, &pinned);
-
-    let mut router = tonk_router::Router::new();
-    for route in &routes {
-        match RoutePattern::parse_pattern(&route.path.0) {
-            Ok(pattern) => {
-                router.insert(pattern, (route.this.clone(), route.concept.0.clone()));
-            }
-            Err(e) => {
-                tonk_common::log!(
-                    "match_route: skipping invalid route {}: {e:?}",
-                    route.path.0
-                );
-            }
+) -> Option<tonk_document::paths::Opened> {
+    match tonk_document::paths::Paths::of(state.handle(), &tonk.operator).await {
+        Ok(paths) => paths.open(rest),
+        Err(error) => {
+            tonk_common::log!("match_route: the paths are not read: {error}");
+            None
         }
-    }
-
-    match router.recognize(rest) {
-        Ok(matched) => {
-            let (route, concept) = matched.value.clone();
-            Some(MatchedRoute {
-                route,
-                concept,
-                params: matched.params,
-            })
-        }
-        Err(_) => None,
     }
 }
 
-/// The route entity [`match_route`] picks for `rest`, for tests outside this
+/// The name of the page [`match_route`] picks for `rest`, for tests outside this
 /// module that need the router's real answer.
 #[cfg(test)]
 pub(super) async fn matched_route(
@@ -995,12 +1008,11 @@ pub(super) async fn matched_route(
 ) -> Option<dialog_corpus::Entity> {
     match_route(tonk, state, rest)
         .await
-        .map(|matched| matched.route)
+        .map(|matched| matched.page.name)
 }
 
-/// End-to-end: the route table a branch actually holds, resolved through
-/// `match_route`. Complements `route_order_tests`, which pins the ordering
-/// alone — these prove the router wiring agrees with it.
+/// End-to-end: the paths a branch that installed a library holds, resolved
+/// through `match_route`. Which path wins is tested in `tonk_document::paths`.
 #[cfg(all(test, target_arch = "wasm32", target_os = "unknown"))]
 mod match_route_tests {
     use wasm_bindgen_test::wasm_bindgen_test_configure;
@@ -1010,7 +1022,8 @@ mod match_route_tests {
     /// on top if given, and resolve `path` through the real router to the
     /// model it mounts.
     async fn resolve(library: &str, authored: Option<&str>, path: &str) -> Option<String> {
-        const LIBRARY: &str = include_str!("../../../tonk-core/assets/library/core.yaml");
+        let space = crate::router::library::document(crate::router::library::SPACE).await;
+        let space = space.expect("the space's library");
 
         let (app, state, _lsp) =
             crate::router::api_router_with_state(crate::router::tests::test_state().await);
@@ -1021,16 +1034,15 @@ mod match_route_tests {
             &tonk,
             &key,
             "main",
-            &format!("{LIBRARY}\n{library}"),
+            format!("{space}\n{library}"),
             &[],
         )
         .await
         .expect("the library installs");
 
         if let Some(authored) = authored {
-            crate::router::evaluate::evaluate_body(&tonk, &key, "main", authored.to_owned(), true)
-                .await
-                .expect("the space's own route commits");
+            let branch = tonk.reactor.repository(&key).branch("main");
+            crate::router::evaluate::write_on(&tonk, branch, authored.to_owned()).await;
         }
 
         let session = tonk
@@ -1042,96 +1054,36 @@ mod match_route_tests {
             .expect("main acquires");
         super::match_route(&tonk, &session, path)
             .await
-            .map(|matched| matched.concept.to_string())
+            .map(|matched| matched.page.concept.to_string())
     }
 
-    /// A route a library ships as a command resolves: the rule wrote it.
+    /// A page at `/probe`, under the name `name`.
+    fn page(name: &str) -> String {
+        format!(
+            "(assert (:{name}/page :page/path* '[:probe]))\n\
+             (view/html (?tab :{name}/page ?view)\n  (?tab :route/path [:probe])\n  \
+             (?view = [:p {name:?}]))"
+        )
+    }
+
+    /// A page a library ships opens at its path.
     #[dialog_common::test]
-    async fn it_resolves_a_route_the_library_ships() {
-        let shipped = "seed/route!:\n  path: \"/probe\"\n  concept: probe:library\n";
-
+    async fn it_resolves_a_page_the_library_ships() {
         assert_eq!(
-            resolve(shipped, None, "/probe").await.as_deref(),
-            Some("probe:library")
+            resolve(&page("library"), None, "/probe").await.as_deref(),
+            Some("concept.library/page:")
         );
     }
 
-    /// A route a library pinned before it shipped routes as commands loses
-    /// to the space's own route for the same path, though its entity sorts
-    /// first: resolved through the real router, not just the sort.
+    /// A page a library ships loses to the space's own at the same path.
     #[dialog_common::test]
-    async fn it_prefers_a_space_route_over_one_a_library_pinned() {
-        let routes = "route!:\n  this: id:tonk:route/space\n  path: \"/probe\"\n  concept: probe:pinned\n\nroute!:\n  this: id:zzz/space-probe\n  path: \"/probe\"\n  concept: probe:space\n";
-
+    async fn it_prefers_the_spaces_page_over_the_librarys() {
         assert_eq!(
-            resolve("", Some(routes), "/probe").await.as_deref(),
-            Some("probe:space"),
-            "the space's own route must win the tie against the pinned one"
+            resolve(&page("library"), Some(&page("own")), "/probe")
+                .await
+                .as_deref(),
+            Some("concept.own/page:"),
         );
-    }
-}
-
-#[cfg(test)]
-mod route_order_tests {
-    use std::collections::HashSet;
-
-    use tonk_schema::Route;
-    use tonk_schema::domain::route::{Concept as RoutePathConcept, Path as RouteTablePath};
-
-    /// A route row at `uri` matching `path`. The concept is irrelevant to
-    /// ordering, so every row shares one.
-    fn route(uri: &str, path: &str) -> Route {
-        let entity: dialog_corpus::Entity = uri.parse().expect("route uri parses");
-        let concept: dialog_corpus::Entity = "tonk:model".parse().expect("concept uri parses");
-        Route {
-            this: entity,
-            path: RouteTablePath(path.to_string()),
-            concept: RoutePathConcept(concept),
-        }
-    }
-
-    fn ordered(routes: &[Route]) -> Vec<String> {
-        routes.iter().map(|route| route.this.to_string()).collect()
-    }
-
-    /// The tie this exists to settle: a space's own route and one a library
-    /// pinned on the same path. The space's wins regardless of how the URIs
-    /// sort — which is what the old entity-URI-only order got wrong.
-    #[test]
-    fn it_orders_a_space_route_before_a_pinned_one() {
-        let mut routes = vec![route("id:aaa/pinned", "/"), route("id:zzz/space", "/")];
-        let pinned = HashSet::from(["id:aaa/pinned".to_string()]);
-
-        super::route_order(&mut routes, &pinned);
-
-        assert_eq!(
-            ordered(&routes),
-            vec!["id:zzz/space", "id:aaa/pinned"],
-            "the space's own route must precede the pinned one"
-        );
-    }
-
-    /// Within one group the order is by entity URI, so the table a router is
-    /// built from is the same on every device.
-    #[test]
-    fn it_breaks_ties_within_a_group_by_entity_uri() {
-        let mut routes = vec![route("id:zzz", "/"), route("id:aaa", "/")];
-
-        super::route_order(&mut routes, &HashSet::new());
-
-        assert_eq!(ordered(&routes), vec!["id:aaa", "id:zzz"]);
-    }
-
-    /// Two pinned routes on one path still order deterministically between
-    /// themselves, so every device builds the same router.
-    #[test]
-    fn it_orders_two_pinned_routes_by_entity_uri() {
-        let mut routes = vec![route("id:zzz/second", "/"), route("id:aaa/first", "/")];
-        let pinned = HashSet::from(["id:zzz/second".to_string(), "id:aaa/first".to_string()]);
-
-        super::route_order(&mut routes, &pinned);
-
-        assert_eq!(ordered(&routes), vec!["id:aaa/first", "id:zzz/second"]);
     }
 }
 
@@ -1187,31 +1139,17 @@ mod tests {
         stamped_field(app, client, "repo", endpoint).await
     }
 
-    /// The profile library, embedded at compile time — seeded so the profile
-    /// branch has a `route!` table for `/` to match against. Without it the
-    /// stamp is skipped entirely and nothing is written.
-    const PROFILE_LIBRARY: &str = include_str!("../../../tonk-core/assets/library/profile.yaml");
-
-    /// The standard library, embedded at compile time — the space-branch
-    /// counterpart of [`PROFILE_LIBRARY`], seeded so `/` matches a route.
-    const CORE_LIBRARY: &str = include_str!("../../../tonk-core/assets/library/core.yaml");
-
-    /// The notebook library, embedded at compile time.
-    const NOTEBOOK_LIBRARY: &str = include_str!("../../../tonk-core/assets/library/notebook.yaml");
+    use crate::router::evaluate::write_on;
+    use crate::router::library::{PROFILE, SPACE, document};
 
     #[dialog_common::test]
     async fn it_stamps_a_resolvable_repo_token_on_the_profile_branch() {
         let (app, state, _lsp) = api_router_with_state(test_state().await);
         {
             let tonk = state.read().await;
-            crate::router::evaluate::evaluate_profile_body(
-                &tonk,
-                "main",
-                crate::router::library::inline_includes(PROFILE_LIBRARY),
-                true,
-            )
-            .await
-            .expect("the profile library seeds");
+            // Without its route for `/` the stamp is skipped.
+            let branch = tonk.reactor.profile_repository().branch("main");
+            write_on(&tonk, branch, document(PROFILE).await.unwrap()).await;
         }
 
         let mut request = Request::builder()
@@ -1273,15 +1211,8 @@ mod tests {
             .to_owned();
         {
             let tonk = state.read().await;
-            crate::router::evaluate::evaluate_body(
-                &tonk,
-                &key,
-                "main",
-                CORE_LIBRARY.to_owned(),
-                true,
-            )
-            .await
-            .expect("the core library seeds");
+            let branch = tonk.reactor.repository(&key).branch("main");
+            write_on(&tonk, branch, document(SPACE).await.unwrap()).await;
         }
 
         let mut request = Request::builder()
@@ -1309,10 +1240,68 @@ mod tests {
         );
     }
 
+    #[dialog_common::test]
+    async fn it_stamps_the_model_a_short_link_names() {
+        let (app, state, _lsp) = api_router_with_state(test_state().await);
+        // A branchless `{}` create: the worker seeds nothing, so this test
+        // drives the seed itself and the repo exists to seed onto.
+        let created = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/api/repository/space")
+                    .header("content-type", "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let body = ::axum::body::to_bytes(created.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let info: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let key = info["name"]
+            .as_str()
+            .expect("the create returns a key")
+            .to_owned();
+        {
+            let tonk = state.read().await;
+            let branch = tonk.reactor.repository(&key).branch("main");
+            let own = "(concept :garden/board :the app.garden/board :as {:title text})";
+            let library = document(SPACE).await.unwrap();
+            write_on(&tonk, branch, format!("{library}\n{own}")).await;
+        }
+
+        let endpoint = format!("/api/repository/{key}/branch/main");
+        for (path, model) in [
+            ("/board", "app.garden/board"),
+            ("/table", "xyz.tonk/table"),
+            ("/id:oak@garden%2Fboard", "app.garden/board"),
+            ("/id:oak@xyz.tonk/table!ui", "xyz.tonk/table"),
+        ] {
+            let mut request = Request::builder()
+                .method("POST")
+                .uri(format!("{endpoint}/site"))
+                .header("content-type", "application/json")
+                .body(Body::from(serde_json::json!({ "path": path }).to_string()))
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(ClientId("link-probe".to_owned()));
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let query = format!("{endpoint}/query");
+            let stamped = stamped_field(&app, "link-probe", "model", &query).await;
+            assert_eq!(stamped.as_deref(), Some(model), "{path}");
+        }
+    }
+
     /// A notebook installed on a PROFILE resolves its route and hands its view
     /// a location that addresses the profile endpoint.
     ///
-    /// This is the whole point: `notebook.yaml` is written once, and its route
+    /// This is the whole point: `notebook.clj` is written once, and its route
     /// view mounts `<tonk-display with="{branch}@{repo}">`. The guest does not
     /// know or care whether it is in a profile or a named space — it only
     /// interpolates the site's fields. So the `repo` the site stamps has to be
@@ -1325,13 +1314,9 @@ mod tests {
             // The profile library first (it declares the shared `view` /
             // `route` concepts), then the notebook on top — the install a
             // author performs to get a notebook onto their profile.
-            for library in [
-                crate::router::library::inline_includes(PROFILE_LIBRARY),
-                NOTEBOOK_LIBRARY.to_owned(),
-            ] {
-                crate::router::evaluate::evaluate_profile_body(&tonk, "main", library, true)
-                    .await
-                    .expect("the library installs on the profile");
+            for library in [PROFILE, "/library/notebook.clj"] {
+                let branch = tonk.reactor.profile_repository().branch("main");
+                write_on(&tonk, branch, document(library).await.unwrap()).await;
             }
         }
 
@@ -1379,17 +1364,17 @@ mod tests {
             .await
             .expect("the home route stamps a concept")
         };
-        assert_eq!(home, "tonk:hub", "the profile's `/` is the Hub");
+        assert_eq!(home, "xyz.tonk/hub:", "the profile's `/` is the Hub");
         assert_ne!(
             concept, home,
             "/notebook on a profile must match the notebook index route, not the Hub"
         );
         assert_ne!(
-            concept, "tonk:not-found",
+            concept, "xyz.tonk/not-found:",
             "/notebook on a profile must not fall through to not-found"
         );
         assert_eq!(
-            concept, "tonk:notebook/index-route",
+            concept, "xyz.tonk.notebook/index-route:",
             "/notebook on a profile mounts the notebook index's pinned model"
         );
 
@@ -1416,6 +1401,57 @@ mod tests {
 
 #[cfg(all(test, not(all(target_arch = "wasm32", target_os = "unknown"))))]
 mod load_outcome_tests {
+    /// A page on a space of 0.5 gets no route of 0.5, whose model is gone
+    /// after the move: it waits, and is routed once the space is moved.
+    #[dialog_common::test]
+    async fn it_routes_a_page_once_its_space_is_converted() {
+        let _trial = dialog_reactor::trial::helpers::as_of(dialog_reactor::trial::Build::Trial);
+        use crate::router::query::{QueryTarget, move_when_reached};
+        use tonk_schema::prelude::DidExt as _;
+
+        let state = crate::router::command::tests::native::test_state().await;
+        let space = crate::router::transact::tests::space_of_an_earlier_release(&state).await;
+        let repo = space.repo_key().to_owned();
+        let tab = super::ClientId("tab".to_owned());
+        let site = "site:tab";
+        let stamped = async || {
+            let tonk = state.read().await;
+            let clients = tonk.clients.read().await;
+            let tab = clients.get(&tab).expect("the tab is known");
+            let waits = tab.waiting.iter().any(|site| site.waits_on(&repo, "main"));
+            (waits, tab.sites.contains(site))
+        };
+        {
+            let tonk = state.read().await;
+            let page = String::new();
+            let load = super::stamp_site_on(
+                &tonk,
+                site,
+                tab.clone(),
+                &repo,
+                "main",
+                false,
+                "/",
+                "/",
+                page,
+            );
+            load.await.expect("it waits, which is no failure");
+        }
+        assert_eq!(stamped().await, (true, false));
+
+        crate::router::library::convert_space(&space);
+        let branch = "main".to_owned();
+        let target = QueryTarget::Space {
+            repo: repo.clone(),
+            branch,
+        };
+        let (page, _frames) = tokio::sync::mpsc::unbounded_channel();
+        move_when_reached(&state, &target, &page)
+            .await
+            .expect("it is moved");
+        assert_eq!(stamped().await, (false, true));
+    }
+
     use crate::router::command::tests::native::test_state;
     use crate::router::{ClientId, CommandEnv, CommandOrigin};
 
@@ -1429,7 +1465,7 @@ mod load_outcome_tests {
         let env = CommandEnv::new(state.clone(), origin);
         let command = tonk_schema::command::Load {
             this: site.parse().unwrap(),
-            path: tonk_schema::domain::command::load::Path(path.to_owned()),
+            path: path.to_owned(),
         };
         dialog_capability::Provider::<tonk_schema::command::Load>::execute(&env, command).await
     }

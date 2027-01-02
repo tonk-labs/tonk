@@ -1,88 +1,24 @@
-attribute!: &habit-name
-  description: "The habit display name"
-  the: bench.habit/name
-  as: text
-  cardinality: one
+(concept :habit/name :the bench.habit/name :as text @description "The habit display name")
+(concept :habit/target :the bench.habit/target :as text @description "The daily target description")
+(concept :entry/habit :the bench.entry/habit :as entity @description "The habit this entry completes")
+(concept :entry/date :the bench.entry/date :as text @description "Completion date (YYYY-MM-DD)")
+(concept :habit-view/directory :the bench.habit.name.view/directory :as {:html any})
+(concept :log-view/directory :the bench.entry.habit.view/directory :as {:html any})
 
-attribute!: &habit-target
-  description: "The daily target description"
-  the: bench.habit/target
-  as: text
-  cardinality: one
+(assert (id:run :habit/name "Morning run" :habit/target "Run 5k before 8am"))
+(assert (id:read :habit/name "Read 20 pages" :habit/target "20 pages of the current book"))
+(assert (id:inbox :habit/name "Inbox zero" :habit/target "Empty the inbox before end of day"))
 
-attribute!: &entry-habit
-  description: "The habit this entry completes"
-  the: bench.entry/habit
-  as: entity
-  cardinality: one
+(assert (id:entry-1 :entry/habit id:run :entry/date "2026-07-05"))
+(assert (id:entry-2 :entry/habit id:read :entry/date "2026-07-05"))
+(assert (id:entry-3 :entry/habit id:run :entry/date "2026-07-06"))
+(assert (id:entry-4 :entry/habit id:inbox :entry/date "2026-07-06"))
 
-attribute!: &entry-date
-  description: "Completion date (YYYY-MM-DD)"
-  the: bench.entry/date
-  as: text
-  cardinality: one
+(view/html (bench:habits :habit-view/directory ?view)
+  (?habit :habit/name ?name :habit/target ?target)
+  (?view = [:div ... (distinct [:div {:class "habit"} [:b ?name] " — " ?target])]))
 
-concept!: &habit
-  description: "A tracked habit"
-  with:
-    name: habit-name
-    target: habit-target
-
-concept!: &entry
-  description: "One completion of a habit on a date"
-  with:
-    habit: entry-habit
-    date: entry-date
-
-concept!: &view
-  this: tonk:view
-  description: "A display template for rendering an entity"
-  with:
-    model:
-      description: "Concept this view renders"
-      the: xyz.tonk.view/model
-      cardinality: one
-      as: entity
-    display:
-      description: "HTML template for the view"
-      the: xyz.tonk.view/display
-      cardinality: one
-      as: text
-
-habit!: &run
-  name: "Morning run"
-  target: "Run 5k before 8am"
-
-habit!: &read
-  name: "Read 20 pages"
-  target: "20 pages of the current book"
-
-habit!: &inbox
-  name: "Inbox zero"
-  target: "Empty the inbox before end of day"
-
-entry!:
-  habit: run
-  date: "2026-07-05"
-
-entry!:
-  habit: read
-  date: "2026-07-05"
-
-entry!:
-  habit: run
-  date: "2026-07-06"
-
-entry!:
-  habit: inbox
-  date: "2026-07-06"
-
-view!: &habits
-  model: habit
-  display: |
-    <div class="habit"><b>{name}</b> — {target}</div>
-
-view!: &log
-  model: entry
-  display: |
-    <div class="entry">{date}: {habit}</div>
+(view/html (bench:log :log-view/directory ?view)
+  (?entry :entry/date ?date :entry/habit ?habit)
+  (?habit :habit/name ?name)
+  (?view = [:div ... (distinct [:div {:class "entry"} ?date ": " ?name])]))

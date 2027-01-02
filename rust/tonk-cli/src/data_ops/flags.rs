@@ -2,10 +2,8 @@
 //! <concept>` gets real typed `--flags`, `--help`, and enumerating
 //! errors — all driven by the branch schema, not hand-rolled.
 
-use dialog_query::{Cardinality, ConceptDescriptor};
-
 use crate::data_ops::WriteOptions;
-use crate::schema::type_to_notation;
+use crate::schema::ConceptInfo;
 
 /// The switches every write verb shares, spelled as this dynamic command
 /// sees them.
@@ -49,7 +47,7 @@ pub struct ParsedFields {
 }
 
 /// Parse schema-derived `--field value` flags out of `argv` against
-/// `concept`'s descriptor. With `all_required`, every field becomes
+/// the fields of `info`. With `all_required`, every field becomes
 /// a required arg (the mint form of `assert`, where every
 /// non-optional field must be supplied up front); otherwise every
 /// field is optional (the supersede form of `assert`, where a
@@ -66,7 +64,7 @@ pub struct ParsedFields {
 /// concept already defines a field of that name — the schema wins, because
 /// a field is the only one of the two that cannot be spelled another way.
 pub fn parse_field_flags(
-    descriptor: &ConceptDescriptor,
+    info: &ConceptInfo,
     concept: &str,
     argv: &[String],
     all_required: bool,
@@ -83,30 +81,30 @@ pub fn parse_field_flags(
     let mut cmd = clap::Command::new(invocation.clone())
         .bin_name(invocation)
         .no_binary_name(true);
-    if let Some(about) = descriptor.description() {
-        cmd = cmd.about(about.to_string());
+    if let Some(about) = &info.description {
+        cmd = cmd.about(about.clone());
     }
-    let field_names: Vec<String> = descriptor
-        .with()
-        .iter()
-        .map(|(field, _)| field.to_string())
-        .collect();
-    for (field, fd) in descriptor.with().iter() {
-        let ty = fd
-            .content_type()
-            .map(|t| type_to_notation(&t))
-            .unwrap_or_else(|| "value".into());
-        let mut help = fd.description().to_string();
-        if matches!(fd.cardinality(), Cardinality::Many) {
-            help.push_str(" (cardinality many: each assert appends a value)");
+    let fields = info.field_specs();
+    let field_names: Vec<String> = fields.iter().map(|field| field.name.clone()).collect();
+    for field in fields {
+        let many = field.cardinality == "many";
+        let mut help = field.description;
+        if many {
+            let note = "one of many: each value given is added to those there are";
+            help = match help.is_empty() {
+                true => note.into(),
+                false => format!("{help} ({note})"),
+            };
         }
-        cmd = cmd.arg(
-            clap::Arg::new(field.to_string())
-                .long(field.to_string())
-                .value_name(ty.to_uppercase())
-                .help(help)
-                .required(all_required && !fd.is_optional()),
-        );
+        let arg = clap::Arg::new(field.name.clone())
+            .long(field.name)
+            .value_name(field.value_type.to_uppercase())
+            .help(help)
+            .required(all_required && field.required);
+        cmd = cmd.arg(match many {
+            true => arg.action(clap::ArgAction::Append),
+            false => arg,
+        });
     }
     let mut switches = Vec::new();
     for (long, short, help) in WRITE_SWITCHES {
@@ -137,10 +135,9 @@ pub fn parse_field_flags(
         json: flag("json"),
         pairs: field_names
             .iter()
-            .filter_map(|field| {
-                matches
-                    .get_one::<String>(field)
-                    .map(|value| (field.clone(), value.clone()))
+            .flat_map(|field| {
+                let values = matches.get_many::<String>(field).into_iter().flatten();
+                values.map(|value| (field.clone(), value.clone()))
             })
             .collect(),
         write: WriteOptions {

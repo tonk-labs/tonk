@@ -19,7 +19,7 @@ use dialog_peer::{
 use dialog_remote_ucan::UcanAddress;
 use dialog_repository::{
     ACCESS_BRANCH, AddAddressError, Branch, ConnectError, ConnectedBranch, ConnectedReplica,
-    HeldCaches, PeersEnv, Repository, ResolveEnv, SiteAddress, Upstream, contact,
+    HeldCaches, PeersEnv, Repository, ResolveEnv, ResolveError, SiteAddress, Upstream, contact,
 };
 use dialog_storage::provider::storage::{CredentialStore, Storage};
 use dialog_storage::resource::Resource;
@@ -55,7 +55,7 @@ pub trait Upgrade<S: PeerSpace>: ConditionalSync {
 pub const SYSTEM_CREDENTIAL: &str = "tonk-system";
 
 /// The name of the vault a peer's space records the account it acts for
-/// in.
+/// in: the one dialog's own [`Peer::authority`] reads.
 pub const ACCOUNT_VAULT: &str = "account";
 
 /// The name the key guarding a profile's account before sign-in is kept
@@ -109,9 +109,24 @@ where
             .at(directory)
             .perform(&credentials)
             .await
-            .map_err(|error| PeerError::Open(format!("failed to open the system key: {error}")))?,
+            .map_err(|error| unopened(format!("failed to open the system key: {error}")))?,
     };
     Ok((credentials.owned_by(system.did()), system))
+}
+
+/// Why a profile or its key did not open, where the error is of a type that
+/// [`PeerError::Open`] does not hold.
+fn unopened(reason: String) -> PeerError {
+    PeerError::Open(storage_fx::StorageError::Storage(reason))
+}
+
+/// Whether a profile was not opened as there is none: it holds no key yet, and
+/// was not to be given one.
+pub fn is_absent(error: &PeerError) -> bool {
+    matches!(
+        error,
+        PeerError::Open(storage_fx::StorageError::NotFound(_))
+    )
 }
 
 /// Open the key of the profile at `location` from `credentials`: load it,
@@ -130,7 +145,6 @@ where
     S: PeerSpace + Resource<Location, Error: Display>,
     CredentialStore<S>: Provider<storage_fx::Load> + Provider<storage_fx::Create>,
 {
-    let failed = |error: String| PeerError::Open(error);
     match OpenCredential::load(location.name.clone())
         .at(location.directory.clone())
         .perform(credentials)
@@ -138,25 +152,28 @@ where
     {
         Ok(credential) => return Ok(credential),
         Err(dialog_peer::IdentityError::NotFound) => {}
-        Err(error) => return Err(failed(error.to_string())),
+        Err(error) => return Err(unopened(error.to_string())),
     }
 
     match credentials.adopt_from(storage, location).await {
         Ok(Credential::Signer(signer)) => return Ok(signer),
         Ok(Credential::Verifier(_)) | Err(storage_fx::StorageError::NotFound(_)) => {}
         Err(error) => {
-            return Err(failed(format!("failed to keep the profile's key: {error}")));
+            return Err(unopened(format!(
+                "failed to keep the profile's key: {error}"
+            )));
         }
     }
 
     if !create {
-        return Err(failed(format!("no profile key named {}", location.name)));
+        let none = format!("no profile key named {}", location.name);
+        return Err(PeerError::Open(storage_fx::StorageError::NotFound(none)));
     }
     OpenCredential::open(location.name.clone())
         .at(location.directory.clone())
         .perform(credentials)
         .await
-        .map_err(|error| failed(error.to_string()))
+        .map_err(|error| unopened(error.to_string()))
 }
 
 /// Open the peer a profile is: its key opened from `credentials` under the
@@ -292,11 +309,17 @@ where
         Some(caches) => builder.with(caches.clone()).build().await?,
         None => builder.build().await?,
     };
-    migrate_state(&peer, upgrade).await?;
-    onboard(&peer)
-        .await
-        .map_err(|error| PeerError::State(error.to_string()))?;
-    Ok(peer)
+    // A move that fails leaves the records as they were, readable, so the
+    // profile opens without it: what the move needs may be out of reach
+    // now. The reactor tries it again at a save and after a pull, and says
+    // why nothing is saved until then. Only a profile that has to be
+    // written before it can act fails to open, and then for this reason.
+    let moved = migrate_state(&peer, upgrade).await;
+    match (onboard(&peer).await, moved) {
+        (Ok(_), _) => Ok(peer),
+        (Err(error), Ok(())) => Err(PeerError::State(ResolveError::Storage(error.to_string()))),
+        (Err(error), Err(cause)) => Err(PeerError::Upgrade(format!("{cause}; {error}"))),
+    }
 }
 
 /// Move `peer`'s state branch with `upgrade`, which finds whatever an
@@ -331,6 +354,30 @@ async fn migrate_state<S: PeerSpace>(
         .map_err(|again| PeerError::Upgrade(format!("{first}; retrying failed: {again}")))
 }
 
+/// Where the space of the profile at `location` is, whose spaces resolve
+/// against `base`. It writes nothing, so a profile can be looked at before it is
+/// opened, and it does not say that there is one.
+pub async fn find_home<S>(
+    location: &Location,
+    base: &Directory,
+    storage: &Storage<S>,
+) -> Result<Location, PeerError>
+where
+    S: PeerSpace + Resource<Location, Error: Display>,
+    CredentialStore<S>: Provider<storage_fx::Load> + Provider<storage_fx::Create>,
+{
+    let key = OpenCredential::load(location.name.clone())
+        .at(location.directory.clone())
+        .perform(&CredentialStore::<S>::default())
+        .await;
+    match key {
+        Ok(key) => home(location, base, &key.did(), storage).await,
+        // One from before keys were kept apart has its key in its space.
+        Err(dialog_peer::IdentityError::NotFound) => Ok(location.clone()),
+        Err(error) => Err(unopened(error.to_string())),
+    }
+}
+
 /// Where the home space of the profile `profile` is: among the spaces it
 /// names, under its own DID, like any other space. The profile's name
 /// finds its key, and the key says where its space is.
@@ -359,7 +406,7 @@ where
         Ok(_) | Err(storage_fx::StorageError::NotFound(_)) => {
             Ok(Location::new(base.clone(), profile.to_string()))
         }
-        Err(error) => Err(PeerError::Open(format!(
+        Err(error) => Err(unopened(format!(
             "failed to look for the profile's space: {error}"
         ))),
     }
@@ -474,22 +521,18 @@ where
 {
     let location = kept_key(profile, name)?;
     let credentials = CredentialStore::<S>::new();
-    let loaded = OpenCredential::load(location.name.clone())
-        .at(location.directory.clone())
-        .perform(&credentials)
-        .await;
-    match loaded {
-        Ok(key) => return Ok(Some(key)),
-        Err(dialog_peer::IdentityError::NotFound) if !create => return Ok(None),
-        Err(dialog_peer::IdentityError::NotFound) => {}
-        Err(error) => return Err(CredentialError::Storage(error.to_string())),
+    let key = if create {
+        // Of two opens racing to make it, the slower one loads what the
+        // other made.
+        OpenCredential::open(location.name)
+    } else {
+        OpenCredential::load(location.name)
+    };
+    match key.at(location.directory).perform(&credentials).await {
+        Ok(key) => Ok(Some(key)),
+        Err(dialog_peer::IdentityError::NotFound) => Ok(None),
+        Err(error) => Err(CredentialError::Storage(error.to_string())),
     }
-    OpenCredential::create(location.name)
-        .at(location.directory)
-        .perform(&credentials)
-        .await
-        .map(Some)
-        .map_err(|error| CredentialError::Storage(error.to_string()))
 }
 
 /// Destroy the key `name` kept for the profile `profile`: a later
@@ -519,8 +562,11 @@ where
     S: PeerSpace,
     CredentialStore<S>: Provider<storage_fx::Load> + Provider<storage_fx::Create>,
 {
-    if peer.authority().await.is_ok() {
-        return Ok(());
+    match peer.authority().await {
+        Ok(_) => return Ok(()),
+        Err(CredentialError::NotFound(_)) => {}
+        // Not known to have none: a failed read is not a new person.
+        Err(error) => return Err(error),
     }
     let custodian = open_kept_key::<S>(&peer.did(), &custodian_name(peer.state().name()), true)
         .await?
@@ -1500,6 +1546,44 @@ mod tests {
         assert_eq!(peer.authority().await?, account.did());
         Ok(())
     }
+
+    /// Of several openers that find no key, one makes it and all hold it. The
+    /// slower ones never read a key half written: the store writes it to a
+    /// file of its own and links that into place whole.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn it_gives_racing_openers_one_kept_key() -> anyhow::Result<()> {
+        use dialog_storage::provider::storage::NativeSpace;
+
+        let temp = tempfile::tempdir()?;
+        let directory = Directory::At(temp.path().to_string_lossy().into_owned());
+        let (credentials, system) = open_system::<NativeSpace>(directory.clone()).await?;
+        let peer = open_peer(
+            Location::new(directory.clone(), "racing"),
+            directory,
+            Storage::<NativeSpace>::default().owned_by(system.did()),
+            &credentials,
+            &system,
+            true,
+            &MigrateBranch,
+        )
+        .await?;
+        for round in 0..50 {
+            let opens = (0..4).map(|_| {
+                let (profile, name) = (peer.did(), format!("raced-{round}"));
+                tokio::spawn(async move {
+                    let key = open_kept_key::<NativeSpace>(&profile, &name, true).await?;
+                    Ok::<_, CredentialError>(key.expect("a key").did())
+                })
+            });
+            let mut held = std::collections::BTreeSet::new();
+            for open in opens.collect::<Vec<_>>() {
+                held.insert(open.await??.to_string());
+            }
+            assert_eq!(held.len(), 1, "one key of round {round}");
+        }
+        Ok(())
+    }
 }
 
 /// Make `target` what `branch` pulls from and pushes to, in place of any
@@ -1606,6 +1690,8 @@ fn is_missing(error: &CredentialError) -> bool {
         CredentialError::Storage(message) => {
             message.contains("No such file or directory") || message.contains("not found")
         }
-        CredentialError::Corrupted(_) | CredentialError::Withheld(_) => false,
+        CredentialError::AlreadyExists(_)
+        | CredentialError::Corrupted(_)
+        | CredentialError::Withheld(_) => false,
     }
 }

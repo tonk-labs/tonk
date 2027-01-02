@@ -157,8 +157,8 @@ pub fn tools() -> Vec<Value> {
             "description": "List the views a space renders, as a tree: each node names its \
                 model and concept, its entity, how many records it shows, any error, its \
                 children, and a route that shows it alone. A list's node also has items: each \
-                record it rendered, with its fields and a route that shows that one record as \
-                it looks in the list, controls included. Without route the tree starts at the \
+                record it is of, as notation, with a route that shows that one record \
+                alone, controls included. Without route the tree starts at the \
                 space's home. Pass a node's or an item's route to tonk_open_space as view to \
                 show just that part, for example one list from a larger page or one to-do \
                 from a list.",
@@ -696,27 +696,8 @@ fn describe(node: &Value, depth: usize, out: &mut String) {
     push(out, &line);
     let items = node["items"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     for item in items.iter().take(DESCRIBE_ITEMS) {
-        let fields = item["fields"]
-            .as_object()
-            .map(|fields| {
-                fields
-                    .iter()
-                    .map(|(field, value)| match value {
-                        Value::String(text) => format!("{field}: {text}"),
-                        other => format!("{field}: {other}"),
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            })
-            .unwrap_or_default();
-        let entity = item["entity"].as_str().unwrap_or("");
-        push(
-            out,
-            &format!(
-                "{indent}  - {}",
-                if fields.is_empty() { entity } else { &fields }
-            ),
-        );
+        let record = item["text"].as_str().or_else(|| item["entity"].as_str());
+        push(out, &format!("{indent}  - {}", record.unwrap_or("")));
     }
     if items.len() > DESCRIBE_ITEMS {
         push(
@@ -758,10 +739,13 @@ async fn answer<T: serde::de::DeserializeOwned>(response: Response<Body>) -> Res
         .map(|body| body.to_bytes())
         .unwrap_or_default();
     if !status.is_success() {
+        let body = String::from_utf8_lossy(&body);
+        if let Some(waits) = super::mcp::own_space_waits(&body) {
+            return Err(waits.to_owned());
+        }
         return Err(format!(
-            "Could not read this agent's grants from its own space ({status}): {}. Try again; \
-             if it persists, ask the user to reconnect.",
-            String::from_utf8_lossy(&body)
+            "Could not read this agent's grants from its own space ({status}): {body}. Try again; \
+             if it persists, ask the user to reconnect."
         ));
     }
     serde_json::from_slice(&body)

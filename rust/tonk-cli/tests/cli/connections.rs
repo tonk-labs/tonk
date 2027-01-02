@@ -121,10 +121,11 @@ async fn connection_candidate_grants_cover_cli_authoring_and_remote_sync() -> Re
     tonk_cli::eval::run_against_site(
         &writer,
         tonk_cli::eval::Source::Inline(
-            "task!: &first-task\n  title: Scoped build\n  done: false\n\npage!: &agent-page\n  body: '<h1>Scoped build</h1>'\n".into(),
+            "(assert (task:first-task :task/title \"Scoped build\" :task/done false))".into(),
         ),
         tonk_cli::eval::Options::default(),
-    ).await?;
+    )
+    .await?;
     let blob_bytes = b"scoped connection blob roundtrip";
     let blob_file = temp.path().join("asset.txt");
     std::fs::write(&blob_file, blob_bytes)?;
@@ -138,11 +139,7 @@ async fn connection_candidate_grants_cover_cli_authoring_and_remote_sync() -> Re
         expected
     );
     let views = tonk_cli::views::list(&reader).await?;
-    assert!(
-        views
-            .iter()
-            .any(|view| view.name.as_deref() == Some("agent-page"))
-    );
+    assert!(views.iter().any(|view| view.name == "task-view/ui"));
     let mut readback = Vec::new();
     tonk_cli::blob::cat(&reader, &blob.entity.to_string(), &mut readback).await?;
     assert_eq!(readback, blob_bytes);
@@ -258,7 +255,7 @@ async fn connection_queries_do_not_grow_credentials() -> Result<()> {
     eval::run_against_site(
         &site,
         eval::Source::Inline(format!(
-            "{}\n{}\ntask!: {{title: Polling, done: false}}",
+            "{}\n{}\n(assert (task:polling :task/title \"Polling\" :task/done false))",
             common::ATTRIBUTE_DECL,
             common::CONCEPT_DECL
         )),

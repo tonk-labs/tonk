@@ -195,7 +195,7 @@ mod when_assets_and_legacy_blobs_meet {
     use dialog_query::the;
 
     /// Attach bytes and describe them the way blobs were before
-    /// `tonk:asset`, as templates that write `tonk:blob` still do.
+    /// `:tonk/asset`, as templates that write `:tonk/blob` still do.
     async fn legacy_blob(test: &TestSite) -> Result<String> {
         let file = test.parent.join("legacy.png");
         tokio::fs::write(&file, b"legacy blob bytes").await?;
@@ -257,8 +257,8 @@ mod when_assets_and_legacy_blobs_meet {
         Ok(out.stdout.contains(entity))
     }
 
-    const AS_ASSET: &str = "asset:\n  this: ?a\n  media-type: ?type\n  name: ?name\n";
-    const AS_BLOB: &str = "blob:\n  this: ?b\n  content-type: ?type\n  name: ?name\n";
+    const AS_ASSET: &str = "(select (?a :tonk/asset {:media-type ?type :name ?name}))";
+    const AS_BLOB: &str = "(select (?b :tonk/blob {:content-type ?type :name ?name}))";
 
     #[dialog_common::test]
     async fn a_legacy_blob_is_an_asset_and_still_a_blob() -> Result<()> {

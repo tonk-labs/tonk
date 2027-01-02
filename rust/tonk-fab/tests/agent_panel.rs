@@ -246,11 +246,11 @@ async fn explicit_open_mints_once_and_a_ready_frame_renders_the_complete_prompt(
     );
     let claim: serde_json::Value = serde_json::from_str(&calls.borrow()[0].0).unwrap();
     assert_eq!(
-        claim["claims"][0]["application"]["parameters"]["space"], "did:key:zAgentSpace",
+        claim["invoke"]["record"]["space"], "did:key:zAgentSpace",
         "the profile-mounted FAB must name the target space"
     );
     assert_eq!(
-        claim["claims"][0]["application"]["parameters"]["fresh"], "new",
+        claim["invoke"]["command"], ":tonk/new-agent-invite",
         "opening Connect Agent explicitly asks for a fresh invitation"
     );
 
@@ -333,10 +333,7 @@ async fn reopening_after_a_lost_invite_mints_again_without_try_again() {
 
     assert_eq!(calls.borrow().len(), 1);
     let claim: serde_json::Value = serde_json::from_str(&calls.borrow()[0]).unwrap();
-    assert_eq!(
-        claim["claims"][0]["application"]["parameters"]["fresh"],
-        "new"
-    );
+    assert_eq!(claim["invoke"]["command"], ":tonk/new-agent-invite");
     assert_eq!(
         shadow(&bar, ".agent-status").text_content().as_deref(),
         Some("creating an agent invitation…")

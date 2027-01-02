@@ -73,9 +73,9 @@ pub fn install() {
 
     // Bind the per-tab `site` entity: any element that opted in with
     // `data-tonk-entity="site"` gets its `entity` set to the host's site
-    // (the X-Tonk-Site the SW keys this tab's `tonk:site` facts on —
+    // (the X-Tonk-Site the SW keys this tab's `:tonk/site` facts on —
     // `window.tonk.context.site`). That is how the routing shell
-    // (`<tonk-display model=tonk:site data-tonk-entity="site">`) resolves
+    // (`<tonk-display model=xyz.tonk/site data-tonk-entity="site">`) resolves
     // its own tab's location/route. Deferred until `window.tonk.ready`
     // resolves, since the context (with the site) arrives asynchronously
     // after the host's ready envelope.
@@ -348,7 +348,7 @@ fn window_tonk() -> Option<Object> {
 }
 
 /// The host's per-tab `site` entity (`window.tonk.context.site`), the
-/// `X-Tonk-Site` the SW keys this tab's `tonk:site` facts on. Lives on `context`
+/// `X-Tonk-Site` the SW keys this tab's `:tonk/site` facts on. Lives on `context`
 /// (not `tonk` directly) because it is the HOST's id, delivered with the rest of
 /// the context in the `ready` envelope.
 fn site_id() -> Option<String> {

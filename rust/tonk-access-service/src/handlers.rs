@@ -8,6 +8,7 @@ pub mod lookup;
 #[cfg(target_arch = "wasm32")]
 pub mod oauth;
 pub mod object;
+pub mod packed_wasm;
 pub mod registration;
 pub mod revoke;
 pub mod shortcut;

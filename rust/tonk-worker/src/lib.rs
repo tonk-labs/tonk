@@ -1,4 +1,6 @@
 #![warn(missing_docs)]
+// The futures of the pinned dialog nest deeper than the default limit.
+#![recursion_limit = "256"]
 // Tests commit with the one-step publish, which fails on a lost race:
 // a test's branch has no other writer to lose one to.
 #![cfg_attr(test, allow(deprecated))]
@@ -197,3 +199,9 @@ pub use dialog_reactor::*;
 
 #[cfg(any(test, feature = "helpers"))]
 pub mod helpers;
+
+/// A reactor acting as `profile`, which moves a branch an earlier release
+/// wrote with the library this worker ships.
+pub(crate) fn reactor_for(profile: dialog_credentials::SignerCredential) -> Reactor {
+    Reactor::new(profile).with_libraries(std::sync::Arc::new(router::library::Shipped))
+}

@@ -580,8 +580,8 @@ impl AccountLink {
 
 /// Where a passkey-gated command got to, on the profile overlay.
 ///
-/// The hub's settings page asserts `tonk:delete-account`,
-/// `tonk:authorize-device`, or `tonk:add-passkey` and then watches this
+/// The hub's settings page asserts `:tonk/delete-account`,
+/// `:tonk/authorize-device`, or `:tonk/add-passkey` and then watches this
 /// status row: the worker writes it as the ceremony advances, so the page
 /// renders progress and failure from facts rather than from a response
 /// body. The row is replaced at each step. Account approvals use a
@@ -616,19 +616,19 @@ impl CeremonyStatus {
 
 /// The ceremonies [`CeremonyStatus`] reports on.
 pub mod ceremony {
-    /// `tonk:delete-account`.
+    /// `:tonk/delete-account`.
     pub const DELETE_ACCOUNT: &str = "delete-account";
-    /// `tonk:authorize-device`.
+    /// `:tonk/authorize-device`.
     pub const AUTHORIZE_DEVICE: &str = "authorize-device";
-    /// `tonk:add-passkey`.
+    /// `:tonk/add-passkey`.
     pub const ADD_PASSKEY: &str = "add-passkey";
-    /// `tonk:add-recovery-phrase`.
+    /// `:tonk/add-recovery-phrase`.
     pub const ADD_RECOVERY_PHRASE: &str = "add-recovery-phrase";
     /// Making an agent for an app signing in over OAuth.
     pub const AUTHORIZE_AGENT: &str = "authorize-agent";
     /// Withdrawing what a share link gave one of the account's agents.
     pub const REVOKE_AGENT: &str = "revoke-agent";
-    /// `tonk:add-profile` — signing up a fresh profile's account.
+    /// `:tonk/add-profile` — signing up a fresh profile's account.
     ///
     /// Unlike its siblings the worker does not drive this one to
     /// completion: it rotates the profile, asks the page to raise the
@@ -636,7 +636,7 @@ pub mod ceremony {
     /// exists so the hub can show that a signup is up without holding
     /// that fact in element state, which a re-render would lose.
     pub const ADD_PROFILE: &str = "add-profile";
-    /// `tonk:sign-in-via` and `tonk:finish-sign-in-via`: signing this
+    /// `:tonk/sign-in-via` and `:tonk/finish-sign-in-via`: signing this
     /// browser in through another deployment. One name for both halves,
     /// so the page shows one line however far the round trip got.
     pub const SIGN_IN_VIA: &str = "sign-in-via";

@@ -147,7 +147,7 @@ async fn immutable_asset(path: &str) -> Result<Option<Response>, JsValue> {
     // every asset is in place. Until then this build's generation is not
     // retained yet and the running deployment is still its only source —
     // failing closed here broke every library read during a first install
-    // (creating a space mid-install reported core.yaml missing).
+    // (creating a space mid-install reported core.clj missing).
     let marker: Response = marker.dyn_into()?;
     let text = JsFuture::from(marker.text()?).await?;
     let adopted = text

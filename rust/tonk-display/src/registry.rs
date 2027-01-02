@@ -31,6 +31,10 @@
 //!    method, and a wholesale swap alike through to instances already
 //!    on the page.
 //!
+//! While a page opens only the reads are made. The dictionaries are
+//! watched from [`WATCH_AFTER`] on and read once more then, so a change
+//! made in between shows late and is not missed.
+//!
 //! Each frame re-reads rather than merging the delta it was handed: a
 //! subscription is used as a change notification, and the truth comes
 //! from a fresh read. Method dictionaries are small, and it keeps this
@@ -44,19 +48,24 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
+use futures_util::future::join_all;
 use js_sys::Reflect;
 use wasm_bindgen::{JsCast, JsValue, prelude::Closure};
 use web_sys::{CustomEvent, Element, window};
 
 use tonk_host::consumer::{self, Subscription};
 use tonk_host::events::ELEMENT_NEEDED;
-use tonk_template::resolve::{ELEMENT_DICTIONARIES, name_query};
 
+use crate::element_query::{ELEMENT_DICTIONARIES, dictionary, name_query};
 use crate::element_source::{ElementDefinition, element_module};
 
 /// The runtime asset, embedded so the guest bundle carries it and no
 /// extra fetch stands between a rendered tag and its definition.
 const RUNTIME: &str = include_str!("../assets/element-runtime.js");
+
+/// How long after an element is registered its dictionaries are watched, in
+/// milliseconds: past the opening of the page that needed it.
+const WATCH_AFTER: i32 = 1500;
 
 /// Everything held open for one watched tag.
 struct Watch {
@@ -81,6 +90,11 @@ struct Watch {
     /// The last module source applied, so an unchanged frame does not
     /// re-run every instance's `connected`.
     applied: Option<String>,
+    /// Whether a read of the dictionaries is under way.
+    reading: bool,
+    /// Whether a frame came while it was, so that what it reads may be
+    /// from before the change the frame tells of.
+    stale: bool,
 }
 
 thread_local! {
@@ -192,6 +206,8 @@ async fn watch(source: &Element, tag: &str) {
         dictionaries: Vec::new(),
         entity: None,
         applied: None,
+        reading: false,
+        stale: false,
     }));
     WATCHED.with(|watched| {
         watched
@@ -207,21 +223,23 @@ async fn watch(source: &Element, tag: &str) {
     let Ok(body) = serde_wasm_bindgen::to_value(&name_query(tag)) else {
         return;
     };
-    match consumer::subscribe_claimed(&consumer, &body, Some(&"name".into())).await {
-        Ok(subscription) => watch.borrow_mut()._name = Some(subscription),
-        Err(error) => {
-            web_sys::console::warn_1(
-                &format!("<{tag}>: name subscription failed: {}", error.message).into(),
-            );
+    let subscribe = async {
+        match consumer::subscribe_claimed(&consumer, &body, Some(&"name".into())).await {
+            Ok(subscription) => watch.borrow_mut()._name = Some(subscription),
+            Err(error) => {
+                web_sys::console::warn_1(
+                    &format!("<{tag}>: name subscription failed: {}", error.message).into(),
+                );
+            }
         }
-    }
+    };
 
     // Resolve once now rather than waiting to be told. A host may or
     // may not open a subscription with a frame carrying current state;
     // depending on that would make first registration a race against a
     // detail of the transport. From here on the subscription carries
     // changes, which is all it is needed for.
-    refresh(tag, "name").await;
+    futures_util::join!(subscribe, refresh(tag, "name"));
 }
 
 /// Attach the `reset` / `update` / `error` methods the host calls on a
@@ -285,33 +303,73 @@ async fn refresh(tag: &str, stream: &str) {
         let Some(entity) = entity else {
             return;
         };
-        for (field, domain) in ELEMENT_DICTIONARIES {
-            let Some(body) = dictionary_query(&entity, field, domain) else {
-                continue;
-            };
-            match consumer::subscribe_claimed(&consumer, &body, Some(&(*field).into())).await {
-                Ok(subscription) => watch.borrow_mut().dictionaries.push(subscription),
-                Err(error) => {
-                    web_sys::console::warn_1(
-                        &format!("<{tag}>: {field} subscription failed: {}", error.message).into(),
-                    );
-                }
-            }
-        }
         // Same reason as the name hop: read now rather than waiting for
         // the subscriptions to volunteer. One re-read covers every
         // dictionary, since the module is rendered from all of them.
         Box::pin(refresh(tag, "method")).await;
+        // The streams tell only of later changes, and what they open with is
+        // the same again. Opened while the page is, they'd hold up its
+        // views, which the same worker draws.
+        crate::element::sleep(WATCH_AFTER).await;
+        let current = || watch.borrow().entity.as_ref() == Some(&entity);
+        if !current() {
+            return;
+        }
+        let subscribe = ELEMENT_DICTIONARIES.iter().map(async |(field, domain)| {
+            let body = dictionary_query(&entity, field, domain)?;
+            match consumer::subscribe_claimed(&consumer, &body, Some(&(*field).into())).await {
+                Ok(subscription) => Some(subscription),
+                Err(error) => {
+                    web_sys::console::warn_1(
+                        &format!("<{tag}>: {field} subscription failed: {}", error.message).into(),
+                    );
+                    None
+                }
+            }
+        });
+        let opened = join_all(subscribe).await;
+        // The name may have moved on while they were opened: these are then
+        // another entity's, and end here.
+        if !current() {
+            return;
+        }
+        watch.borrow_mut().dictionaries = opened.into_iter().flatten().collect();
+        // What changed before they were open, whether or not a stream opens
+        // with a frame.
+        Box::pin(refresh(tag, "method")).await;
         return;
     }
 
+    // Each of an element's streams opens with a frame, and all of them say
+    // the same: read again. One read after the last of them answers for all.
+    if watch.borrow().reading {
+        watch.borrow_mut().stale = true;
+        return;
+    }
+    watch.borrow_mut().reading = true;
+    loop {
+        watch.borrow_mut().stale = false;
+        apply(tag, &watch, &consumer).await;
+        if !watch.borrow().stale {
+            break;
+        }
+    }
+    watch.borrow_mut().reading = false;
+}
+
+/// Read what `tag` is defined as now, and register it where that is new.
+async fn apply(tag: &str, watch: &RefCell<Watch>, consumer: &Element) {
     let Some(entity) = watch.borrow().entity.clone() else {
         return;
     };
     // Any stream re-reads every dictionary: the module is rendered
     // from all of them together, and `applied` below is what keeps the
     // extra reads from costing a re-registration.
-    let definition = definition_of(&consumer, &entity).await;
+    let definition = definition_of(consumer, &entity).await;
+    // The tag may have come to name another while this was read.
+    if watch.borrow().entity.as_ref() != Some(&entity) {
+        return;
+    }
     if definition.methods.is_empty() {
         return;
     }
@@ -345,14 +403,8 @@ async fn named_entity(consumer: &Element, tag: &str) -> Option<String> {
 
 /// The wire query for one of an entity's dictionaries, serialized for
 /// the host bridge.
-///
-/// The query itself is built in [`tonk_template::resolve`], shared with
-/// the CLI listing and with the test that runs it against a real branch
-/// — the three have to agree, and every way they can silently disagree
-/// reads as "this element declares none of these" rather than as an
-/// error.
 fn dictionary_query(entity: &str, field: &str, domain: &str) -> Option<JsValue> {
-    let query = tonk_template::resolve::element_dictionary_query(entity, field, domain).ok()?;
+    let query = dictionary(entity, field, domain).ok()?;
     serde_wasm_bindgen::to_value(&query).ok()
 }
 
@@ -363,11 +415,11 @@ fn dictionary_query(entity: &str, field: &str, domain: &str) -> Option<JsValue> 
 /// common case for all but `method` and is not an error.
 async fn definition_of(consumer: &Element, entity: &str) -> ElementDefinition {
     let mut out = ElementDefinition::default();
-    for (field, domain) in ELEMENT_DICTIONARIES {
-        let Some(body) = dictionary_query(entity, field, domain) else {
-            continue;
-        };
-        let entries = dictionary_of(consumer, &body, field).await;
+    let read = ELEMENT_DICTIONARIES.iter().map(async |(field, domain)| {
+        let body = dictionary_query(entity, field, domain)?;
+        Some((field, dictionary_of(consumer, &body, field).await))
+    });
+    for (field, entries) in join_all(read).await.into_iter().flatten() {
         match *field {
             "method" => out.methods = entries,
             "attribute" => out.attributes = entries,
@@ -456,6 +508,8 @@ mod tests {
 
     thread_local! {
         static BRANCH: RefCell<Branch> = RefCell::new(Branch::default());
+        /// What the fake host was asked: the reads, then the subscriptions.
+        static ASKED: RefCell<[Vec<String>; 2]> = const { RefCell::new([Vec::new(), Vec::new()]) };
         static HOST_INSTALLED: RefCell<bool> = const { RefCell::new(false) };
     }
 
@@ -555,6 +609,7 @@ mod tests {
                 return;
             }
             let rows = answer(&body);
+            ASKED.with(|asked| asked.borrow_mut()[0].push(body));
             let promise = js_sys::Promise::resolve(&rows);
             let _ = Reflect::set(&detail, &"result".into(), &promise);
             event.prevent_default();
@@ -578,6 +633,7 @@ mod tests {
             if !ours(&body) {
                 return;
             }
+            ASKED.with(|asked| asked.borrow_mut()[1].push(body));
             // A subscription handle with a no-op cancel is all the
             // consumer contract requires; frames are pushed by `notify`.
             let subscription = js_sys::Object::new();
@@ -777,6 +833,40 @@ mod tests {
             host.text_content().as_deref(),
             Some("arrived"),
             "the element already on the page should upgrade in place",
+        );
+    }
+
+    /// How often `entity` was read, and how often subscribed to.
+    fn asked_of(entity: &str) -> [usize; 2] {
+        ASKED.with(|asked| {
+            let asked = asked.borrow();
+            [0, 1].map(|kind| asked[kind].iter().filter(|b| b.contains(entity)).count())
+        })
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    async fn it_reads_an_element_once_before_it_watches_it() {
+        define(
+            "probe-once",
+            "did:key:zOnce",
+            &[("connected", "(self) => { self.textContent = 'v1'; }")],
+        );
+        let host = render("probe-once").await;
+        settle_until(|| host.text_content().as_deref() == Some("v1")).await;
+        assert_eq!(asked_of("did:key:zOnce"), [ELEMENT_DICTIONARIES.len(), 0]);
+
+        // Nothing tells of this one: no stream is open yet.
+        define(
+            "probe-once",
+            "did:key:zOnce",
+            &[("connected", "(self) => { self.textContent = 'v2'; }")],
+        );
+        crate::element::sleep(WATCH_AFTER).await;
+        settle_until(|| host.text_content().as_deref() == Some("v2")).await;
+        assert_eq!(host.text_content().as_deref(), Some("v2"));
+        assert_eq!(
+            asked_of("did:key:zOnce"),
+            [2 * ELEMENT_DICTIONARIES.len(), ELEMENT_DICTIONARIES.len()],
         );
     }
 
@@ -1152,77 +1242,62 @@ mod tests {
     // ever needed the DOM. Their JS is read off the library text here,
     // so what runs under test is what a guest runs, not a restatement.
 
-    const CORE_LIBRARY: &str = include_str!("../../tonk-core/assets/library/core.yaml");
-    const PROFILE_LIBRARY: &str = include_str!("../../tonk-core/assets/library/profile.yaml");
+    const CORE_LIBRARY: &str = "core-elements.clj";
+    const PROFILE_LIBRARY: &str = "profile-elements.clj";
+    const NOTEBOOK_LIBRARY: &str = "notebook.clj";
 
-    /// The dictionaries `element!: &{tag}` declares in `source`, as the
+    /// The dictionaries the library's document `path` gives `tag`, as the
     /// registry receives them: `(dictionary, [(name, source)])`.
-    fn library_element(source: &str, tag: &str) -> Vec<(String, Vec<(String, String)>)> {
-        let heading = format!("element!: &{tag}");
-        let mut lines = source
-            .lines()
-            .skip_while(|line| line.trim_end() != heading)
-            .skip(1)
-            .peekable();
+    async fn library_element(path: &str, tag: &str) -> Vec<(String, Vec<(String, String)>)> {
+        use dialog_corpus::Value;
+        use dialog_notation::{Syntax, parse_document};
+        use tonk_library::{Bundled, document, include, root};
+
+        let text = document(path).expect("a document of the library");
+        // The one element's own lines: reading every script is slow.
+        let own = format!("(assert (tonk:element/{tag} ");
+        let lines = parse_document(text).trees;
+        let lines = lines.iter().map(ToString::to_string);
+        let text: Vec<String> = lines.filter(|line| line.starts_with(&own)).collect();
+        let included = include(&text.join("\n"), &root(), &Bundled).await;
+        let text = included.expect("what it includes").text;
+
         let mut out: Vec<(String, Vec<(String, String)>)> = Vec::new();
-        let mut current: Option<usize> = None;
-        while let Some(line) = lines.next() {
-            if !line.is_empty() && !line.starts_with(' ') {
-                break;
-            }
-            if line.trim().is_empty() || line.trim_start().starts_with('#') {
+        for tree in parse_document(&text).trees {
+            // `(assert (tonk:element/tag :element/method {"name" "source"}))`
+            let Syntax::Application(_, assert) = &tree else {
                 continue;
-            }
-            if let Some(name) = line
-                .strip_prefix("  ")
-                .filter(|rest| !rest.starts_with(' '))
-                .and_then(|rest| rest.strip_suffix(':'))
-            {
-                current = if matches!(name, "method" | "getter" | "setter" | "attribute") {
-                    out.push((name.to_owned(), Vec::new()));
-                    Some(out.len() - 1)
-                } else {
-                    None
+            };
+            let Some(Syntax::Application(_, said)) = assert.items.first() else {
+                continue;
+            };
+            let [relation, Syntax::Map(entries)] = said.items.as_slice() else {
+                continue;
+            };
+            let relation = relation.to_string();
+            let Some(name) = relation.strip_prefix(":element/") else {
+                continue;
+            };
+            let index = out.iter().position(|(known, _)| known == name);
+            let index = index.unwrap_or_else(|| {
+                out.push((name.to_owned(), Vec::new()));
+                out.len() - 1
+            });
+            for (key, value) in entries {
+                let (Syntax::Constant(Value::String(key)), Syntax::Constant(Value::String(value))) =
+                    (key, value)
+                else {
+                    panic!("{tag}: {name} is a map of texts");
                 };
-                continue;
-            }
-            let Some(index) = current else {
-                continue;
-            };
-            let Some(entry) = line
-                .strip_prefix("    ")
-                .filter(|rest| !rest.starts_with(' '))
-            else {
-                continue;
-            };
-            if let Some(name) = entry.strip_suffix(": |") {
-                let mut body = String::new();
-                while let Some(next) = lines.peek() {
-                    if next.trim().is_empty() {
-                        body.push('\n');
-                        lines.next();
-                        continue;
-                    }
-                    let Some(rest) = next.strip_prefix("      ") else {
-                        break;
-                    };
-                    body.push_str(rest);
-                    body.push('\n');
-                    lines.next();
-                }
-                out[index].1.push((name.to_owned(), body));
-            } else if let Some((name, value)) = entry.split_once(": ") {
-                out[index]
-                    .1
-                    .push((name.to_owned(), value.trim().trim_matches('"').to_owned()));
+                out[index].1.push((key.clone(), value.clone()));
             }
         }
-        assert!(!out.is_empty(), "no `element!: &{tag}` in the library");
+        assert!(!out.is_empty(), "no `{tag}` in {path}");
         out
     }
 
-    fn define_from_library(source: &str, tag: &str) {
-        let dictionaries = library_element(source, tag);
+    async fn define_from_library(path: &str, tag: &str) {
+        let dictionaries = library_element(path, tag).await;
         let borrowed: Vec<(&str, Vec<(&str, &str)>)> = dictionaries
             .iter()
             .map(|(name, entries)| {
@@ -1287,7 +1362,7 @@ mod tests {
 
     #[wasm_bindgen_test::wasm_bindgen_test]
     async fn it_reports_space_creation_until_the_command_finishes() {
-        define_from_library(PROFILE_LIBRARY, "space-create");
+        define_from_library(PROFILE_LIBRARY, "space-create").await;
         install_fake_host();
         install();
         let fixture = js_sys::Function::new_with_args(
@@ -1302,7 +1377,10 @@ mod tests {
                     cancel() { state.cancelled++; },
                 });
             };
-            bridge.transact = claim => { state.claims.push(claim); return Promise.resolve({}); };
+            bridge.invoke = (command, record) => {
+                state.claims.push({ command, record });
+                return Promise.resolve({});
+            };
             bridge.navigate = href => state.navigations.push(href);
             state.finish = (status, detail) => state.controller.enqueue([
                 { this: state.id, fields: { status, detail } }
@@ -1313,18 +1391,14 @@ mod tests {
         .call1(&JsValue::NULL, &host_bridge())
         .unwrap();
         let host = document().create_element("space-create").unwrap();
-        // The `new space` dialog in the phone bar; the sheet's line opens
-        // an inline row instead.
-        let markup = PROFILE_LIBRARY
-            .split_once("<nav class=\"mobile-nav\"")
-            .unwrap()
-            .1
-            .split_once("<space-create>")
-            .unwrap()
-            .1
-            .split_once("</space-create>")
-            .unwrap()
-            .0;
+        // What its dialog in the phone bar holds, as far as it reads it.
+        let markup = r#"<form data-space-create-form>
+            <input name="name" type="text" required>
+            <textarea name="description"></textarea>
+            <input type="hidden" name="open" value="true">
+            <p data-space-create-error role="alert"></p>
+            <button type="submit" data-space-create-submit>create space</button>
+            </form>"#;
         host.set_inner_html(markup);
         host.query_selector("input[name=name]")
             .unwrap()
@@ -1375,10 +1449,11 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
-        let parameters = &claim["claims"][0]["application"]["parameters"];
-        assert_eq!(parameters["name"], "Test space");
-        assert_eq!(parameters["description"], "A test description");
-        assert_eq!(parameters["open"], "true");
+        assert_eq!(claim["command"], ":space/create");
+        let record = &claim["record"];
+        assert_eq!(record["name"], "Test space");
+        assert_eq!(record["description"], "A test description");
+        assert_eq!(record["open"], "true");
         let finish: js_sys::Function = Reflect::get(&fixture, &"finish".into())
             .unwrap()
             .dyn_into()
@@ -1427,7 +1502,7 @@ mod tests {
 
         let rejected: Element = host.clone_node_with_deep(true).unwrap().dyn_into().unwrap();
         let reject = js_sys::Function::new_no_args("return Promise.reject(new Error('offline'));");
-        Reflect::set(&host_bridge(), &"transact".into(), &reject).unwrap();
+        Reflect::set(&host_bridge(), &"invoke".into(), &reject).unwrap();
         document().body().unwrap().append_child(&rejected).unwrap();
         let form = rejected.query_selector("form").unwrap().unwrap();
         fire(form.unchecked_ref(), "submit");
@@ -1478,7 +1553,7 @@ mod tests {
     #[wasm_bindgen_test::wasm_bindgen_test]
     async fn it_names_the_tab_through_the_host_from_the_library() {
         let titles = record_bridge_calls("setTitle");
-        define_from_library(CORE_LIBRARY, "tab-title");
+        define_from_library(CORE_LIBRARY, "tab-title").await;
         let host = render("tab-title").await;
         settle_until(|| defined("tab-title")).await;
         assert!(
@@ -1513,7 +1588,7 @@ mod tests {
 
     #[wasm_bindgen_test::wasm_bindgen_test]
     async fn it_mounts_the_location_once_the_display_is_bound() {
-        define_from_library(CORE_LIBRARY, "page-mount");
+        define_from_library(CORE_LIBRARY, "page-mount").await;
         install_fake_host();
         install();
         let display = document().create_element("tonk-display").expect("display");
@@ -1568,7 +1643,7 @@ mod tests {
 
     #[wasm_bindgen_test::wasm_bindgen_test]
     async fn it_commits_on_enter_and_restores_on_escape_from_the_library() {
-        define_from_library(CORE_LIBRARY, "inline-editable");
+        define_from_library(CORE_LIBRARY, "inline-editable").await;
         let host = render("inline-editable").await;
         settle_until(|| host.get_attribute("role").as_deref() == Some("textbox")).await;
         assert!(
@@ -1637,7 +1712,7 @@ mod tests {
     #[wasm_bindgen_test::wasm_bindgen_test]
     async fn it_asks_the_host_to_open_recovery_on_click_from_the_library() {
         let calls = record_bridge_calls("register");
-        define_from_library(PROFILE_LIBRARY, "space-login");
+        define_from_library(PROFILE_LIBRARY, "space-login").await;
         let host = render("space-login").await;
         settle_until(|| defined("space-login")).await;
         assert!(
@@ -1683,7 +1758,7 @@ mod tests {
 
     #[wasm_bindgen_test::wasm_bindgen_test]
     async fn it_names_delete_or_leave_for_a_hub_row_from_the_library() {
-        define_from_library(PROFILE_LIBRARY, "space-remove");
+        define_from_library(PROFILE_LIBRARY, "space-remove").await;
 
         let local = space_remove_host(&[("data-space-name", "notes"), ("data-space-founded", "1")]);
         settle_until(|| local.get_attribute("data-space-action").is_some()).await;
@@ -1740,7 +1815,7 @@ mod tests {
 
     #[wasm_bindgen_test::wasm_bindgen_test]
     async fn it_prepares_and_opens_the_row_dialog_from_the_library() {
-        define_from_library(PROFILE_LIBRARY, "space-remove");
+        define_from_library(PROFILE_LIBRARY, "space-remove").await;
         let host = space_remove_host(&[("data-space-name", "forum")]);
         settle_until(|| host.get_attribute("data-space-action").is_some()).await;
         let dialog = host
@@ -1788,7 +1863,7 @@ mod tests {
 
     #[wasm_bindgen_test::wasm_bindgen_test]
     async fn it_reports_space_removal_and_allows_retry_after_failure() {
-        define_from_library(PROFILE_LIBRARY, "space-remove");
+        define_from_library(PROFILE_LIBRARY, "space-remove").await;
         let host = space_remove_host(&[("data-space-name", "forum")]);
         host.insert_adjacent_html("beforeend", "<p data-space-remove-error role=alert></p>")
             .unwrap();
@@ -1805,7 +1880,10 @@ mod tests {
                     cancel() { state.cancelled++; },
                 });
             };
-            bridge.transact = claim => { state.claims.push(claim); return Promise.resolve({}); };
+            bridge.invoke = (command, record) => {
+                state.claims.push({ command, record });
+                return Promise.resolve({});
+            };
             state.finish = (status, detail) => state.controller.enqueue([
                 { this: state.id, fields: { status, detail } }
             ]);
@@ -1926,7 +2004,7 @@ mod tests {
 
     #[wasm_bindgen_test::wasm_bindgen_test]
     async fn it_drags_a_frame_and_docks_it_to_the_nearest_edge_from_the_library() {
-        define_from_library(CORE_LIBRARY, "drag-frame");
+        define_from_library(CORE_LIBRARY, "drag-frame").await;
         let host = drag_frame();
         settle_until(|| host.has_attribute("inset")).await;
         let ends = js_sys::Array::new();
@@ -1987,7 +2065,7 @@ mod tests {
 
     #[wasm_bindgen_test::wasm_bindgen_test]
     async fn it_treats_a_press_within_the_dead_zone_as_a_tap_from_the_library() {
-        define_from_library(CORE_LIBRARY, "drag-frame");
+        define_from_library(CORE_LIBRARY, "drag-frame").await;
         let host = drag_frame();
         settle_until(|| host.has_attribute("inset")).await;
         let clicks = js_sys::Array::new();
@@ -2023,7 +2101,7 @@ mod tests {
 
     #[wasm_bindgen_test::wasm_bindgen_test]
     async fn it_keeps_the_frame_inside_the_viewport_on_resize_from_the_library() {
-        define_from_library(CORE_LIBRARY, "drag-frame");
+        define_from_library(CORE_LIBRARY, "drag-frame").await;
         let host = drag_frame();
         settle_until(|| host.has_attribute("inset")).await;
         let (vw, _) = viewport();
@@ -2062,7 +2140,7 @@ mod tests {
             .expect("body")
             .append_child(&bar)
             .expect("attach");
-        let host = account_settings(r#"<div class="pane" data-pane="account"></div>"#);
+        let host = account_settings(r#"<div class="pane" data-pane="account"></div>"#).await;
         settle_briefly().await;
         let before = calls.length();
         let registration = bar
@@ -2105,7 +2183,7 @@ mod tests {
             .expect("body")
             .append_child(&bar)
             .expect("attach");
-        let host = account_settings(r#"<div class="pane" data-pane="account"></div>"#);
+        let host = account_settings(r#"<div class="pane" data-pane="account"></div>"#).await;
         settle_briefly().await;
         let before = calls.length();
         let registration = bar
@@ -2178,7 +2256,7 @@ mod tests {
             .expect("body")
             .append_child(&bar)
             .expect("attach");
-        let host = account_settings(r#"<div class="pane" data-pane="account"></div>"#);
+        let host = account_settings(r#"<div class="pane" data-pane="account"></div>"#).await;
         settle_briefly().await;
         let registration = bar
             .query_selector("[data-account-link]")
@@ -2237,7 +2315,7 @@ mod tests {
     async fn it_points_the_account_link_at_another_tonk_while_option_is_held() {
         install_fake_host();
         install();
-        define_from_library(PROFILE_LIBRARY, "hub-bar");
+        define_from_library(PROFILE_LIBRARY, "hub-bar").await;
         let bar = document().create_element("hub-bar").expect("bar");
         bar.set_inner_html(
             r#"<nav><a data-account-trigger href="/account">add an account</a></nav>"#,
@@ -2320,7 +2398,7 @@ mod tests {
             .expect("body")
             .append_child(&bar)
             .expect("attach");
-        let host = account_settings(r#"<div class="pane" data-pane="account"></div>"#);
+        let host = account_settings(r#"<div class="pane" data-pane="account"></div>"#).await;
         settle_briefly().await;
         let registered = registers.length();
         let before = navigations.length();
@@ -2360,7 +2438,7 @@ mod tests {
             .expect("body")
             .append_child(&bar)
             .expect("attach");
-        let host = account_settings(r#"<div class="pane" data-pane="account"></div>"#);
+        let host = account_settings(r#"<div class="pane" data-pane="account"></div>"#).await;
         settle_until(|| host.get_attribute("data-linking").as_deref() == Some("true")).await;
         let reason = |index: u32| -> String {
             let asked: serde_json::Value =
@@ -2383,10 +2461,10 @@ mod tests {
     }
 
     /// Mount the settings panel's element with `markup` inside it.
-    fn account_settings(markup: &str) -> Element {
+    async fn account_settings(markup: &str) -> Element {
         install_fake_host();
         install();
-        define_from_library(PROFILE_LIBRARY, "account-settings");
+        define_from_library(PROFILE_LIBRARY, "account-settings").await;
         let host = document().create_element("account-settings").expect("host");
         host.set_inner_html(markup);
         document()
@@ -2425,7 +2503,7 @@ mod tests {
         ]);
         let host = account_settings(
             r#"<div class="pane" data-pane="account"></div><div class="pane" data-pane="link" hidden><b data-link-name></b><b data-link-account>person@example.com</b><button type="button" data-link-decline>decline</button><button type="button" data-link-approve data-audience="" data-callback="" data-name="" data-expected-account="">approve</button></div><p data-ceremony-status hidden></p>"#,
-        );
+        ).await;
         settle_until(|| defined("account-settings")).await;
         settle_briefly().await;
 
@@ -2511,7 +2589,7 @@ mod tests {
         ]);
         let host = account_settings(
             r#"<div class="pane" data-pane="account"></div><div class="pane" data-pane="link" hidden><b data-link-heading></b><b data-link-name></b><b data-link-account>person@example.com</b><p data-link-explanation></p><button type="button" data-link-decline>decline</button><button type="button" data-link-approve data-audience="" data-callback="" data-name="" data-expected-account="">approve</button></div><p data-ceremony-status hidden></p>"#,
-        );
+        ).await;
         settle_until(|| defined("account-settings")).await;
         settle_briefly().await;
 
@@ -2546,14 +2624,14 @@ mod tests {
     /// fragment, which only the page can read, so the pane hands the whole
     /// address to the worker as `sign-in-via-return`. Not before the
     /// display around it is bound: the binding that turns the event into
-    /// `tonk:finish-sign-in-via` is installed with it, and an answer handed
+    /// `:tonk/finish-sign-in-via` is installed with it, and an answer handed
     /// over earlier is lost, leaving the page on "Signing in…" for good.
     /// Once: a re-render must not hand the same grant over twice.
     #[dialog_common::test]
     async fn it_hands_another_deployments_answer_to_the_worker_once_bound() {
         install_fake_host();
         install();
-        define_from_library(PROFILE_LIBRARY, "account-settings");
+        define_from_library(PROFILE_LIBRARY, "account-settings").await;
         set_context(&[
             ("origin", "https://tonk.host"),
             ("path", "/settings/link"),
@@ -2655,7 +2733,7 @@ mod tests {
         ]);
         let host = account_settings(
             r#"<div class="pane" data-pane="account"><input data-settings-name value="Alex"><p data-delete-scope>loading</p><span data-delete-owned hidden><span data-owned-space>Welcome</span><span data-owned-space>Doomed Garden</span></span><button type="button" data-delete-account-open>delete account</button><div class="hub-ask" data-delete-ask hidden><p>Delete your account? This can’t be undone.</p><button type="button" data-ask-keep>keep account</button><button type="button" data-delete-account-submit data-email="owner@example.com">delete with passkey</button></div></div><p data-ceremony-status hidden></p>"#,
-        );
+        ).await;
         settle_until(|| defined("account-settings")).await;
         settle_briefly().await;
 
@@ -2709,7 +2787,7 @@ mod tests {
         ]);
         let host = account_settings(
             r#"<div class="pane" data-pane="account"></div><p data-ceremony-status hidden></p><span data-rows></span><section data-account-sheet><h2 data-account-line>account settings</h2><span data-account-receipt hidden></span><button data-account-retry hidden>try again</button><button type="button" data-add-passkey>add a passkey</button></section>"#,
-        );
+        ).await;
         settle_until(|| defined("account-settings")).await;
         settle_briefly().await;
         let rows = host
@@ -2806,8 +2884,6 @@ mod tests {
         );
     }
 
-    const NOTEBOOK_LIBRARY: &str = include_str!("../../tonk-core/assets/library/notebook.yaml");
-
     /// A `<notebook-save>` from the notebook library, wrapped around a
     /// stand-in notebook whose `<tonk-prose>` editor shows `markdown`.
     ///
@@ -2815,7 +2891,7 @@ mod tests {
     /// inside a `<tonk-notebook>`, with the editor's live text as its
     /// `value` property. Returns the element and the editor.
     async fn notebook_save(markdown: &str) -> (Element, Element) {
-        define_from_library(NOTEBOOK_LIBRARY, "notebook-save");
+        define_from_library(NOTEBOOK_LIBRARY, "notebook-save").await;
         let host = render("notebook-save").await;
         settle_until(|| {
             Reflect::get(&host, &"__keydown".into()).is_ok_and(|listener| listener.is_function())
@@ -2992,7 +3068,8 @@ mod tests {
     /// heading's name. Only the platform's own modifier saves.
     #[wasm_bindgen_test::wasm_bindgen_test]
     async fn it_saves_the_editors_live_markdown_on_the_save_chord_from_the_library() {
-        let shown = "# Plans\n\nFirst paragraph.\n\n```dialog-yaml\nconcept:\n```\n";
+        let shown =
+            "# Plans\n\nFirst paragraph.\n\n```dialog\n(select (?n :notebook/title ?title))\n```\n";
         let (_host, prose) = notebook_save(shown).await;
         let saves = accept_picker();
 

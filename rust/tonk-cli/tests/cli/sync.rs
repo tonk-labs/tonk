@@ -3,7 +3,7 @@
 
 use crate::common;
 use anyhow::Result;
-use dialog_repository::Revision;
+use dialog_repository::{Branch, Revision};
 use tonk_cli::auto_sync;
 use tonk_cli::eval::{Options, Source};
 use tonk_cli::sync;
@@ -59,6 +59,150 @@ mod when_checking_for_an_upstream {
             remote::upstream_configured(&test.site).await?,
             "wiring an upstream flips the check"
         );
+        Ok(())
+    }
+}
+
+mod when_data_of_an_earlier_release_came_late {
+    use super::*;
+    use dialog_corpus::{Cardinality, Fact, Statement, Update, Value};
+    use dialog_reactor::BranchSession;
+    use dialog_varsig::Principal as _;
+
+    struct Raw(Fact);
+
+    impl Statement for Raw {
+        fn assert(self, update: &mut impl Update) {
+            update.associate(self.0.the, self.0.of, self.0.is, Cardinality::One);
+        }
+
+        fn retract(self, update: &mut impl Update) {
+            update.dissociate(self.0.the, self.0.of, self.0.is);
+        }
+    }
+
+    /// Bring a field of 0.5 to `branch`, past what checks a document.
+    async fn bring(test: &TestSite, branch: &Branch) -> Result<()> {
+        let env = &test.site.operator;
+        let mut late = branch.transaction();
+        for (the, is) in [
+            ("db.attribute/id", Value::String("xyz.late/name".into())),
+            ("db.attribute/as", Value::Entity("text:".parse()?)),
+            ("db.attribute/pick", Value::Entity("last:".parse()?)),
+        ] {
+            late = late.assert(Raw(Fact {
+                the: the.parse()?,
+                of: "the:7cVfgArCheMR6Cs4t6vz5rfnqd56vZq4ndaBrY5xkxXy".parse()?,
+                is,
+            }));
+        }
+        let late = late.commit().perform(env).await?;
+        late.publish().perform(env).await?;
+        branch.refresh(env).await?;
+        Ok(())
+    }
+
+    /// Whether a command that reads would say that something waits, which is
+    /// to have looked.
+    async fn says_late(test: &TestSite) -> Result<bool> {
+        let session = test.site.branch_to_read().await?;
+        Ok(session.state.keeps_late())
+    }
+
+    /// [`bring`] as another process does, which `session` learns of when it
+    /// reads its head again.
+    async fn bring_beside(test: &TestSite, session: &BranchSession) -> Result<()> {
+        let beside = test.site.repository.branch(session.handle().name());
+        let beside = beside.open().perform(&test.site.operator).await?;
+        bring(test, &beside).await?;
+        sync::refresh_unless_writing(&test.site, session).await?;
+        Ok(())
+    }
+
+    /// A command that reads changes nothing, here or for the others: what 0.5
+    /// wrote is converted by the push that sends it.
+    #[dialog_common::test]
+    async fn it_waits_for_a_push() -> Result<()> {
+        let test = TestSite::new().await?;
+        let env = &test.site.operator;
+        wire_sibling_upstream(&test).await?;
+        let session = test.site.branch().await?;
+        assert!(!says_late(&test).await?);
+        bring_beside(&test, &session).await?;
+        assert!(tonk_migration::needed(session.handle(), env).await?);
+        let before = session.handle().revision();
+
+        test.site.branch_to_read().await?;
+        test.site.branch().await?;
+        assert_eq!(session.handle().revision(), before);
+        assert!(upstream_revision(&test).await?.is_none());
+
+        sync::push(&test.site).await?;
+        assert!(!tonk_migration::needed(session.handle(), env).await?);
+        assert_eq!(upstream_revision(&test).await?, session.handle().revision());
+        Ok(())
+    }
+
+    /// A push that could not convert it leaves it to the next one, in the same
+    /// process and though nothing came between. Here the space was paused.
+    #[dialog_common::test]
+    async fn it_converts_with_a_push_what_the_one_before_could_not() -> Result<()> {
+        let test = TestSite::new().await?;
+        let env = &test.site.operator;
+        wire_sibling_upstream(&test).await?;
+        let session = test.site.branch().await?;
+        assert!(!says_late(&test).await?);
+        bring_beside(&test, &session).await?;
+        let person = test.site.reactor.profile().did();
+        let replica = tonk_schema::Replica::new(person, session.handle().of().clone());
+        let pause = |stands: bool| {
+            let enabled = Raw(Fact {
+                the: "xyz.tonk.sync/enabled".parse()?,
+                of: replica.this().clone(),
+                is: Value::Boolean(false),
+            });
+            let changes = session.handle().transaction();
+            anyhow::Ok(match stands {
+                true => changes.assert(enabled),
+                false => changes.retract(enabled),
+            })
+        };
+        let paused = pause(true)?.commit().perform(env).await?;
+        paused.publish().perform(env).await?;
+        session.handle().refresh(env).await?;
+        sync::push(&test.site).await?;
+        assert!(tonk_migration::needed(session.handle(), env).await?);
+
+        let resumed = pause(false)?.commit().perform(env).await?;
+        resumed.publish().perform(env).await?;
+        session.handle().refresh(env).await?;
+        sync::push(&test.site).await?;
+        assert!(!tonk_migration::needed(session.handle(), env).await?);
+        assert_eq!(upstream_revision(&test).await?, session.handle().revision());
+        Ok(())
+    }
+
+    /// So it is in a process that runs on, as the daemon does, and had looked
+    /// before a pull brought it. The pull sends nothing.
+    #[dialog_common::test]
+    async fn it_converts_what_a_pull_brought_with_the_next_push() -> Result<()> {
+        let test = TestSite::new().await?;
+        let env = &test.site.operator;
+        wire_sibling_upstream(&test).await?;
+        test.eval_inline(ATTRIBUTE_DECL).await?;
+        sync::push(&test.site).await?;
+        let upstream = test.site.repository.branch("upstream").open();
+        bring(&test, &upstream.perform(env).await?).await?;
+        let brought = upstream_revision(&test).await?;
+
+        sync::pull(&test.site).await?;
+        let session = test.site.branch().await?;
+        assert!(tonk_migration::needed(session.handle(), env).await?);
+        assert_eq!(upstream_revision(&test).await?, brought);
+
+        sync::push(&test.site).await?;
+        assert!(!tonk_migration::needed(session.handle(), env).await?);
+        assert_eq!(upstream_revision(&test).await?, session.handle().revision());
         Ok(())
     }
 }
@@ -422,12 +566,7 @@ mod when_a_remote_accepts_but_never_answers {
             String::from_utf8_lossy(&added.stderr)
         );
 
-        let declaration = r#"attribute!: &deadline-proof
-  description: "deadline proof"
-  the: xyz.tonk.test/deadline-proof
-  as: text
-  cardinality: :one
-"#;
+        let declaration = "(concept :deadline/proof :the xyz.tonk.test/deadline-proof :as text)";
         let mut child = tonk_cmd(state.path(), &["eval", "--quiet", "-c", declaration])
             .env("TONK_REMOTE_TIMEOUT_SECONDS", "2")
             .stdout(Stdio::piped())
@@ -469,7 +608,7 @@ mod when_a_remote_accepts_but_never_answers {
                     );
                 }
             };
-            let complete = line.trim_start().starts_with("deadline-proof:");
+            let complete = line.trim_start().starts_with("; claims");
             receipt_lines.push(line);
             if complete {
                 break;
@@ -479,7 +618,7 @@ mod when_a_remote_accepts_but_never_answers {
         assert!(
             receipt_lines
                 .iter()
-                .any(|line| line.starts_with("revision-after:")),
+                .any(|line| line.starts_with("; revision-after ")),
             "receipt must name the durable local revision: {receipt_lines:?}"
         );
         // The push goes out in the daemon's background sync, so the eval
@@ -497,7 +636,7 @@ mod when_a_remote_accepts_but_never_answers {
             .expect("read eval stderr");
         let stdout = stdout_reader.join().expect("join eval stdout reader");
         assert!(status.success(), "stderr: {stderr}");
-        assert!(stdout.contains("revision-after:"), "{stdout}");
+        assert!(stdout.contains("; revision-after "), "{stdout}");
         assert!(!stderr.contains("push failed"), "{stderr}");
 
         // The background sync (its pull, then its push) fails at the remote
@@ -556,12 +695,7 @@ mod when_a_remote_accepts_but_never_answers {
             String::from_utf8_lossy(&added.stderr)
         );
 
-        let declaration = r#"attribute!: &deadline-proof
-  description: "deadline proof"
-  the: xyz.tonk.test/deadline-proof
-  as: text
-  cardinality: :one
-"#;
+        let declaration = "(concept :deadline/proof :the xyz.tonk.test/deadline-proof :as text)";
         let mut child = tonk_cmd_here(state.path(), &["eval", "--quiet", "-c", declaration])
             .env("TONK_REMOTE_TIMEOUT_SECONDS", "2")
             .stdout(Stdio::piped())
@@ -603,7 +737,7 @@ mod when_a_remote_accepts_but_never_answers {
                     );
                 }
             };
-            let complete = line.trim_start().starts_with("deadline-proof:");
+            let complete = line.trim_start().starts_with("; claims");
             receipt_lines.push(line);
             if complete {
                 break;
@@ -613,7 +747,7 @@ mod when_a_remote_accepts_but_never_answers {
         assert!(
             receipt_lines
                 .iter()
-                .any(|line| line.starts_with("revision-after:")),
+                .any(|line| line.starts_with("; revision-after ")),
             "receipt must name the durable local revision: {receipt_lines:?}"
         );
         assert!(
@@ -635,7 +769,7 @@ mod when_a_remote_accepts_but_never_answers {
         let stdout = stdout_reader.join().expect("join eval stdout reader");
 
         assert!(status.success(), "stderr: {stderr}");
-        assert!(stdout.contains("revision-after:"), "{stdout}");
+        assert!(stdout.contains("; revision-after "), "{stdout}");
         assert!(stderr.contains("local eval was saved"), "{stderr}");
         assert!(stderr.contains("remote outcome may be unknown"), "{stderr}");
         assert!(stderr.contains("`tonk push`"), "{stderr}");
@@ -805,7 +939,7 @@ mod when_a_background_pull_runs_beside_writes {
         for round in 0..ROUNDS {
             let outcome = test
                 .eval_inline(&format!(
-                    "task!:\n  title: \"round {round}\"\n  done: false\n"
+                    "(assert (task:one :task/title \"round {round}\" :task/done false))"
                 ))
                 .await?;
             let committed = outcome.response.revision_after.clone();

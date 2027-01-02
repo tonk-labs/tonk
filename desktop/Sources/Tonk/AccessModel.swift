@@ -117,14 +117,10 @@ final class AccessModel: ObservableObject {
 
   static let emailInvitationScript = """
     const field = (the, as) => ({the, as, cardinality: 'one'});
-    const domain = 'xyz.tonk.send-email-invitation';
     const base = '/api/repository/profile:tonk/branch/' + encodeURIComponent(branch);
-    await api(base + '/transact', {claims: [{op: 'assert', application: {
-      predicate: {kind: 'transient', concept: {with: {
-        id: field(domain + '/id', 'Text'), email: field(domain + '/email', 'Text'),
-        space: field(domain + '/space', 'Entity'), account: field(domain + '/account', 'Entity')
-      }}}, parameters: {this: request, id, email, space, account}
-    }}]});
+    await api(base + '/transact', {invoke: {
+      command: ':tonk/send-email-invitation', record: {id, email, space, account}, this: request
+    }});
     for (let attempt = 0; attempt < 45; attempt++) {
       await new Promise(resolve => setTimeout(resolve, 1000));
       const rows = await api(base + '/query', {
@@ -427,22 +423,6 @@ final class AccessModel: ObservableObject {
       predicate: {with: with_},
       terms: Object.fromEntries(['this', ...names].map(name => [name, variable(name)]))
     });
-    const notation = async document => {
-      const response = await fetch(main + '/evaluate?transact=false', {
-        method: 'POST', headers: {'content-type': 'text/plain'}, body: document,
-        signal: AbortSignal.timeout(60000)
-      });
-      if (!response.ok) {
-        let reason = '';
-        try {
-          const message = (await response.json())?.error?.message;
-          if (typeof message === 'string' && message) reason = ': ' + message.slice(0, 2000);
-        } catch {}
-        throw new Error('evaluate failed (HTTP ' + response.status + ')' + reason);
-      }
-      const value = await response.json();
-      return (value.matches_after || value.matchesAfter || []).flatMap(block => block.results || []);
-    };
     // Keep partial data useful, but never present failed reads as a verified
     // absence of links, publications, or views. Keep the cause (HTTP status
     // and worker message, or the timeout) so a failure can be diagnosed.
@@ -452,7 +432,7 @@ final class AccessModel: ObservableObject {
       warnings.push(section + ' could not be loaded (' + cause + '). Try refreshing.');
       return fallback;
     });
-    const [invites, members, executions, home, directories, concepts, info] = await Promise.all([
+    const [invites, members, executions, home, rules, info] = await Promise.all([
       safe(api(base + '/invites'), [], 'Links'),
       query({
         member: field('xyz.tonk.membership/member', 'Entity'),
@@ -464,29 +444,24 @@ final class AccessModel: ObservableObject {
         subject: field('xyz.tonk.invitation/subject', 'Entity'),
         kind: field('xyz.tonk.invitation-execution/kind', 'Text')
       }, ['subject', 'kind']), [], 'Public access'),
-      safe(notation('name:\\n  this: id:tonk/space\\n'), [], 'Home view'),
-      safe(query({directory: field('xyz.tonk.view/directory', 'Text')}, ['directory']), [], 'Views'),
-      safe(notation('concept:\\n'), [], 'View names'),
+      safe(query({entity: field('db.name/referent', 'Entity')}, ['entity']), [], 'Home view'),
+      safe(query({derives: {...field('dialog.rule/derives', 'Entity'), cardinality: 'many'}},
+        ['derives']), [], 'Views'),
       safe(api(base), {}, 'Space address')
     ]);
-    // A concept is the space's own when one of its attributes is outside the
-    // namespaces the shipped library uses; only those directories are views.
+    // The directory of `app.todo/title` is `app.todo.title.view/directory`.
+    // It is the space's own outside the namespaces the shipped library uses.
     const reserved = /^(xyz\\.tonk|dialog|tonk|db)[.\\/:]/;
-    const described = Object.fromEntries(concepts.map(row => {
-      let source = row.fields?.source;
-      try { if (typeof source === 'string') source = JSON.parse(source); } catch { source = null; }
-      const attributes = Object.values(source?.with || {})
-        .map(field => typeof field?.the === 'string' ? field.the : field?.the?.domain || '');
-      return [row.this, {name: typeof row.fields?.name === 'string' ? row.fields.name : null,
-        own: attributes.some(the => the && !reserved.test(the))}];
-    }));
-    const homeModel = home[0]?.fields?.entity || null;
-    const models = directories.map(row => row.this).filter(x => typeof x === 'string');
+    const directories = rules
+      .map(row => /^on:(.+)\\.([^.\\/]+)\\.view\\/directory$/.exec(row.fields.derives))
+      .filter(Boolean).map(([, domain, name]) => domain + '/' + name)
+      .filter(model => !reserved.test(model));
+    // The name of a page is written with its colon at the end: `app.todo/home:`.
+    const homeModel = home.find(row => row.this === 'id:tonk/space')?.fields.entity;
     return {
       invites, members, executions, warnings,
-      home: homeModel ? {model: homeModel, name: described[homeModel]?.name || null} : null,
-      directories: [...new Set(models)].filter(model => described[model]?.own)
-        .map(model => ({model, name: described[model].name})),
+      home: homeModel ? {model: homeModel.replace(/:$/, '')} : null,
+      directories: [...new Set(directories)].map(model => ({model})),
       remote: Object.values(info.remote || {}).map(r => r?.address?.Ucan?.endpoint).find(x => typeof x === 'string') || null
     };
     """
@@ -505,19 +480,17 @@ final class AccessModel: ObservableObject {
     .sorted { ($0.isFounder ? 0 : 1, $0.displayName) < ($1.isFounder ? 0 : 1, $1.displayName) }
   }
 
-  /// The home first, then directories over the space's own concepts, named
-  /// by their concept names rather than their content-derived URIs.
+  /// The home first, then directories over the space's own concepts.
   static func views(home: Any?, directories: Any?) -> [SpaceViewEntry] {
     func entry(_ value: Any?, isHome: Bool) -> SpaceViewEntry? {
       guard let row = value as? [String: Any], let model = row["model"] as? String else {
         return nil
       }
-      let name = (row["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
       return SpaceViewEntry(
-        model: model, title: SpaceViewEntry.title(forModel: name ?? model), isHome: isHome)
+        model: model, title: SpaceViewEntry.title(forModel: model), isHome: isHome)
     }
     var entries: [SpaceViewEntry] = []
-    if let home = entry(home, isHome: true), home.model != "tonk:blank" {
+    if let home = entry(home, isHome: true), home.model != "xyz.tonk/blank" {
       entries.append(home)
     } else {
       entries.append(SpaceViewEntry(model: "tonk/space", title: "Home", isHome: true))
@@ -785,11 +758,7 @@ final class AccessModel: ObservableObject {
   static let expelScript = """
     const field = (the, as) => ({the, as, cardinality: 'one'});
     const base = '/api/repository/' + encodeURIComponent(subject) + '/branch/main';
-    await api(base + '/transact', {claims: [{op: 'assert', application: {
-      predicate: {kind: 'transient', concept: {with: {
-        member: field('xyz.tonk.command.expel-member/member', 'Entity')
-      }}}, parameters: {this: request, member}
-    }}]});
+    await api(base + '/transact', {invoke: {command: ':member/expel', record: {member}, this: request}});
     for (let attempt = 0; attempt < 30; attempt++) {
       await new Promise(resolve => setTimeout(resolve, 1000));
       const rows = await api(base + '/query', {
@@ -944,15 +913,13 @@ final class AccessModel: ObservableObject {
     guard let branch = runtime.catalogBranch else {
       throw HarnessError.message("Wait for your spaces to load, then try again.")
     }
-    let domain = published ? "xyz.tonk.publish" : "xyz.tonk.unpublish"
+    let command = published ? ":space/publish" : ":space/unpublish"
     let result = try await runtime.accountScript(
       """
       const field = (the, as) => ({the, as, cardinality: 'one'});
-      await api('/api/profile/branch/' + encodeURIComponent(branch) + '/transact', {claims: [{op: 'assert', application: {
-        predicate: {kind: 'transient', concept: {with: {
-          space: field(domain + '/space', 'Entity'), time: field(domain + '/time', 'Float')
-        }}}, parameters: {space: subject, time: Date.now()}
-      }}]});
+      await api('/api/profile/branch/' + encodeURIComponent(branch) + '/transact', {invoke: {
+        command, record: {space: subject, time: Date.now()}, this: 'urn:uuid:' + crypto.randomUUID()
+      }});
       const main = '/api/repository/' + encodeURIComponent(subject) + '/branch/main/query';
       for (let attempt = 0; attempt < 30; attempt++) {
         await new Promise(resolve => setTimeout(resolve, 1000));
@@ -969,7 +936,7 @@ final class AccessModel: ObservableObject {
       return {done: false};
       """,
       arguments: [
-        "subject": space.subject, "branch": branch, "domain": domain, "published": published,
+        "subject": space.subject, "branch": branch, "command": command, "published": published,
       ])
     guard result["done"] as? Bool == true else {
       throw HarnessError.message(

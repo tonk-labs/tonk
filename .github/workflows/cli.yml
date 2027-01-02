@@ -57,7 +57,7 @@ jobs:
           authToken: '${{ secrets.CACHIX_AUTH_TOKEN }}'
       - name: 'Build tonk'
         env:
-          CLI_PACKAGE: ${{ inputs.version != '' && 'tonk-cli' || 'tonk-cli-ci' }}
+          CLI_PACKAGE: ${{ inputs.version != '' && 'tonk-cli-release' || 'tonk-cli-ci' }}
         run: nix build --accept-flake-config ".#$CLI_PACKAGE"
       - name: 'Stage tonk artifact'
         run: |

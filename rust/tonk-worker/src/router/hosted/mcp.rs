@@ -751,7 +751,7 @@ impl<W: Writers> McpEndpoint<'_, W> {
 
     /// `tonk_evaluate`: write `document` to `space`, or with `confirm`,
     /// propose it and write nothing (see [`super::propose`]). A document
-    /// that names a [key command](super::propose::KEY_COMMANDS) is always
+    /// that names a [key command](super::propose::key_commands) is always
     /// proposed. The result
     /// carries the card the host draws: the receipt, the ask, or a tell.
     #[allow(clippy::too_many_arguments)]
@@ -952,7 +952,7 @@ impl<W: Writers> McpEndpoint<'_, W> {
 
     /// `tonk_rename_space` and `tonk_remove_member`: the space's own key
     /// command, held for the person to confirm as `tonk_evaluate` holds it
-    /// (see [`super::propose::KEY_COMMANDS`]). Nothing changes until they
+    /// (see [`super::propose::key_commands`]). Nothing changes until they
     /// apply it in the card.
     async fn key_command(
         &self,
@@ -1427,10 +1427,17 @@ impl<W: Writers> McpEndpoint<'_, W> {
             } else {
                 call.end(Outcome::Error, "access");
             }
+            let body = String::from_utf8_lossy(&body);
+            if let Some(waits) = own_space_waits(&body) {
+                let origin = self.origin.trim_end_matches('/');
+                return Err(format!(
+                    "{waits} It is at {origin}/space/{}",
+                    verified.agent()
+                ));
+            }
             return Err(format!(
-                "Could not read this agent's spaces from its own space ({status}): {}. Try \
-                 again; if it persists, ask the user to reconnect.",
-                String::from_utf8_lossy(&body)
+                "Could not read this agent's spaces from its own space ({status}): {body}. Try \
+                 again; if it persists, ask the user to reconnect."
             ));
         }
         serde_json::from_slice(&body).map_err(|error| {
@@ -1586,6 +1593,19 @@ fn list_spaces(access: &AgentAccess) -> Vec<Value> {
 const HOSTED: &str = include_str!("mcp/guide-hosted.md");
 
 /// The server instructions: the hosted manual, naming where Tonk is open.
+/// What an agent says whose own space an earlier release wrote, by the `body`
+/// its writer refused with. What the agent was given is kept there, so it can
+/// do nothing in any space until its person has migrated that one.
+pub(super) fn own_space_waits(body: &str) -> Option<&'static str> {
+    body.contains("EARLIER_RELEASE").then_some(
+        "This agent's own space was made with an earlier Tonk and has to be migrated. Until \
+         then the agent can read and change nothing, in no space. Nothing is lost, and \
+         connecting again doesn't help. Ask the person to open the agent's own space in Tonk, \
+         it has the name of this connection in their list of spaces, and to press \"Migrate \
+         this space\".",
+    )
+}
+
 fn instructions(origin: &str) -> String {
     HOSTED.replace("{origin}", origin.trim_end_matches('/'))
 }
@@ -1595,8 +1615,8 @@ fn instructions(origin: &str) -> String {
 const DEFAULT_LIMIT: u64 = 100;
 
 /// A worker answer in Tonk notation, as `tonk eval` prints it: the
-/// envelope, then each expression's matches as re-submittable notation,
-/// then how to read the next page if there is one.
+/// envelope, then each expression's matches as re-submittable notation, then
+/// what there is to warn of, then how to read the next page if there is one.
 fn notation(body: &[u8], write: bool) -> Option<String> {
     let response: output::EvaluateResponse = serde_json::from_slice(body).ok()?;
     let mut answer = output::render(&response, output::Format::Notation, false).ok()?;
@@ -1607,18 +1627,22 @@ fn notation(body: &[u8], write: bool) -> Option<String> {
         }
         answer.push_str(&line);
     };
-    // A read-back pasted into tonk_evaluate without its `!` evaluates as a
-    // query and succeeds, so say plainly that it wrote nothing.
+    // What `tonk eval` says on stderr, which a model has no other way to see.
+    for said in &response.diagnostics {
+        note(output::comment(&format!("warning: {}", said.message)));
+    }
+    // A document of questions sent to tonk_evaluate succeeds, so say plainly
+    // that it wrote nothing.
     if write && response.commits.claims == 0 {
         note(
-            "# Nothing was written: this document asserts nothing. Only a `concept!:` \
-             head (with `!`) or a command writes; without `!` a document only reads.\n"
+            "; Nothing was written: this document only asks, or says what was there \
+             already. An `assert`, a `retract`, a definition or a command writes.\n"
                 .to_owned(),
         );
     }
     if let Some(next) = page["page"]["next"].as_str() {
         note(format!(
-            "# More rows: call tonk_query again with cursor: \"{next}\"\n"
+            "; More rows: call tonk_query again with cursor: \"{next}\"\n"
         ));
     }
     Some(answer)
@@ -1682,16 +1706,16 @@ pub fn tools() -> Vec<Value> {
             let name = tool["name"].as_str().unwrap_or_default().to_owned();
             if name == "tonk_query" {
                 tool["description"] = json!(
-                    "Read a space with inline Tonk notation (https://tonk-labs.github.io/docs/notation.html); never \
+                    "Read a space with inline Tonk notation; never \
                      changes anything. Name the space by its exact subject from \
-                     tonk_list_spaces. Query concept: for schema and read tonk_guide for \
-                     notation. Select the fields you need and use exact saved entity URIs."
+                     tonk_list_spaces. Read tonk_guide for schema discovery and notation. \
+                     Select the relations you need and use exact saved entity URIs."
                 );
             }
             if name == "tonk_evaluate" {
                 tool["description"] = json!(
-                    "Add or update data in a writable space using inline Tonk notation assertions \
-                     (https://tonk-labs.github.io/docs/notation.html). Each write runs \
+                    "Add or update data in a writable space using inline Tonk notation assertions. \
+                     Each write runs \
                      once and returns after it is saved. Needs write access to the \
                      space (see tonk_list_spaces). Read tonk_guide (notation, views, events) \
                      before authoring unfamiliar schemas or views. If a response is lost, query \

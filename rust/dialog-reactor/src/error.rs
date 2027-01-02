@@ -57,6 +57,52 @@ pub enum ReactorError {
     /// A push to upstream failed.
     #[error("push failed: {0}")]
     Push(#[from] PushError),
+    /// What an earlier release stored has to move, and its server has not
+    /// been reached, which comes first: moved without it, the branch would
+    /// bring back what another device deleted. Nothing was written.
+    #[error("it has to connect once to finish an update, and could not: {reason}")]
+    Waits {
+        /// Why the server was not reached.
+        reason: String,
+        /// Whether it is this device's access that is missing, for now: the
+        /// person may have to sign in, or the proof has still to come.
+        refused: bool,
+    },
+    /// What an earlier release stored is moved, and its server is being sent
+    /// that, which takes long ([`BranchState::sends_slowly`]). It goes on.
+    ///
+    /// [`BranchState::sends_slowly`]: crate::BranchState::sends_slowly
+    #[error("it is finishing an update, which is still being sent")]
+    Sending,
+    /// What an earlier release stored has to move, its server has to take
+    /// that, and the person paused the branch: they are asked first
+    /// ([`BranchState::send_paused`](crate::BranchState::send_paused)).
+    /// Nothing was written.
+    #[error("its sync is paused, and to finish an update it has to send once")]
+    Paused,
+    /// A write to a branch that is there to be read only: what a space an
+    /// earlier release wrote is shown from while it can't be moved
+    /// ([`BranchReference::read_aside`](crate::BranchReference::read_aside)).
+    #[error(
+        "this space can only be read here for now: it has to be migrated, or its update finished"
+    )]
+    ReadOnly,
+    /// The branch keeps what a space was before it was migrated, and is not
+    /// migrated itself ([`is_kept`](crate::is_kept)).
+    #[error(
+        "branch '{branch}' keeps this space as it was before it was migrated, and an earlier release opens it"
+    )]
+    Kept {
+        /// The branch.
+        branch: String,
+    },
+    /// What an earlier release stored has to move, and its person has not
+    /// asked for it ([`crate::trial`]). Nothing was written.
+    #[error("{reason}")]
+    Held {
+        /// Why, and what a person can do.
+        reason: String,
+    },
     /// Moving what an earlier release stored to this release's shape
     /// failed.
     #[error("upgrade failed: {reason}")]

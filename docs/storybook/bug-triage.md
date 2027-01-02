@@ -195,7 +195,7 @@ behavior remain in the verification backlog rather than this file.
   was rolled back to `561b4b7`.
 - **Root cause:** On mount, the worker withdrew everything the space's last
   library install had asserted and evaluated the whole new library over the
-  space. The library's `name!: id:tonk/space` → `tonk:blank` is a
+  space. The library's own home, `id:tonk/space` → `tonk:blank`, is a
   single-valued replace, so evaluating it again superseded the home an agent
   had pointed at its app. The space's first install also carried its name,
   which the upgrade withdrew and nothing asserted again. A commit records

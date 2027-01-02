@@ -1,6 +1,6 @@
 $ tonk eval -h
 
-Evaluate an asserted-notation document (the full DSL)
+Evaluate a notation document (the full DSL)
 
 Usage: tonk eval [OPTIONS] [PATH]
 

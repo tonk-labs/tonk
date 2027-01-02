@@ -321,6 +321,16 @@ where
     false
 }
 
+/// Sign out of the account. The page has to be loaded again after it.
+pub async fn sign_out() -> Result<(), TonkUiError> {
+    tonk_host::ready::wait().await;
+    let request = reqwest::Client::new().delete(format!("{}/api/account", origin()));
+    let response = send_account(request, "DELETE", "/api/account").await?;
+    decode_account::<serde_json::Value>(response, "DELETE", "/api/account")
+        .await
+        .map(drop)
+}
+
 /// Save the account name and wait for its durable write before reporting success.
 pub async fn set_display_name(
     name: &str,

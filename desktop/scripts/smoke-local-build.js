@@ -41,11 +41,13 @@ async () => {
   // Mark before sending: an exception must not allow accidental replay.
   sessionStorage.setItem(key, JSON.stringify({...state, phase: 'started'}));
   const endpoint = `/api/repository/${encodeURIComponent(state.subject)}/branch/main/evaluate`;
-  const query = () => request(endpoint + '?transact=false', 'direct-build-task:\n');
+  const concept = '(concept :direct-build/status :the tonk.direct-build/status :as text)\n';
+  const says = status => `(id:direct-build-task :direct-build/status "${status}")`;
+  const query = () => request(endpoint + '?transact=false', concept + '(select (?task :direct-build/status ?status))');
+  const texts = answer => answer.matches_after.flatMap(block => block.results).map(row => row.text);
   const before = await query();
-  const rows = before.matches_after.flatMap(block => block.results);
-  assert(rows.length === 1 && rows[0].fields.status === 'Waiting for direct apply', 'Unexpected fixture state');
-  const document = 'direct-build-task!:\n  this: id:direct-build-task\n  status: Applied locally without CLI or sync\n';
+  assert(same(texts(before), [says('Waiting for direct apply')]), 'Unexpected fixture state');
+  const document = concept + `(assert ${says('Applied locally without CLI or sync')})`;
   const preview = await request(endpoint + '?transact=false', document);
   assert(preview.commits.claims === 0 && same(preview.revision_after, before.revision_after), 'Preview changed state');
   const applied = await request(endpoint + '/conditional', {
@@ -61,7 +63,7 @@ async () => {
   assert(stale.status === 412, `Stale write returned ${stale.status}`);
   const after = await query();
   assert(same(after.revision_after, applied.revision_after), 'Stale request changed the revision');
-  assert(after.matches_after.flatMap(block => block.results)[0].fields.status === 'Applied locally without CLI or sync', 'Readback mismatch');
+  assert(same(texts(after), [says('Applied locally without CLI or sync')]), 'Readback mismatch');
   sessionStorage.setItem(key, JSON.stringify({...state, phase: 'applied'}));
   return {
     phase: 'applied', previewCommitted: false, staleStatus: stale.status,

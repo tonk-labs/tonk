@@ -51,7 +51,7 @@ pub async fn preflight_connect(url: &str) -> anyhow::Result<ConnectInvite> {
     let invite = crate::invite::preflight(url).await?;
     let expected_root = invite.expected_root.ok_or_else(|| {
         anyhow::anyhow!(
-            "tool setup requires an account-scoped invitation; use \"connect a tool\" in Tonk"
+            "tool setup requires an account-scoped invitation; use \"connect agent\" in Tonk"
         )
     })?;
     Ok(ConnectInvite {
@@ -152,8 +152,9 @@ impl HandoffMetadata {
 pub async fn record_connection(site: &TonkSite) -> Result<eval::Outcome, eval::EvalError> {
     eval::run_against_site(
         site,
-        eval::Source::Inline(
-            "agent-connection!:\n  this: id:tonk:agent-connection\n  status: \"Agent connection confirmed\"\n".into(),
+        eval::Source::Written(
+            "(assert (id:tonk:agent-connection :agent-connection/status \"Agent connection confirmed\"))"
+                .into(),
         ),
         eval::Options::default(),
     )

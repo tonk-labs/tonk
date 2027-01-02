@@ -11,17 +11,15 @@
 //!
 //! Per-request, the language server hands the host an
 //! [`EnvProvider`] and asks it to [`open`](EnvProvider::open)
-//! the live `(source, env)` pair for the document's branch. The
-//! returned [`Opened`] keeps both halves borrowable for the
-//! request's lifetime — the LSP threads `opened.source()` into
-//! every resolution chain and `opened.env()` into its
-//! `.perform(env)`, matching the dialog idiom.
+//! the document's branch and what it is read through. The
+//! returned [`Opened`] keeps both borrowable for the request's
+//! lifetime: dialog's checker takes `opened.branch()` and
+//! `opened.env()`.
 
 use async_trait::async_trait;
 use dialog_capability::{Command, Provider};
-use dialog_common::ConditionalSync;
-use tonk_schema::concept::QueryEnv;
-use tonk_schema::query_source::Source;
+use dialog_notation::live::Reader;
+use dialog_repository::Branch;
 
 /// Which repository a document's branch lives in.
 ///
@@ -43,7 +41,7 @@ pub enum Repo {
 }
 
 /// The port the host implements so the language server can open
-/// the live `(source, env)` pair for a document.
+/// the live branch of a document.
 ///
 /// The language server parses a document URI to a [`Repo`] plus a
 /// branch and calls [`open`](Self::open) per request. Returning
@@ -56,30 +54,25 @@ pub enum Repo {
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 pub trait EnvProvider {
     /// What [`open`](Self::open) hands back when the host knows
-    /// the branch — a paired source + env value the LSP borrows
+    /// the branch — a branch and its env, which the LSP borrows
     /// from for the request's lifetime.
     type Opened: Opened;
 
-    /// Open the live `(source, env)` pair for `(repo, branch)`,
+    /// Open the live branch of `(repo, branch)`,
     /// or `None` when the host knows no such branch.
     async fn open(&self, repo: &Repo, branch: &str) -> Option<Self::Opened>;
 }
 
-/// A live source + env pair, held just long enough for one LSP
-/// request. The host returns one from
-/// [`EnvProvider::open`]; the LSP threads
-/// [`source`](Self::source) into resolution-chain builders and
-/// [`env`](Self::env) into their `.perform(env)`.
+/// A live branch and what it is read through, held just long
+/// enough for one LSP request.
 pub trait Opened {
-    /// The execution env the host pairs with the source — what
-    /// resolution chains' `.perform(env)` takes.
-    type Env: QueryEnv + ConditionalSync;
+    /// What the branch is read through.
+    type Env: Reader;
 
-    /// The branch (or transaction overlay) the host opened, wrapped
-    /// as a resolution [`Source`].
-    fn source(&self) -> Source<'_>;
+    /// The branch the document is for.
+    fn branch(&self) -> &Branch;
 
-    /// The execution env the resolution chains run against.
+    /// What the branch is read through.
     fn env(&self) -> &Self::Env;
 }
 
@@ -99,10 +92,8 @@ pub enum NoOpened {}
 
 /// The never-constructed env [`NoOpened`] would carry.
 ///
-/// Uninhabited; the [`QueryEnv`] supertraits are satisfied via a
-/// blanket [`Provider`] impl over any [`Command`], an empty
-/// [`Holds`](dialog_common::Holds) impl, and [`ConditionalSync`],
-/// which is itself a blanket trait.
+/// Uninhabited: a [`Reader`] by a blanket [`Provider`] impl over
+/// any [`Command`] and an empty [`Holds`](dialog_common::Holds).
 pub enum NoQueryEnv {}
 
 // `Provider` is async-trait-generated; on native it boxes the
@@ -147,7 +138,7 @@ impl dialog_common::Holds for NoQueryEnv {
 impl Opened for NoOpened {
     type Env = NoQueryEnv;
 
-    fn source(&self) -> Source<'_> {
+    fn branch(&self) -> &Branch {
         match *self {}
     }
 

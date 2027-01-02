@@ -1241,6 +1241,9 @@ pub async fn transplant(
     config: crate::site::SiteConfig,
 ) -> Result<TransplantOutcome, SpaceError> {
     let resolved = store.resolve(Some(name), None, None)?;
+    crate::site::admit(&resolved.site)
+        .await
+        .map_err(|e| SpaceError::Transplant(format!("{e:#}")))?;
     let backup = if in_place {
         None
     } else {

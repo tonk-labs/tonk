@@ -907,14 +907,16 @@ mod when_syncing_with_an_upstream {
             the: the.parse()?,
             of: of.parse()?,
             is: Value::String(is.to_owned()),
-            cause: None,
         };
         branch
             .transaction()
             .integrate(
-                vec![Instruction::Assert(artifact, dialog_corpus::Pick::All)]
-                    .into_iter()
-                    .collect(),
+                vec![Instruction::Assert(
+                    artifact,
+                    dialog_corpus::Cardinality::Many,
+                )]
+                .into_iter()
+                .collect(),
             )
             .commit()
             .publish()
@@ -1054,93 +1056,6 @@ mod when_syncing_with_an_upstream {
     }
 }
 
-mod when_authoring_an_html_view {
-    use anyhow::{Result, anyhow};
-    use dialog_corpus::{Relation, Value};
-    use dialog_query::{AttributeQuery, Output as _, Term, attribute};
-
-    use crate::common::{self, VIEW_DECL};
-
-    /// Pull every `(text/html, ?of, ?is)` claim on `main`.
-    async fn select_text_html_claims(
-        site: &tonk_cli::site::TonkSite,
-    ) -> Result<Vec<dialog_query::Claim>> {
-        let the: Relation = "text/html"
-            .parse()
-            .map_err(|e| anyhow!("text/html should be a valid attribute URI: {e:?}"))?;
-        let the_term: attribute::Relation = the.into();
-        let session = site.branch().await?;
-        session
-            .handle()
-            .query()
-            .select(AttributeQuery::new(
-                Term::from(the_term),
-                Term::<dialog_corpus::Entity>::var("of"),
-                Term::<dialog_query::Any>::var("is"),
-                Term::<attribute::Cause>::blank(),
-                None,
-            ))
-            .perform(&site.operator)
-            .try_vec()
-            .await
-            .map_err(|e| anyhow!("text/html query failed: {e:?}"))
-    }
-
-    /// De-risk the Phase-2 design. Confirms three properties:
-    /// 1. `attribute! the: text/html` is accepted by parse +
-    ///    analyzer (the dialog layer permits `text/html` even
-    ///    though the domain is dotless).
-    /// 2. A `page!` head whose body field references that
-    ///    attribute lands as a literal `(text/html, ?, body)`
-    ///    claim — i.e. the URI on the wire really is `text/html`,
-    ///    not a synthesised concept-namespace URI.
-    /// 3. Re-asserting the same body is idempotent (Phase-2's
-    ///    "git-tag" semantics).
-    #[dialog_common::test]
-    async fn it_round_trips_a_view_through_the_seed_schema() -> Result<()> {
-        let test = common::TestSite::new().await?;
-        test.eval_inline(VIEW_DECL).await?;
-        test.eval_inline(
-            r#"page!: &my-view
-  body: "<h1>hi</h1>"
-"#,
-        )
-        .await?;
-
-        let claims = select_text_html_claims(&test.site).await?;
-        assert_eq!(
-            claims.len(),
-            1,
-            "expected exactly one text/html claim, got: {claims:?}",
-        );
-        let claim = &claims[0];
-        // The wire-format attribute really is `text/html` — the
-        // host route's `(the=text/html, of=<entity>)` selector
-        // will match this row.
-        assert_eq!(claim.the.to_string(), "text/html");
-        match &claim.is {
-            Value::String(s) => assert_eq!(s, "<h1>hi</h1>"),
-            other => panic!("expected String body, got: {other:?}"),
-        }
-
-        // Re-asserting the same body is a no-op: same content →
-        // same entity, same claim. The claim count must stay 1.
-        test.eval_inline(
-            r#"page!: &my-view
-  body: "<h1>hi</h1>"
-"#,
-        )
-        .await?;
-        let claims = select_text_html_claims(&test.site).await?;
-        assert_eq!(
-            claims.len(),
-            1,
-            "re-asserting identical body should be idempotent",
-        );
-        Ok(())
-    }
-}
-
 mod when_listing_concepts {
     use anyhow::Result;
     use tonk_cli::schema;
@@ -1156,7 +1071,7 @@ mod when_listing_concepts {
         let concepts = schema::list_concepts(&test.site).await?;
         let task = concepts
             .iter()
-            .find(|c| c.name == "task")
+            .find(|c| c.name == "tonk/task")
             .expect("the user-defined `task` concept should appear in the listing");
         assert_eq!(task.description.as_deref(), Some("a task"));
         let mut fields = task.fields.clone();
@@ -1167,8 +1082,7 @@ mod when_listing_concepts {
 
     #[dialog_common::test]
     async fn it_omits_the_runtime_vocabulary_a_fresh_site_seeds() -> Result<()> {
-        // Site init lowers core.yaml and the analyzer registers its
-        // built-ins, so a fresh branch carries forty-odd concepts the
+        // Site init runs the standard library, so a fresh branch carries forty-odd concepts the
         // author never wrote. None of them belongs in the listing.
         let test = common::TestSite::new().await?;
         let concepts = schema::list_concepts(&test.site).await?;
@@ -1178,9 +1092,6 @@ mod when_listing_concepts {
             concepts.iter().map(|c| &c.name).collect::<Vec<_>>()
         );
 
-        // Each of these is a different source of noise: an analyzer
-        // built-in, a standard-library concept, and a standard-library
-        // command. Naming them pins the filter to all three.
         test.eval_inline(ATTRIBUTE_DECL).await?;
         test.eval_inline(CONCEPT_DECL).await?;
         let listed: Vec<_> = schema::list_concepts(&test.site)
@@ -1188,8 +1099,8 @@ mod when_listing_concepts {
             .into_iter()
             .map(|c| c.name)
             .collect();
-        assert_eq!(listed, vec!["task".to_string()]);
-        for omitted in ["command", "view", "tonk/agents", "tonk/invite"] {
+        assert_eq!(listed, vec!["tonk/task".to_string()]);
+        for omitted in ["replica/subject", "tonk/agents", "tonk/invite"] {
             assert!(
                 !listed.contains(&omitted.to_string()),
                 "{omitted} is runtime vocabulary and should not be listed"
@@ -1213,7 +1124,7 @@ mod when_listing_concepts {
         let test = common::TestSite::new().await?;
         let concepts = schema::list_concepts(&test.site).await?;
         assert!(
-            !concepts.iter().any(|c| c.name == "task"),
+            !concepts.iter().any(|c| c.name == "tonk/task"),
             "fresh site should not list a user-defined `task` concept; saw {:?}",
             concepts.iter().map(|c| &c.name).collect::<Vec<_>>()
         );
@@ -1227,17 +1138,23 @@ mod when_listing_views {
 
     use crate::common::{self, VIEW_DECL};
 
+    /// The standard library seeds views of its own. They are data of the
+    /// branch like any other, so only the filter keeps them out.
     #[dialog_common::test]
-    async fn it_returns_empty_on_a_branch_with_no_text_html_claims() -> Result<()> {
+    async fn it_omits_the_views_the_standard_library_seeds() -> Result<()> {
         let test = common::TestSite::new().await?;
-        let listed = views::list(&test.site).await?;
-        assert!(listed.is_empty());
+        assert_eq!(views::list(&test.site).await?, Vec::new());
+        assert!(
+            tonk_cli::schema::Schema::read(&test.site)
+                .await?
+                .views()
+                .count()
+                > 0,
+            "the library seeds some"
+        );
         Ok(())
     }
 
-    /// `view add` writes a `show` entry; the listing used to
-    /// select on `text/html` alone and so came back empty right after
-    /// a successful add.
     #[dialog_common::test]
     async fn it_lists_a_view_authored_through_view_add() -> Result<()> {
         let test = common::TestSite::new().await?;
@@ -1246,124 +1163,48 @@ mod when_listing_views {
         tonk_cli::data_ops::view_add(
             &test.site,
             "task",
-            tonk_cli::authoring::ViewKind::Detail,
-            "<b>{title}</b>",
+            tonk_cli::authoring::ViewKind::Directory,
+            "[:ul ... (distinct [:li ?title])]",
             false,
             Default::default(),
         )
         .await?;
 
         let listed = views::list(&test.site).await?;
-        let row = listed
-            .iter()
-            .find(|row| row.name.as_deref() == Some("task"))
-            .expect("the authored view should be listed");
-        assert_eq!(row.model.as_deref(), Some("task"));
-        // The `display: |` block scalar keeps its trailing newline.
-        assert_eq!(row.body_bytes, "<b>{title}</b>\n".len());
+        let [view] = &listed[..] else {
+            panic!("one view: {listed:?}");
+        };
+        assert_eq!(view.name, "task-view/directory");
+        assert_eq!(view.model, "task");
+        assert_eq!(view.facet, "directory");
+        assert_eq!(view.relation, "xyz.tonk.task.view/directory");
+        assert_eq!(view.rules.len(), 1);
         Ok(())
     }
 
-    /// The standard library seeds twenty-five views. They are branch
-    /// data like any other, so only the pin filter keeps them out.
     #[dialog_common::test]
-    async fn it_omits_the_views_the_standard_library_seeds() -> Result<()> {
+    async fn it_describes_a_view_by_its_name() -> Result<()> {
         let test = common::TestSite::new().await?;
-        assert!(views::list(&test.site).await?.is_empty());
-
         test.eval_inline(common::ATTRIBUTE_DECL).await?;
         test.eval_inline(common::CONCEPT_DECL).await?;
-        tonk_cli::data_ops::view_add(
-            &test.site,
-            "task",
-            tonk_cli::authoring::ViewKind::Detail,
-            "<b>{title}</b>",
-            false,
-            Default::default(),
-        )
-        .await?;
+        test.eval_inline(VIEW_DECL).await?;
+        for name in ["task-view/ui", ":task-view/ui"] {
+            let view = views::describe(&test.site, name).await?;
+            assert_eq!(view.map(|view| view.facet).as_deref(), Some("ui"));
+        }
+        assert_eq!(views::describe(&test.site, "nope").await?, None);
+        Ok(())
+    }
 
-        let listed = views::list(&test.site).await?;
-        assert!(
-            listed
-                .iter()
-                .all(|row| row.entity.to_string() != "tonk:blob/media-view"),
-            "seeded views should stay out of the listing: {:?}",
-            listed
-                .iter()
-                .map(|row| row.entity.to_string())
-                .collect::<Vec<_>>()
+    #[dialog_common::test]
+    async fn it_finds_the_entity_a_name_refers_to() -> Result<()> {
+        let test = common::TestSite::new().await?;
+        let home = views::entity_for_name(&test.site, "tonk/space").await?;
+        assert_eq!(
+            home.expect("a new space has one").as_str(),
+            "xyz.tonk/blank:"
         );
-        Ok(())
-    }
-
-    #[dialog_common::test]
-    async fn it_surfaces_every_bookmarked_view() -> Result<()> {
-        let test = common::TestSite::new().await?;
-        test.eval_inline(VIEW_DECL).await?;
-        test.eval_inline(
-            r#"page!: &todo-list
-  body: "<ul><li>buy milk</li></ul>"
-"#,
-        )
-        .await?;
-        test.eval_inline(
-            r#"page!: &welcome
-  body: "<h1>hi</h1>"
-"#,
-        )
-        .await?;
-
-        let listed = views::list(&test.site).await?;
-        assert_eq!(listed.len(), 2);
-        // Alphabetical by name (matches the listing's sort).
-        assert_eq!(listed[0].name.as_deref(), Some("todo-list"));
-        assert_eq!(listed[1].name.as_deref(), Some("welcome"));
-        assert_eq!(listed[0].body_bytes, "<ul><li>buy milk</li></ul>".len());
-        assert_eq!(listed[1].body_bytes, "<h1>hi</h1>".len());
-        Ok(())
-    }
-
-    #[dialog_common::test]
-    async fn it_resolves_a_bookmark_to_an_entity() -> Result<()> {
-        let test = common::TestSite::new().await?;
-        test.eval_inline(VIEW_DECL).await?;
-        test.eval_inline(
-            r#"page!: &welcome
-  body: "<h1>hi</h1>"
-"#,
-        )
-        .await?;
-
-        let entity = views::entity_for_name(&test.site, "welcome")
-            .await?
-            .expect("welcome should resolve");
-        assert!(views::entity_has_text_html(&test.site, &entity).await?);
-
-        // Unknown bookmark returns None rather than erroring.
         assert!(views::entity_for_name(&test.site, "nope").await?.is_none());
-        Ok(())
-    }
-
-    #[dialog_common::test]
-    async fn it_reports_no_text_html_for_unrelated_entities() -> Result<()> {
-        // A `task!` head produces an entity without a
-        // `text/html` claim — `entity_has_text_html` should
-        // return false for it.
-        let test = common::TestSite::new().await?;
-        test.eval_inline(common::ATTRIBUTE_DECL).await?;
-        test.eval_inline(common::CONCEPT_DECL).await?;
-        test.eval_inline(
-            r#"task!: &buy-milk
-  title: "Buy milk"
-  done:  false
-"#,
-        )
-        .await?;
-        let task_entity = views::entity_for_name(&test.site, "buy-milk")
-            .await?
-            .expect("buy-milk should resolve");
-        assert!(!views::entity_has_text_html(&test.site, &task_entity).await?);
         Ok(())
     }
 }
@@ -1785,4 +1626,201 @@ mod when_reopening_a_site {
         }
         Ok(())
     }
+}
+
+/// A space an earlier release wrote is moved by the first thing that reads or
+/// writes it, once, and holds what it held. While this build is tried out that
+/// is only where it was asked for.
+#[dialog_common::test]
+async fn it_moves_a_space_of_an_earlier_release_when_it_is_opened() -> anyhow::Result<()> {
+    let _trial = dialog_reactor::trial::helpers::as_of(dialog_reactor::trial::Build::Trial);
+    let test = crate::common::TestSite::new().await?;
+    test.eval_inline("(assert (id:x :repo/name \"Kept\"))")
+        .await?;
+    let session = test.site.branch().await?;
+    tonk_migration::helpers::disown(session.handle(), &test.site.operator).await?;
+    let earlier = session.handle().rekey_storage(0);
+    earlier.perform(&test.site.operator).await?;
+    assert!(
+        session
+            .handle()
+            .needs_migration(&test.site.operator)
+            .await?
+    );
+
+    let held = test.site.branch().await;
+    assert!(
+        matches!(held, Err(dialog_reactor::ReactorError::Held { .. })),
+        "{:?}",
+        held.err()
+    );
+    let moved = tonk_cli::trial::converting(test.site.branch()).await?;
+    assert!(!moved.handle().needs_migration(&test.site.operator).await?);
+    let head = moved.handle().revision();
+    assert_eq!(test.site.branch().await?.handle().revision(), head);
+    let rows = test
+        .eval_inline(
+            "(concept :kept/name :the xyz.tonk.repo/name :as text)
+             (select (?space :kept/name ?name))",
+        )
+        .await?;
+    assert!(rows.stdout.contains("Kept"), "{}", rows.stdout);
+    Ok(())
+}
+
+/// A space whose move can't be sent is read all the same, and refuses to be
+/// written, which leaves it as it was. The branch it is read from is not one
+/// of the space's.
+#[dialog_common::test]
+async fn it_reads_a_space_that_waits_for_its_server() -> anyhow::Result<()> {
+    let test = crate::common::TestSite::new().await?;
+    let declared = "(concept :garden/title :the com.example.garden/title :as text)";
+    test.eval_inline(&format!(
+        "{declared}\n(assert (id:x :garden/title \"Kept\"))"
+    ))
+    .await?;
+    tonk_cli::remote::add(&test.site, "offline", "http://127.0.0.1:9/ucan/", None).await?;
+    tonk_cli::remote::set_upstream(&test.site, "offline").await?;
+    let session = test.site.branch().await?;
+    tonk_migration::helpers::disown(session.handle(), &test.site.operator).await?;
+    let earlier = session.handle().rekey_storage(0);
+    earlier.perform(&test.site.operator).await?;
+    let head = session.handle().revision();
+
+    tonk_cli::trial::converting(async {
+        // `disown` took the declaration with what this release says of itself.
+        let asked = format!("{declared}\n(select (?space :garden/title ?name))");
+        let as_is = tonk_cli::eval::Options {
+            dry_run: true,
+            ..Default::default()
+        };
+        let rows = test.eval_inline_with(&asked, as_is).await?;
+        assert!(rows.stdout.contains("Kept"), "{}", rows.stdout);
+        // It is read there too, and holds none then.
+        tonk_cli::schema::Schema::read(&test.site).await?;
+
+        let written = format!("{declared}\n(assert (id:x :garden/title \"Lost\"))");
+        let written = test.eval_inline(&written);
+        let written = written.await.map(drop);
+        let written = written.expect_err("it can't be written");
+        assert!(
+            format!("{written:#}").contains("connect once"),
+            "{written:#}"
+        );
+        let main = test.site.branch().await;
+        assert!(
+            matches!(main, Err(dialog_reactor::ReactorError::Waits { .. })),
+            "{:?}",
+            main.err()
+        );
+        anyhow::Ok(())
+    })
+    .await?;
+    session.handle().refresh(&test.site.operator).await?;
+    assert_eq!(session.handle().revision(), head);
+    let names = tonk_cli::branches::list(&test.site).await?;
+    assert_eq!(names.len(), 1, "{:?}", names[names.len() - 1].name);
+    Ok(())
+}
+
+/// Every file under `at` with what it holds.
+fn stored(at: &std::path::Path) -> std::io::Result<Vec<(std::path::PathBuf, Vec<u8>)>> {
+    let mut found = Vec::new();
+    let mut within = vec![at.to_owned()];
+    while let Some(directory) = within.pop() {
+        for entry in std::fs::read_dir(directory)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                within.push(path);
+            } else {
+                found.push((path.clone(), std::fs::read(&path)?));
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// While this build is tried out, opening the site of an earlier release
+/// refuses, says what to set, and leaves every file of the site and of the
+/// profile as it was.
+#[dialog_common::test]
+async fn it_leaves_a_site_of_an_earlier_release_as_it_is() -> anyhow::Result<()> {
+    let _trial = dialog_reactor::trial::helpers::as_of(dialog_reactor::trial::Build::Trial);
+    use tonk_cli::site::TonkSite;
+
+    let test = crate::common::TestSite::new().await?;
+    // A profile that is opened again is looked at for something to convert,
+    // and the device keeps that there was nothing.
+    TonkSite::open_with(&test.site.root, test.config.clone()).await?;
+    let session = test.site.branch().await?;
+    tonk_migration::helpers::disown(session.handle(), &test.site.operator).await?;
+    let earlier = session.handle().rekey_storage(0);
+    earlier.perform(&test.site.operator).await?;
+    let root = test.site.root.clone();
+    let (parent, config, _directory) = (test.parent, test.config, test.tmp);
+    drop((session, test.site));
+
+    let before = stored(&parent)?;
+    let refused = TonkSite::open_with(&root, config.clone()).await;
+    let refused = format!("{:#}", refused.err().expect("it is refused"));
+    assert!(
+        refused.contains(dialog_reactor::trial::CONVERT),
+        "{refused}"
+    );
+    // Nor does making a space there take the refusal for an empty place.
+    let refused = TonkSite::init_at_with(&root, config.clone()).await;
+    let refused = format!("{:#}", refused.err().expect("it is refused"));
+    assert!(
+        refused.contains(dialog_reactor::trial::CONVERT),
+        "{refused}"
+    );
+    let mut after = stored(&parent)?;
+    // The profile is of this release, and keeps on this device that it holds
+    // nothing to convert. The site gets no file.
+    assert!(before.iter().any(|(path, _)| path.starts_with(&root)));
+    after.retain(|(path, held)| {
+        path.starts_with(&root)
+            || !path.ends_with("tonk-migration")
+            || before.contains(&(path.clone(), held.clone()))
+    });
+    assert!(after == before);
+
+    let opened = tonk_cli::trial::converting(TonkSite::open_with(&root, config));
+    opened.await?;
+    Ok(())
+}
+
+/// What 0.5 stored of one field, as a peer brings it: the space stays open,
+/// and what it held is read and written as before.
+#[dialog_common::test]
+async fn it_opens_a_space_that_a_peer_brought_a_definition_of_0_5() -> anyhow::Result<()> {
+    let test = crate::common::TestSite::new().await?;
+    test.eval_inline(crate::common::ATTRIBUTE_DECL).await?;
+    let field = "the:1ZfMCHYrHP1bYBS5y5VFdekM9hxhH4ZzXiGJ4cKxgXB";
+    let rows = format!(
+        "the,of,as,is,cause\n\
+         db.attribute/id,{field},text,xyz.tonk.agent-connection/status,\n\
+         db.attribute/pick,{field},entity,last:,\n\
+         db.meta/description,{field},text,A status.,\n"
+    );
+    // Written past the checks of this tool, as what a peer pushes is.
+    let session = test.site.branch().await?;
+    let rows = dialog_csv::CsvImporter::from(std::io::Cursor::new(rows.into_bytes()));
+    let brought = session.handle().import(rows);
+    let brought = brought.perform(&test.site.operator).await?;
+    assert!(brought.left_out.is_empty(), "{:?}", brought.left_out);
+
+    let config = test.config.clone();
+    let site = tonk_cli::site::TonkSite::open_with(&test.site.root, config).await?;
+    let session = site.branch().await?;
+    assert!(
+        tonk_schema::upgrade::has_legacy_definitions(session.handle(), &site.operator)
+            .await
+            .map_err(anyhow::Error::msg)?,
+        "the space holds it"
+    );
+    let schema = tonk_cli::schema::Schema::read(&site).await?;
+    assert!(!schema.list().is_empty());
+    Ok(())
 }
